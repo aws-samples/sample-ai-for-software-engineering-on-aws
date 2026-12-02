@@ -48,7 +48,8 @@ facts:
   source: '[RB1-NOTES p.6 §5.4]'
 - id: SELF-TEST
   statement: Within 2 s of starting, the firmware checks the IMU, 10 loop periods with the motors disabled, the guard
-    limits and that motion is disabled, then confirms the image.
+    limits, that motion is disabled, the calibration data, and a known-answer test against the host build, then
+    confirms the image.
   values: {within_s: 2, cycles: 10}
   source: '[RB1-NOTES p.6 §5.5]'
 - id: FLASH-PRECOND

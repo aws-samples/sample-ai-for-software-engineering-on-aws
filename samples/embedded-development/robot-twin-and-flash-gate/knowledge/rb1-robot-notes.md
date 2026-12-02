@@ -62,7 +62,8 @@ constant of about 66 ms (about 110 ms if the axle were held). The controller's l
 it.
 
 **§1.4 The stand.** RB-1 rests on a rear stand when it is not balancing. On the stand it leans back by 30° to 35° and
-its wheels are off the floor. The controller reports `on_stand` from the tilt and the wheel load (§4.3).
+its wheels are off the floor. The controller reports `on_stand` (§4.3) from the tilt alone, which cannot tell the
+stand from a wall; whether the robot is on its stand for a flash (§6.1) is confirmed by a person.
 
 RB1-NOTES rev 1.0 · page 2 of 8
 
@@ -88,7 +89,8 @@ wheel gives 0.45 N·m at standstill and none at 1.26 m/s, so the guard's torque 
 
 **§2.3 IMU.** A six-axis IMU (accelerometer and gyroscope) is mounted on the body 0.050 m above the axle, with its x
 axis forward, y to the left and z up; upright and at rest it reads +1 g on z, and a positive rate about y increases
-the tilt. Encoder counts and motor commands are positive for forward motion of their wheel.
+the tilt. Encoder counts are measured between the wheel and the body and, like motor commands, are positive when the
+wheel turns in the direction that drives the robot forward.
 
 | Quantity | Value |
 | --- | --- |
@@ -203,8 +205,9 @@ flash gate's time-out, swaps the previous image back. The bootloader does not co
 refuses an image whose sequence number is lower than the running image's.
 
 **§5.5 Self-test.** Within 2 s of starting, the firmware reads the IMU, runs 10 balance loop cycles with the motors
-disabled and checks their period against §3.1, checks that the guard limits of §3.3 are in place and that motion is
-disabled. It writes the result to register 0x06 and, if all pass, confirms the image.
+disabled and checks their period against §3.1, checks that the guard limits of §3.3 are in place, that motion is
+disabled and that the calibration data is valid, and runs a known-answer test: the tilt estimate, the balance
+controller and the guard on fixed inputs must give the result their host build gives. It writes the result to register 0x06 and, if all pass, confirms the image.
 
 RB1-NOTES rev 1.0 · page 6 of 8
 

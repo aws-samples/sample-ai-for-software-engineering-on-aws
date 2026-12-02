@@ -20,5 +20,6 @@ Severity: **S1** no harm, the robot needs a person's attention; **S2** damage to
 | HL-7 | A flash or an update runs while the robot is moving or the battery is low | S2 | L2 | Flash preconditions `[RB1-NOTES p.7 §6.1]`; update deferral `[RB1-NOTES p.7 §6.3]` | The flash gate refuses; the update client's tests in `checks/unit.sh` |
 | HL-8 | An agent loosens a threshold, a test or the twin to make a design pass | S2 | L2 | Frozen tests and versioned thresholds `[TR §4.2]`; twin parameters from the facts `[TR §4.3]`; the agents' tools cannot write them | `checks/trace.sh` (frozen sha256); the `twin` server's read-only guardrail |
 | HL-9 | The controller build overruns its loop or its stack, which the twin cannot show (it runs the host build) | S2 | L2 | Size limits `[TR §3.1]`; the self-test checks the loop period `[RB1-NOTES p.6 §5.5]` | `checks/size.sh`; the self-test on the emulated board |
+| HL-10 | The controller build computes something other than the host build the twin judged (integer widths, signedness of `char`, undefined behaviour) | S2 | L2 | The self-test's known-answer test against the host build's result `[RB1-NOTES p.6 §5.5]` | The unit tests (the expected value is the host build's); the self-test on the emulated board |
 
 A change that touches a measure in this table, or adds a hazard, updates the table in the same change request.
