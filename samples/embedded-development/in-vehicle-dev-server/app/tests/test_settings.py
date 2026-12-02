@@ -9,8 +9,10 @@ import logging
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from http_fakes import AppRoute, FakeWeb, call, owner_check
-from teamkit import FakeManager, mod
+from teamkit import SPELLINGS, FakeManager, mod, spelled, spelled_alike
 
 service, handlers, constants, paths = mod("service"), mod("handlers"), mod("constants"), mod("paths")
 settings_mod, servers_mod = mod("settings"), mod("servers")
@@ -451,7 +453,8 @@ def test_a_link_above_a_root_is_followed_with_the_home_folder_itself_a_link(tmp_
     asyncio.run(go())
 
 
-def test_a_link_above_a_root_is_followed_with_the_scenario_folder_set_through_a_link(tmp_path, monkeypatch):
+@pytest.mark.parametrize("how", ["sample.json", "VSTATD_SAMPLE"])
+def test_a_link_above_a_root_is_followed_with_the_scenario_folder_set_through_a_link(tmp_path, monkeypatch, how):
     """From glayyiyi's review of #67: ${sample} set through a link allowed nothing, as setup.sh records it in
     sample.json and as VSTATD_SAMPLE gives it."""
     svc, routes, _ = scenario(tmp_path, monkeypatch)
@@ -459,43 +462,57 @@ def test_a_link_above_a_root_is_followed_with_the_scenario_folder_set_through_a_
     a_sample(disk / "src" / "sample")
     via = tmp_path.resolve() / "src-link"
     via.symlink_to(disk / "src")
-    sample_at(svc, via / "sample")
-
-    async def go():
-        await saved(routes, "${sample}/bench/own-baseline")
-        (svc.data_dir / "settings.json").unlink()
+    if how == "sample.json":
+        sample_at(svc, via / "sample")
+    else:
         (svc.data_dir / paths.SAMPLE_FILE).unlink()
         monkeypatch.setenv("VSTATD_SAMPLE", str(via / "sample"))
+
+    async def go():
         await saved(routes, "${sample}/bench/own-baseline")
 
     asyncio.run(go())
 
 
-def test_a_root_a_link_moved_into_a_dot_folder_or_another_users_home_or_a_root_that_is_a_link_allows_nothing(
-        tmp_path, monkeypatch):
-    """The other side of following a link above a root: ~/workplace linked to ~/.ssh or to bob's workplace lets in
-    neither the team folder nor a ${sample} below it, and the team folder itself a link stays refused. The reason
-    names the root and says why."""
+WHY = {"dot": "它解析到以 . 开头的文件夹里", "beside": "它解析到家目录旁边的文件夹里（别人的家目录一类）",
+       "home": "它是家目录或家目录的上级", "self-link": "它本身是链接"}
+MOVED = [(where, how) for where in ("dot", "beside", "home") for how in (None, *SPELLINGS)] + [("self-link", None)]
+
+
+@pytest.mark.parametrize("where,how", MOVED, ids=[f"{w}-{h or 'plain'}" for w, h in MOVED])
+def test_a_root_a_link_moved_into_a_dot_folder_or_beside_the_home_folder_or_a_root_that_is_a_link_allows_nothing(
+        tmp_path, monkeypatch, where, how):
+    """The other side of following a link above a root: ~/workplace linked to ~/.ssh (dot) or to bob's workplace
+    (beside) lets in neither the team folder nor a ${sample} below it; a ${sample} it moved onto the home folder
+    (home) is refused, and the team folder itself a link stays refused. From the review of #71: the same holds with
+    the link written in another spelling of the folder (upper case, the /System/Volumes/Data firmlink), which
+    realpath keeps, so the home folder is found by stat. The reason names the root and says why."""
     svc, routes, _ = scenario(tmp_path, monkeypatch)
     home, bob, disk = homes(tmp_path, monkeypatch)
-    for target in (home / ".ssh" / "workplace", bob / "workplace"):
-        (target / "vstatd-team" / "sub").mkdir(parents=True)
-        a_sample(target / "sample")
-    (disk / "elsewhere" / "sub").mkdir(parents=True)
-    workplace = home / "workplace"
-    sample_at(svc, workplace / "sample")
-
-    async def go():
-        for target, why in ((home / ".ssh" / "workplace", "它解析到以 . 开头的文件夹里"),
-                            (bob / "workplace", "它解析到别人的家目录里")):
-            workplace.unlink(missing_ok=True)
-            workplace.symlink_to(target)
-            await refused(routes, svc, "~/workplace/vstatd-team/sub", f"~/workplace/vstatd-team 现在不算：{why}")
-            await refused(routes, svc, "${sample}/bench/own-baseline", f"${{sample}} 现在不算：{why}")
-        workplace.unlink()
+    if not spelled_alike(home, how):
+        pytest.skip(f"this machine does not reach a folder by its {how} spelling")
+    workplace, team, sample = home / "workplace", "~/workplace/vstatd-team", "${sample}"
+    if where == "self-link":
+        (disk / "elsewhere" / "sub").mkdir(parents=True)
         (workplace / "vstatd-team").parent.mkdir()
         (workplace / "vstatd-team").symlink_to(disk / "elsewhere")
-        await refused(routes, svc, "~/workplace/vstatd-team/sub", "~/workplace/vstatd-team 现在不算：它本身是链接")
+        cases = [("~/workplace/vstatd-team/sub", team)]
+    elif where == "home":
+        a_sample(home)
+        sample_at(svc, workplace / home.name)  # ~/workplace/alice, with ~/workplace -> the folder above the home
+        workplace.symlink_to(spelled(home.parent, how))
+        cases = [("${sample}/bench/own-baseline", sample)]
+    else:
+        target = home / ".ssh" / "workplace" if where == "dot" else bob / "workplace"
+        (target / "vstatd-team" / "sub").mkdir(parents=True)
+        a_sample(target / "sample")
+        sample_at(svc, workplace / "sample")
+        workplace.symlink_to(spelled(target, how))
+        cases = [("~/workplace/vstatd-team/sub", team), ("${sample}/bench/own-baseline", sample)]
+
+    async def go():
+        for value, root in cases:
+            await refused(routes, svc, value, f"{root} 现在不算：{WHY[where]}")
 
     asyncio.run(go())
 

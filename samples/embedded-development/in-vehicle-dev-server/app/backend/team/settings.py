@@ -174,10 +174,11 @@ def _root_refused(path: str) -> str:
     The root itself must not be a symbolic link (``~/workplace/vstatd-team`` as a link to ``~``, ``~/.ssh`` or another
     user's home would let that folder in), and it must not resolve to the home folder or above it. A link above it
     is followed (``~/workplace`` on another disk, ``$HOME`` itself a link, ``${sample}`` set through a link), but a
-    root such a link moved must not land in a dot folder of this home (``~/workplace -> ~/.ssh``) or in another
-    user's home (``~/workplace -> /Users/bob/workplace``). Those two rules are for a root a link moved only: one
-    written where it is is judged as before, so a scenario folder cloned under ``~/.local`` or in ``/Users/Shared``
-    still holds."""
+    root such a link moved must not land in a dot folder of this home (``~/workplace -> ~/.ssh``) or in a folder
+    beside the home folder (another user's home, as ``~/workplace -> /Users/bob/workplace``, or ``/Users/Shared``), and
+    for it the home folder is found by stat, not by text, so another spelling of it (``/USERS/ALICE``, a firmlink)
+    counts too. Those rules are for a root a link moved only: one written where it is is judged as before, so a
+    scenario folder cloned under ``~/.local`` or in ``/Users/Shared`` still holds."""
     home, real = _home(), os.path.realpath(path)
     if real != os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path)):
         return "它本身是链接"
@@ -185,12 +186,35 @@ def _root_refused(path: str) -> str:
         return "它是家目录或家目录的上级"
     if real == path:  # no link on its way
         return ""
-    if _under(real, home):  # the dot rule only below this home: outside it relpath starts with ..
-        if any(part.startswith(".") for part in PurePosixPath(os.path.relpath(real, home)).parts):
+    top = _same_folder_above(real, home)
+    if top == real or _same_folder_above(home, real):
+        return "它是家目录或家目录的上级"
+    if top:  # the dot rule only below this home: outside it relpath starts with ..
+        if any(part.startswith(".") for part in PurePosixPath(os.path.relpath(real, top)).parts):
             return "它解析到以 . 开头的文件夹里"
-    elif _under(real, os.path.dirname(home)):
-        return "它解析到别人的家目录里"
+    # shortcut: with ~ directly below / every moved root outside ~ counts as another home; fine while benches run as
+    # a normal user, whose home is below /Users or /home
+    elif _same_folder_above(real, os.path.dirname(home)):
+        return "它解析到家目录旁边的文件夹里（别人的家目录一类）"
     return ""
+
+
+def _same_folder_above(p: str, folder: str) -> str:
+    """The part of *p* (it or a folder above it) that is *folder* on disk, or "". Compared by stat, not by text:
+    realpath keeps a case-insensitive spelling (/USERS/alice) and a firmlink (/System/Volumes/Data/Users/alice)."""
+    try:
+        want = os.stat(folder)
+    except OSError:
+        return ""
+    while True:
+        try:
+            if os.path.samestat(os.stat(p), want):
+                return p
+        except OSError:
+            pass
+        if os.path.dirname(p) == p:
+            return ""
+        p = os.path.dirname(p)
 
 
 def _roots(data_dir: Path | str | None) -> tuple[list[str], list[str]]:

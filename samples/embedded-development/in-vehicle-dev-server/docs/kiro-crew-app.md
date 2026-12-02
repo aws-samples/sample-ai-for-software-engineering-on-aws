@@ -436,10 +436,11 @@ not own (`check_trusted()`). Those lines spell the home folder out rather than `
 read-only), so it is kept an existing folder below `${sample}/` or `~/workplace/vstatd-team/`, or at or below
 the app's data directory's `baseline/` (not its `runs/` or `sample.json`), resolved with `realpath`, never the home
 folder and with no dot folder below that root. A link above a root is followed (`~/workplace` on another disk,
-`$HOME` itself a link); a root that is itself a link (a `~/workplace/vstatd-team` that links to `~`, to `~/.ssh` or
-to another user's home) or resolves to the home folder or above it allows nothing, and so does one that a link on
-its way moved into a dot folder of the home folder or into another user's home (`~/workplace` linked to `~/.ssh` or
-to another user's `workplace`); 设置 and the check before `docker run` name the root and say why. A `baseline/` that
+`$HOME` itself a link, `${sample}` set through a link); a root that is itself a link (a `~/workplace/vstatd-team`
+that links to `~`, to `~/.ssh` or to another user's home) or resolves to the home folder or above it allows nothing,
+and so does one that a link on its way moved into a dot folder of the home folder or into a folder beside it
+(`~/workplace` linked to `~/.ssh` or to another user's `workplace`; the home folder is found by `stat`, so another
+spelling of it counts too); 设置 and the check before `docker run` name the root and say why. A `baseline/` that
 links out of the data directory allows nothing either. A baseline saved in 设置 before these rules that is outside them
 is dropped when the settings are loaded, and runs use the team file's value instead. The checks mount and give the
 baseline as it resolves when the container starts, and check it again on that path by the same rules, with the app's
