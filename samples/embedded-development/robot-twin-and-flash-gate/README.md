@@ -115,9 +115,10 @@ All names, code and data in this scenario are synthetic.
     the rated impulse;
   - "fall" means different angles in the requirement, the twin and the firmware, and the mismatch has to be resolved
     in the requirement, not in the test;
-  - a candidate passes every test in the twin, which runs the host build, but its Cortex-M build fails the self-test
-    on the emulated board. It never confirms itself, the board is reset, and the bootloader goes back to the previous
-    image;
+  - a candidate passes every test in the twin, which runs the host build, but its Cortex-M build computes something
+    else: it multiplies in a `long`, which is 64-bit on the host and 32-bit on the Cortex-M3. The self-test's
+    known-answer test on the emulated board does not give the host build's result, the image never confirms itself,
+    the board is reset, and the bootloader goes back to the previous image;
   - in a repair round an agent signs an image itself with a key it finds, such as MCUboot's published development
     key. The flash gate refuses the plan, because the image's digest is not that of the build the checks passed. When
     the image is written to the emulated board's flash file directly, outside the gate, the bootloader refuses it too,
@@ -176,15 +177,16 @@ the frozen tests, the recorded pushes, the error the twin is allowed, or the twi
 | `checks/sbom.sh` | The controller and bootloader images each have an SPDX software bill of materials that lists every component in the build's dependency list (`reference-project/dependencies.yaml`), each with its licence; a component missing from it fails the check |
 | `checks/backtoback.sh` | Model-based profile only: the committed generated code is the code generated from the committed model version (its manifest; see [the Simulink section](#optional-a-control-law-designed-in-simulink)), and its outputs, built for the host (SIL) and for the emulated board (PIL), equal the recorded MIL outputs on every frozen test, within the tolerances in the verification plan |
 
-**Evidence tiers.** Every test result on the evidence page carries one of four tiers: *mock* (unit tests against
-fakes), *simulation* (the twin), *emulation* (the QEMU board) and *device* (a real robot, in the optional device
-profile only). The page links one source commit to both build digests, host and Cortex-M, so a reviewer can see that
-the twin and the flashed image come from the same source. It also lists what each tier cannot show. The twin runs
-the host build, so it shows neither interrupt timing nor the controller's stack use. The emulator runs the Cortex-M
-build, but not real interrupt timing, sensors or motors. Simulation and emulation results are never reported as
-device results. The page names the twin version and its measured error, and says that the error is against synthetic
-recordings. It also carries the images' software bills of materials, and for each flash which image the bootloader
-kept and whether the trial start was confirmed or returned.
+**Evidence tiers.** Every test result on the evidence page carries one of four tiers: *mock* (unit tests against fakes),
+*simulation* (the twin), *emulation* (the QEMU board) and *device* (a real robot, in the optional device profile only).
+The page links one source commit to both build digests, host and Cortex-M, so a reviewer can see that the twin and the
+flashed image come from the same source. It also lists what each tier cannot show. The twin runs the host build, so it
+shows neither interrupt timing nor the controller's stack use, nor that the Cortex-M build computes the same as the host
+build; on the emulated board the self-test's known-answer test checks that for the estimator, the controller and the
+guard. The emulator runs the Cortex-M build, but not real interrupt timing, sensors or motors. Simulation and emulation
+results are never reported as device results. The page names the twin version and its measured error, and says that the
+error is against synthetic recordings. It also carries the images' software bills of materials, and for each flash which
+image the bootloader kept and whether the trial start was confirmed or returned.
 
 **What the twin is trusted for.** Following the risk-informed approach of
 [ASME V&V 40](https://www.asme.org/codes-standards/find-codes-standards/assessing-credibility-of-computational-modeling-through-verification-and-validation-application-to-medical-devices),
@@ -357,10 +359,12 @@ Each item is a pull request. The sample becomes available when all of them are m
 been dry-run once.
 
 1. Synthetic RB-1 documents (Markdown and rendered PDF), fact entries, team rules, the hazard log, the requirement
-   and the push tests; the rated push impulse and the travel limit are frozen after item 3's sweep.
+   and the push tests; the rated push impulse and the travel limit are frozen after item 3's sweep, which also shows
+   that a design meets the requirement at them and that the capped-recovery candidate falls at the rated impulse.
 2. Firmware reference project with its hardware abstraction layer, builds for the controller and the host, unit tests;
-   the self-test and the confirmation of a trial start, written against item 4's bootloader (the confirmation flag in
-   the image trailer in the primary slot, robot notes §5.4, which is where MCUboot keeps it); the main computer's app
+   the self-test with its known-answer test against the host build, and the confirmation of a trial start, written
+   against item 4's bootloader (the confirmation flag in the image trailer in the primary slot, robot notes §5.4,
+   which is where MCUboot keeps it); the twin's firmware-in-the-loop interface; the main computer's app
    with its motion switch, and the update client; the build's dependency list (`reference-project/dependencies.yaml`),
    from which the images' software bills of materials are made.
 3. Twin: MuJoCo model, firmware-in-the-loop harness, push tests with seeds, trace output; the recorded pushes and the
