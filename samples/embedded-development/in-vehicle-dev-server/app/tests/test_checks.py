@@ -256,6 +256,118 @@ def test_a_root_swapped_for_a_link_into_a_dot_folder_after_saving_starts_no_cont
         assert wall["cases"][0]["owner"] is None  # a person's
 
 
+def installed_at(tmp, monkeypatch, *, home, sample_parent, sample_as):
+    """:func:`installed` with the folders where a test puts them: $HOME *home*, the scenario folder made in
+    *sample_parent* and recorded in sample.json as *sample_as* (as setup.sh would, through a link or not), the run
+    under <tmp>/work. → (bench, data, a round with *baseline* through the service)."""
+    app = tmp / "apps" / "vstatd-team"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("VSTATD_SAMPLE", raising=False)
+    monkeypatch.setattr(mod("paths"), "APP_ROOT", app)
+    bench = Bench(sample_parent, monkeypatch)
+    for d in ("reference-project", "bench/baseline"):
+        (bench.dir / d).mkdir(parents=True)
+    data = app / "data"
+    data.mkdir(parents=True)
+    (data / "sample.json").write_text(json.dumps({"sample": str(sample_as)}), encoding="utf-8")
+    rel = team_of(bench, bench.check("release", owner=None, args=["project", "triage", "baseline"], when="release"))
+    wt, head = repo(tmp / "work")
+    ctx = SimpleNamespace(name="vstatd-team", logger=logging.getLogger("kcteam-test"), data_dir=str(data))
+    svc = mod("service").Service(ctx, manager=FakeManager(), work_root=tmp / "work", team_file=TEAM_FILE,
+                                 template=TARGET_TEMPLATE)
+
+    def round_(n, base):
+        return asyncio.run(svc._deps.run_tests(wt, rel, head=head, results=wt.parents[1] / "results" / str(n),
+                                               phase="release", triage=wt.parents[1] / "triage.json", baseline=base))
+    return bench, data, round_
+
+
+def test_a_link_above_a_root_is_followed_right_before_docker_run(tmp_path, monkeypatch):
+    """From glayyiyi's review of #67: the check before docker run drops a root the same way 设置 did, so with
+    ~/workplace on another disk, $HOME itself a link, or ${sample} set through a link (in sample.json, or by
+    VSTATD_SAMPLE), the team folder's baseline and ${sample}/bench/baseline were BLOCKED. Both run."""
+    tmp = tmp_path.resolve()  # on a Mac /var is /private/var
+    cases = []
+    # ① ~/workplace a link to another disk; the scenario folder below it
+    home, disk = tmp / "a" / "users" / "alice", tmp / "a" / "disk"
+    home.mkdir(parents=True)
+    (disk / "workplace").mkdir(parents=True)
+    (home / "workplace").symlink_to(disk / "workplace")
+    cases.append((tmp / "a", home, disk / "workplace", home / "workplace" / "sample", "sample.json"))
+    # ② $HOME itself a link
+    real = tmp / "b" / "users" / "alice"
+    (real / "workplace").mkdir(parents=True)
+    (tmp / "b" / "links").mkdir()
+    (tmp / "b" / "links" / "alice").symlink_to(real)
+    home = tmp / "b" / "links" / "alice"
+    cases.append((tmp / "b", home, real / "workplace", home / "workplace" / "sample", "sample.json"))
+    # ③ ${sample} set through a link, as sample.json records it and as VSTATD_SAMPLE gives it
+    for case in ("c", "d"):
+        home, disk = tmp / case / "users" / "alice", tmp / case / "disk"
+        home.mkdir(parents=True)
+        (disk / "src").mkdir(parents=True)
+        (tmp / case / "src-link").symlink_to(disk / "src")
+        cases.append((tmp / case, home, disk / "src", tmp / case / "src-link" / "sample",
+                      "sample.json" if case == "c" else "VSTATD_SAMPLE"))
+    for where, home, parent, sample_as, how in cases:
+        bench, data, round_ = installed_at(where, monkeypatch, home=home, sample_parent=parent, sample_as=sample_as)
+        if how == "VSTATD_SAMPLE":
+            (data / "sample.json").unlink()
+            monkeypatch.setenv("VSTATD_SAMPLE", str(sample_as))
+        (home / "workplace" / "vstatd-team" / "baseline").mkdir(parents=True)
+        for n, base in enumerate((home / "workplace" / "vstatd-team" / "baseline", sample_as / "bench" / "baseline"),
+                                 start=1):
+            row = round_(n, base)["checks"][0]
+            assert row["verdict"] == "PASS", (where.name, base, row)
+            real_base = os.path.realpath(base)
+            assert f"-v {real_base}:{real_base}:ro " in bench.log.read_text().splitlines()[-1]
+
+
+def test_a_root_a_link_moved_into_a_dot_folder_or_another_users_home_starts_no_container(tmp_path, monkeypatch):
+    """The other side: ~/workplace swapped after 设置 saved a baseline for a link to ~/.ssh or to bob's workplace, or
+    the team folder itself swapped for a link, is BLOCKED for a person and starts no container; the reason names the
+    root and says why."""
+    tmp = tmp_path.resolve()
+    home, bob = tmp / "users" / "alice", tmp / "users" / "bob"
+    workplace = home / "workplace"
+    # the checks themselves (and the stand-in docker) outside ~/workplace, so that swapping it leaves them in place;
+    # sample.json names a scenario folder below ~/workplace
+    bench, data, round_ = installed_at(tmp, monkeypatch, home=home, sample_parent=tmp / "checks-at",
+                                       sample_as=workplace / "sample")
+    for top in (workplace, home / ".ssh" / "workplace", bob / "workplace"):
+        (top / "vstatd-team" / "baseline").mkdir(parents=True)
+        for d in ("checks", "reference-project", "bench/baseline"):
+            (top / "sample" / d).mkdir(parents=True)
+    (tmp / "elsewhere" / "baseline").mkdir(parents=True)
+    bases = (workplace / "vstatd-team" / "baseline", workplace / "sample" / "bench" / "baseline")
+    for n, base in enumerate(bases, start=1):
+        assert round_(n, base)["checks"][0]["verdict"] == "PASS"
+    workplace.rename(workplace.with_name("workplace-was"))
+    n = 10
+    for target, why in ((home / ".ssh" / "workplace", "它解析到以 . 开头的文件夹里"),
+                        (bob / "workplace", "它解析到别人的家目录里")):
+        workplace.unlink(missing_ok=True)
+        workplace.symlink_to(target)  # swapped after 设置 saved it
+        for base, root in zip(bases, ("~/workplace/vstatd-team", "${sample}")):
+            n += 1
+            started = len(bench.log.read_text().splitlines())
+            wall = round_(n, base)
+            row = wall["checks"][0]
+            assert row["verdict"] == "BLOCKED" and "只读挂进" in row["reasons"][0], (target, base, row)
+            assert f"{root} 现在不算：{why}" in row["reasons"][0], (target, base, row)
+            assert len(bench.log.read_text().splitlines()) == started  # no container was started
+            assert wall["cases"][0]["owner"] is None  # a person's
+    # the team folder itself a link (below a real ~/workplace) stays refused, and says so
+    workplace.unlink()
+    workplace.mkdir()
+    (workplace / "vstatd-team").symlink_to(tmp / "elsewhere")
+    started = len(bench.log.read_text().splitlines())
+    row = round_(n + 1, bases[0])["checks"][0]
+    assert row["verdict"] == "BLOCKED" and "只读挂进" in row["reasons"][0], row
+    assert "~/workplace/vstatd-team 现在不算：它本身是链接" in row["reasons"][0], row
+    assert len(bench.log.read_text().splitlines()) == started
+
+
 def test_a_failure_goes_to_the_owner_of_the_file_it_names_else_to_the_checks_default_owner(tmp_path, monkeypatch):
     bench = Bench(tmp_path, monkeypatch)
     team = team_of(bench, bench.check("build", owner="dev2"))

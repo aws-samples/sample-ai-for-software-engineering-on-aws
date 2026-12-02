@@ -121,12 +121,15 @@ no `~`. The baseline folder is a setting the checks' container sees — it is bi
 that runs the agents' code with network access — so 设置 keeps it an existing folder below `${sample}/` or
 `~/workplace/vstatd-team/`, or at or below the data directory's `baseline/`, resolved with `realpath` after `${sample}`
 and `~` are filled in, never the home folder itself and with no part below that folder starting with a dot (`.aws`,
-`.ssh`); a root that a symbolic link leads out of where it is written (into a dot folder, another user's home, the
-home folder or above it), or a `baseline/` that links out of the data directory, allows nothing. The checks mount
-it as it resolves and check it again right before `docker run`, with the app's own data directory. It refuses a
-control character in any path. When upgrading: a team file edited by hand to put `bench.baseline` outside these
-folders (for example `/srv/bench/…`) now stops its checks that read the baseline at BLOCKED in direct mode; move the
-baseline into one of them.
+`.ssh`). A symbolic link above a root is followed (`~/workplace` on another disk, `$HOME` itself a link, `${sample}`
+set through a link). A root allows nothing when it is itself a link or resolves to the home folder or above it, and,
+only when a link on its way moved it, also when it lands in a dot folder of the home folder (`~/workplace` linked to
+`~/.ssh`) or in another user's home; a root written where it is is judged as before. A `baseline/` that links out of
+the data directory allows nothing either. 设置 and the check before `docker run` name a root that is left out and
+say why. The checks mount it as it resolves and check it again right before `docker run`, with the app's own data
+directory. It refuses a control character in any path. When upgrading: a team file edited by hand to put
+`bench.baseline` outside these folders (for example `/srv/bench/…`) now stops its checks that read the baseline at
+BLOCKED in direct mode; move the baseline into one of them.
 
 ## Code map
 

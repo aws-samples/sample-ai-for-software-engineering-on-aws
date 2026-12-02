@@ -168,18 +168,48 @@ def _abs(value: Any, key: str, probs: list[str]) -> str:
     return p
 
 
-def _roots(data_dir: Path | str | None) -> list[str]:
-    """Where a baseline may be below, resolved: the bench owner's folder and the scenario folder (when it is known).
-    A root is left out when a symbolic link on its way leads it out of where it is written (``~/workplace/vstatd-team``
-    as a link to ``~``, to ``~/.ssh`` or to another user's home would let that folder in), or when it is the home
-    folder or above it."""
-    out = [os.path.abspath(os.path.expanduser(TEAM_DIR))]
+def _root_refused(path: str) -> str:
+    """Why the root written as *path* (absolute) is left out ("" when it holds), judged on where it resolves.
+
+    The root itself must not be a symbolic link (``~/workplace/vstatd-team`` as a link to ``~``, ``~/.ssh`` or another
+    user's home would let that folder in), and it must not resolve to the home folder or above it. A link above it
+    is followed (``~/workplace`` on another disk, ``$HOME`` itself a link, ``${sample}`` set through a link), but a
+    root such a link moved must not land in a dot folder of this home (``~/workplace -> ~/.ssh``) or in another
+    user's home (``~/workplace -> /Users/bob/workplace``). Those two rules are for a root a link moved only: one
+    written where it is is judged as before, so a scenario folder cloned under ``~/.local`` or in ``/Users/Shared``
+    still holds."""
+    home, real = _home(), os.path.realpath(path)
+    if real != os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path)):
+        return "它本身是链接"
+    if real == home or _under(home, real):
+        return "它是家目录或家目录的上级"
+    if real == path:  # no link on its way
+        return ""
+    if _under(real, home):  # the dot rule only below this home: outside it relpath starts with ..
+        if any(part.startswith(".") for part in PurePosixPath(os.path.relpath(real, home)).parts):
+            return "它解析到以 . 开头的文件夹里"
+    elif _under(real, os.path.dirname(home)):
+        return "它解析到别人的家目录里"
+    return ""
+
+
+def _roots(data_dir: Path | str | None) -> tuple[list[str], list[str]]:
+    """Where a baseline may be below: (the roots that hold, resolved; why each other one is left out, by its name).
+    The roots are the bench owner's folder and the scenario folder (when it is known); :func:`_root_refused` says
+    which hold."""
+    out = [(TEAM_DIR, os.path.abspath(os.path.expanduser(TEAM_DIR)))]
     try:
-        out.append(os.path.abspath(paths_mod.sample_dir(data_dir)))
+        out.append((SAMPLE, os.path.abspath(paths_mod.sample_dir(data_dir))))
     except AppError:  # setup.sh has not run: a ${sample} path is refused below
         pass
-    home, real = _home(), [(os.path.realpath(p), p) for p in out]
-    return [r for r, p in real if (r == p or _under(r, p)) and r != home and not _under(home, r)]
+    kept, dropped = [], []
+    for name, path in out:
+        why = _root_refused(path)
+        if why:
+            dropped.append(f"{name} 现在不算：{why}")
+        else:
+            kept.append(os.path.realpath(path))
+    return kept, dropped
 
 
 def _data_baseline(data_dir: Path | str | None) -> str:
@@ -194,15 +224,17 @@ def _data_baseline(data_dir: Path | str | None) -> str:
 
 def baseline_refused(real: str, data_dir: Path | str | None) -> str:
     """Why the baseline that resolves to *real* may not be mounted into the checks' container ("" when it may): it
-    must be below one of :func:`_roots` or be (or be below) the data directory's ``baseline/`` folder, an existing
-    folder in every case, never the home folder itself, and with no part below its root starting with a dot (``.aws``,
-    ``.ssh``). Read when 设置 saves it and again by checks.py right before ``docker run``, on the path it mounts."""
+    must be below one of the roots that hold (:func:`_roots`, :func:`_root_refused`) or be (or be below) the data
+    directory's ``baseline/`` folder, an existing folder in every case, never the home folder itself, and with no
+    part below its root starting with a dot (``.aws``, ``.ssh``). When a root is left out, the reason names it and
+    says why. Read when 设置 saves it and again by checks.py right before ``docker run``, on the path it mounts."""
     data = _data_baseline(data_dir)
     in_data = bool(data) and (real == data or _under(real, data))
-    root = data if in_data else next((r for r in _roots(data_dir) if _under(real, r)), None)
+    kept, dropped = _roots(data_dir)
+    root = data if in_data else next((r for r in kept if _under(real, r)), None)
     if root is None or real == _home():
-        return (f"「{FIELD['baseline']}」要在 {SAMPLE}/…、{TEAM_DIR}/… 或 app 数据目录的 {DATA_BASELINE}/ 里"
-                "（它会被只读挂进跑检查的容器）")
+        return "；".join([f"「{FIELD['baseline']}」要在 {SAMPLE}/…、{TEAM_DIR}/… 或 app 数据目录的 {DATA_BASELINE}/ 里"
+                          "（它会被只读挂进跑检查的容器）", *dropped])
     if any(part.startswith(".") for part in PurePosixPath(os.path.relpath(real, root)).parts):
         return f"「{FIELD['baseline']}」里不能有以 . 开头的一段（比如 .aws、.ssh）"
     if not os.path.isdir(real):

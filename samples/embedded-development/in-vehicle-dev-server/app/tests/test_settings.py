@@ -378,6 +378,141 @@ def test_a_root_that_is_a_link_into_a_dot_folder_or_another_users_home_allows_no
     asyncio.run(go())
 
 
+def homes(tmp_path, monkeypatch, home_as=None):
+    """alice's home (<tmp>/users/alice, $HOME, or *home_as* as a link to it) beside bob's, and a disk outside both;
+    resolved first (on a Mac /var is /private/var). → (alice's home as $HOME writes it, bob's home, the disk)."""
+    tmp = tmp_path.resolve()
+    home, bob, disk = tmp / "users" / "alice", tmp / "users" / "bob", tmp / "disk"
+    for d in (home, bob / "workplace", disk):
+        d.mkdir(parents=True)
+    if home_as is not None:
+        home_as.parent.mkdir(parents=True, exist_ok=True)
+        home_as.symlink_to(home)
+        home = home_as
+    monkeypatch.setenv("HOME", str(home))
+    return home, bob, disk
+
+
+def a_sample(folder: Path) -> Path:
+    """A stand-in scenario folder at *folder* (it and its parents made). A baseline saved in 设置 is checked only
+    when it differs from the team file's (``${sample}/bench/baseline``), so these tests save ``own-baseline``."""
+    for d in ("checks", "reference-project", "bench/own-baseline"):
+        (folder / d).mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def sample_at(svc, path: Path) -> None:
+    """The scenario folder as setup.sh records it: *path*, as written."""
+    (svc.data_dir / paths.SAMPLE_FILE).write_text(json.dumps({"sample": str(path)}), encoding="utf-8")
+
+
+async def saved(routes, value):
+    r = await post(routes, {"settings": {"baseline": value}})
+    assert r.status == 200, (value, r.body)
+
+
+async def refused(routes, svc, value, *said):
+    r = await post(routes, {"settings": {"baseline": value}})
+    assert (r.status, r.code) == (400, "invalid_settings"), value
+    for s in ("只读挂进", *said):
+        assert any(s in p for p in r.body["problems"]), (value, s, r.body["problems"])
+    assert not (svc.data_dir / "settings.json").exists(), value
+
+
+def test_a_link_above_a_root_is_followed_with_workplace_on_another_disk(tmp_path, monkeypatch):
+    """From glayyiyi's review of #67: with ~/workplace a link to another disk, the team folder and a ${sample} below
+    it allowed nothing, the baseline bench.py tells a bench owner to use included. A link above a root is followed."""
+    svc, routes, _ = scenario(tmp_path, monkeypatch)
+    home, _, disk = homes(tmp_path, monkeypatch)
+    (disk / "workplace" / "vstatd-team" / "baseline").mkdir(parents=True)
+    a_sample(disk / "workplace" / "sample")
+    (home / "workplace").symlink_to(disk / "workplace")
+    sample_at(svc, home / "workplace" / "sample")
+
+    async def go():
+        for value in ("~/workplace/vstatd-team/baseline", "${sample}/bench/own-baseline"):
+            await saved(routes, value)
+
+    asyncio.run(go())
+
+
+def test_a_link_above_a_root_is_followed_with_the_home_folder_itself_a_link(tmp_path, monkeypatch):
+    """From glayyiyi's review of #67: $HOME itself a link (as /home -> /System/Volumes/Data/home) dropped both roots."""
+    svc, routes, _ = scenario(tmp_path, monkeypatch)
+    home, _, _ = homes(tmp_path, monkeypatch, home_as=tmp_path.resolve() / "links" / "alice")
+    (home / "workplace" / "vstatd-team" / "baseline").mkdir(parents=True)
+    a_sample(home / "workplace" / "sample")
+    sample_at(svc, home / "workplace" / "sample")
+
+    async def go():
+        for value in ("~/workplace/vstatd-team/baseline", "${sample}/bench/own-baseline"):
+            await saved(routes, value)
+
+    asyncio.run(go())
+
+
+def test_a_link_above_a_root_is_followed_with_the_scenario_folder_set_through_a_link(tmp_path, monkeypatch):
+    """From glayyiyi's review of #67: ${sample} set through a link allowed nothing, as setup.sh records it in
+    sample.json and as VSTATD_SAMPLE gives it."""
+    svc, routes, _ = scenario(tmp_path, monkeypatch)
+    _, _, disk = homes(tmp_path, monkeypatch)
+    a_sample(disk / "src" / "sample")
+    via = tmp_path.resolve() / "src-link"
+    via.symlink_to(disk / "src")
+    sample_at(svc, via / "sample")
+
+    async def go():
+        await saved(routes, "${sample}/bench/own-baseline")
+        (svc.data_dir / "settings.json").unlink()
+        (svc.data_dir / paths.SAMPLE_FILE).unlink()
+        monkeypatch.setenv("VSTATD_SAMPLE", str(via / "sample"))
+        await saved(routes, "${sample}/bench/own-baseline")
+
+    asyncio.run(go())
+
+
+def test_a_root_a_link_moved_into_a_dot_folder_or_another_users_home_or_a_root_that_is_a_link_allows_nothing(
+        tmp_path, monkeypatch):
+    """The other side of following a link above a root: ~/workplace linked to ~/.ssh or to bob's workplace lets in
+    neither the team folder nor a ${sample} below it, and the team folder itself a link stays refused. The reason
+    names the root and says why."""
+    svc, routes, _ = scenario(tmp_path, monkeypatch)
+    home, bob, disk = homes(tmp_path, monkeypatch)
+    for target in (home / ".ssh" / "workplace", bob / "workplace"):
+        (target / "vstatd-team" / "sub").mkdir(parents=True)
+        a_sample(target / "sample")
+    (disk / "elsewhere" / "sub").mkdir(parents=True)
+    workplace = home / "workplace"
+    sample_at(svc, workplace / "sample")
+
+    async def go():
+        for target, why in ((home / ".ssh" / "workplace", "它解析到以 . 开头的文件夹里"),
+                            (bob / "workplace", "它解析到别人的家目录里")):
+            workplace.unlink(missing_ok=True)
+            workplace.symlink_to(target)
+            await refused(routes, svc, "~/workplace/vstatd-team/sub", f"~/workplace/vstatd-team 现在不算：{why}")
+            await refused(routes, svc, "${sample}/bench/own-baseline", f"${{sample}} 现在不算：{why}")
+        workplace.unlink()
+        (workplace / "vstatd-team").parent.mkdir()
+        (workplace / "vstatd-team").symlink_to(disk / "elsewhere")
+        await refused(routes, svc, "~/workplace/vstatd-team/sub", "~/workplace/vstatd-team 现在不算：它本身是链接")
+
+    asyncio.run(go())
+
+
+def test_a_scenario_folder_written_beside_the_home_folder_holds_as_before(tmp_path, monkeypatch):
+    """The two rules a link above a root brings are for a root such a link moved only. A ${sample} written where it
+    is, beside the home folder (as /Users/Shared), holds as at 21532db."""
+    svc, routes, _ = scenario(tmp_path, monkeypatch)
+    home, _, _ = homes(tmp_path, monkeypatch)
+    sample_at(svc, a_sample(home.parent / "shared" / "sample"))
+
+    async def go():
+        await saved(routes, "${sample}/bench/own-baseline")
+
+    asyncio.run(go())
+
+
 def test_a_baseline_in_the_scenario_or_the_team_folder_must_be_an_existing_folder_too(tmp_path, monkeypatch):
     """From glayyiyi's review of #67: only the data directory's baseline/ had to be a folder, so a file or a missing
     path below ${sample}/ or the team folder was saved. Each is refused; an existing folder holds."""
