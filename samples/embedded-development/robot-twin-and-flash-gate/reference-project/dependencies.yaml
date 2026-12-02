@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: MIT-0
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+#
+# The build's dependency list: every component that ends up in an image, with its licence. checks/sbom.sh (build plan
+# item 5) fails when an image's SPDX software bill of materials leaves one out. Tools that build or test the images
+# but put nothing into them are listed separately. Versions are those of the build environment (tools/Dockerfile).
+images:
+  controller:
+    file: build-cm3/rb1_fw.bin
+    components:
+      - name: rb1-firmware
+        version: 1.0.0
+        licence: MIT-0
+        source: src/
+      - name: newlib-nano
+        version: 4.4.0.20231231
+        # newlib is a collection with a licence per file (the package's copyright file); memcpy, memset and memcmp
+        # are under BSD-style licences. checks/sbom.sh records the per-file licence of what is linked.
+        licence: LicenseRef-newlib-per-file
+        source: Ubuntu 24.04 package libnewlib-arm-none-eabi
+        note: from libc_nano.a, memcpy (newlib/libc/machine/arm/memcpy-armv7m.S), memset, memcmp (newlib/libc/string)
+      - name: libgcc
+        version: 13.2.rel1
+        licence: GPL-3.0-or-later WITH GCC-exception-3.1
+        source: Ubuntu 24.04 package gcc-arm-none-eabi
+        note: 64-bit division helpers (_aeabi_ldivmod.o, _udivmoddi4.o, _dvmd_tls.o)
+  bootloader:
+    # MCUboot and its crypto library, compiled into the bootloader image. Build plan item 4 fills this in with the
+    # versions it builds.
+    components: []
+  main-computer:
+    # The robot app and the update client. The second part of build plan item 2 fills this in.
+    components: []
+build-only:
+  - {name: gcc-arm-none-eabi, version: 13.2.rel1, licence: GPL-3.0-or-later WITH GCC-exception-3.1}
+  - {name: gcc, version: "13", licence: GPL-3.0-or-later WITH GCC-exception-3.1}
+  - {name: cmake, version: "3.28", licence: BSD-3-Clause}
+  - {name: ninja-build, version: "1.11", licence: Apache-2.0}
+  - {name: unity, version: 2.6.1, licence: MIT}
+  - {name: cppcheck, version: "2.13", licence: GPL-3.0-or-later}
+  - {name: clang-tidy, version: "18", licence: Apache-2.0 WITH LLVM-exception}
+  - {name: clang, version: "18", licence: Apache-2.0 WITH LLVM-exception}
+  - {name: python3-numpy, licence: BSD-3-Clause}
+  - {name: python3-scipy, licence: BSD-3-Clause}
+  - {name: python3-yaml, licence: MIT}
