@@ -86,7 +86,9 @@ pulse-width modulation (PWM).
 wheel gives 0.45 N·m at standstill and none at 1.26 m/s, so the guard's torque limit (§3.3) is available only up to
 0.38 m/s, and at 0.80 m/s a wheel gives at most 0.16 N·m.
 
-**§2.3 IMU.** A six-axis IMU (accelerometer and gyroscope) is mounted on the body 0.050 m above the axle.
+**§2.3 IMU.** A six-axis IMU (accelerometer and gyroscope) is mounted on the body 0.050 m above the axle, with its x
+axis forward, y to the left and z up; upright and at rest it reads +1 g on z, and a positive rate about y increases
+the tilt. Encoder counts and motor commands are positive for forward motion of their wheel.
 
 | Quantity | Value |
 | --- | --- |
@@ -137,7 +139,8 @@ RB1-NOTES rev 1.0 · page 4 of 8
 ## §4 The controller's interface
 
 **§4.1 Link.** UART, 115,200 bit/s, 8 data bits, no parity, 1 stop bit. Each frame is
-`0xA5 <type> <length> <payload> <crc8>`, with CRC-8/SMBUS over type, length and payload.
+`0xA5 <type> <length> <payload> <crc8>`, with CRC-8/SMBUS over type, length and payload. Payloads are at most 16
+bytes; multi-byte fields are little-endian.
 
 **§4.2 Commands from the main computer.**
 
@@ -146,7 +149,7 @@ RB1-NOTES rev 1.0 · page 4 of 8
 | 0x10 | `drive` | speed (int16, mm/s), turn rate (int16, 0.1 °/s) | Sets the target speed and turn rate, limited by §3.3; ignored unless motion is enabled |
 | 0x11 | `motion` | 0 or 1 | Enables or disables driving; 0 is always accepted |
 | 0x12 | `stop` | none | Target speed and turn rate to 0 |
-| 0x20 | `read` | register (uint8, §4.5) | Answers with a `value` frame (0x21) |
+| 0x20 | `read` | register (uint8, §4.5) | Answers with a `value` frame (0x21): register (uint8), value (uint32) |
 
 **§4.3 Telemetry.** The controller sends a telemetry frame (0x30) every 20 ms: tilt (int16, 0.01°), tilt rate (int16,
 0.1 °/s), left and right wheel speed (int16, mm/s), travel (int32, mm), battery voltage (uint16, mV) and flags
