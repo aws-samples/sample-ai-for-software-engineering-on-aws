@@ -26,24 +26,26 @@ def spdx_id(text):
     return re.sub(r"[^A-Za-z0-9.-]", "-", text)
 
 
-def sha256(path):
+def digests(path):
     with open(path, "rb") as f:
-        return hashlib.sha256(f.read()).hexdigest()
+        data = f.read()
+    return hashlib.sha256(data).hexdigest(), hashlib.sha1(data).hexdigest()
 
 
 def document(image, path, deps, commit, created):
     components = deps["images"][image]["components"]
-    digest = sha256(path)
+    digest, sha1 = digests(path)
     doc = {
         "spdxVersion": "SPDX-2.3",
         "dataLicense": "CC0-1.0",
         "SPDXID": "SPDXRef-DOCUMENT",
         "name": f"rb1-{image}-image",
-        "documentNamespace": f"https://spdx.org/spdxdocs/rb1-{image}-{uuid.uuid5(NAMESPACE, digest)}",
+        "documentNamespace": f"https://spdx.org/spdxdocs/rb1-{image}-{uuid.uuid5(NAMESPACE, digest + commit)}",
         "creationInfo": {"created": created, "creators": ["Tool: rb1 tools/make-sbom.py"],
                          "comment": f"Built from source commit {commit}"},
         "files": [{"fileName": f"./{path.split('/')[-1]}", "SPDXID": "SPDXRef-File-image",
-                   "checksums": [{"algorithm": "SHA256", "checksumValue": digest}]}],
+                   "checksums": [{"algorithm": "SHA256", "checksumValue": digest},
+                                 {"algorithm": "SHA1", "checksumValue": sha1}]}],
         "packages": [],
         "relationships": [{"spdxElementId": "SPDXRef-DOCUMENT", "relationshipType": "DESCRIBES",
                            "relatedSpdxElement": "SPDXRef-File-image"}],
@@ -60,10 +62,13 @@ def document(image, path, deps, commit, created):
         doc["relationships"].append({"spdxElementId": "SPDXRef-File-image", "relationshipType": "CONTAINS",
                                      "relatedSpdxElement": pid})
         refs.update(re.findall(r"LicenseRef-[A-Za-z0-9.-]+", comp["licence"]))
+    texts = deps.get("licence_refs", {})
+    missing = sorted(ref for ref in refs if ref not in texts)
+    if missing:
+        raise SystemExit(f"dependencies.yaml licence_refs has no text for {', '.join(missing)}")
     if refs:
         doc["hasExtractedLicensingInfos"] = [
-            {"licenseId": ref, "name": ref, "extractedText": deps.get("licence_refs", {}).get(ref, "See the source.")}
-            for ref in sorted(refs)]
+            {"licenseId": ref, "name": ref, "extractedText": " ".join(texts[ref].split())} for ref in sorted(refs)]
     return doc
 
 

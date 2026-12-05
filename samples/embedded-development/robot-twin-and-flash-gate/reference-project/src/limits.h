@@ -67,13 +67,13 @@
 #define HALF_TRACK_PER_DPS_GAIN GAIN(20497, -9) /* TRACK-WIDTH: 0.070 m x pi/180 per deg/s */
 
 /* --- Balance controller. Gains from design/balance_gains.py (a planar model, a design aid, not evidence) --- */
-#define K_TILT_GAIN GAIN(-31391, 1)  /* design: -1.9160 m/s^2 per deg of tilt from the balance angle */
-#define K_RATE_GAIN GAIN(-19525, -2) /* design: -0.14896 m/s^2 per deg/s */
-#define K_SPEED_GAIN GAIN(-16841, 5) /* design: -16.446 m/s^2 per m/s of commanded speed above the target */
+#define K_TILT_GAIN GAIN(-31391, 1)  /* design choice: -1.9160 m/s^2 per deg of tilt from the balance angle */
+#define K_RATE_GAIN GAIN(-19525, -2) /* design choice: -0.14896 m/s^2 per deg/s */
+#define K_SPEED_GAIN GAIN(-16841, 5) /* design choice: -16.446 m/s^2 per m/s of commanded speed above the target */
 /* MASS-BODY, MASS-WHEEL, WHEEL-RADIUS: r (M + 2 m_w + 2 I_w / r^2) / 2 = 0.040 x 1.70 / 2 = 0.0340 N*m per m/s^2,
  * with I_w = m_w r^2 / 2 (each wheel a uniform disc, a design assumption). */
 #define FF_TORQUE_GAIN GAIN(17826, -4)
-#define K_WHEEL_GAIN GAIN(16384, 1)  /* design: 1.0 N*m per m/s of wheel speed error */
+#define K_WHEEL_GAIN GAIN(16384, 1)  /* design choice: 1.0 N*m per m/s of wheel speed error */
 #define INV_STALL_GAIN GAIN(18204, 2) /* MOTOR-STALL: 1 / 0.45 N*m */
 #define INV_NOLOAD_GAIN GAIN(26006, 0) /* MOTOR-NOLOAD: 1 / 1.26 m/s */
 
