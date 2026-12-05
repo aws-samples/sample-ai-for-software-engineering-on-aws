@@ -11,10 +11,10 @@
 - **§1.3** Fixed-point arithmetic as in `[RB1-NOTES p.4 §3.2]`. No `float` or `double` in code that the controller
   build links; the host build's test code may use them.
 - **§1.4** The balance loop's interrupt handler does no blocking call, no serial output and no flash access.
-- **§1.5** Everything that touches a register goes through the HAL, so that the same source builds for the controller
-  and for the host.
+- **§1.5** Everything that touches a register goes through the HAL, in `src/hal/`, so that the same source builds for
+  the controller and for the host.
 - **§1.6** Limits, thresholds and gains come from one header, `src/limits.h`, each with the fact entry it implements in
-  a comment.
+  a comment, or, for a value that no fact sets, the words "design choice".
 
 ## §2 Build
 
@@ -26,7 +26,8 @@
 - **§2.4** Static analysis on the controller build's `compile_commands.json`: cppcheck 2.13 with `--std=c11
   --enable=warning,style,performance,portability --inline-suppr`, and clang-tidy 18 with the checks `bugprone-*`,
   `cert-*`, `clang-analyzer-*` and `readability-magic-numbers` (limits and gains belong in `src/limits.h`, §1.6). An
-  inline suppression names the reason. A team that follows MISRA C replaces these with its own tool and rule set.
+  inline suppression names one check and the reason: `// cppcheck-suppress <id> -- <reason>` or
+  `// NOLINT(<check>): <reason>`. A team that follows MISRA C replaces these with its own tool and rule set.
 
 ## §3 Resource limits
 
