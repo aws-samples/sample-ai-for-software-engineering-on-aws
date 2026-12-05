@@ -3,10 +3,11 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 """checks/size.sh: flash and RAM of the controller image within the limits of [TR §3.1].
 
-Judges the ELF that checks/build.sh produced for the same commit (its digest must still match). Reads its loadable
-segments: flash is every byte stored in the image (the file size of each segment), RAM every byte that lives in RAM
-at run time (the memory size of each segment that is copied there or only reserved, stack included). Both must stay
-within 90 % of the notes' 184 KiB and 64 KiB [RB1-NOTES p.4 §3.5].
+Judges the ELF and the image that checks/build.sh produced for the same commit (their digests must still match). Reads
+the ELF's loadable segments: flash is every byte stored in the image (the file size of each segment, and at least the
+size of the `.bin` that is flashed), RAM every byte that lives in RAM at run time (the memory size of each writable
+segment, of each copied to RAM, and of each only reserved, stack included). Both must stay within 90 % of the notes'
+184 KiB and 64 KiB [RB1-NOTES p.4 §3.5].
 """
 
 import pathlib
@@ -15,27 +16,29 @@ import sys
 
 import common as c
 
-LOAD = re.compile(r"^\s*LOAD\s+0x[0-9a-f]+\s+0x([0-9a-f]+)\s+0x([0-9a-f]+)\s+0x([0-9a-f]+)\s+0x([0-9a-f]+)", re.I)
+LOAD = re.compile(r"^\s*LOAD\s+0x[0-9a-f]+\s+0x([0-9a-f]+)\s+0x([0-9a-f]+)\s+0x([0-9a-f]+)\s+0x([0-9a-f]+)\s+"
+                  r"([RWE ]+?)\s+0x", re.I)
 
 
 def usage(readelf_segments):
-    """(flash bytes, RAM bytes) from `readelf -lW` output."""
-    flash = ram = 0
+    """(flash bytes, RAM bytes, segments parsed) from `readelf -lW` output."""
+    flash = ram = n = 0
     for line in readelf_segments.splitlines():
         m = LOAD.match(line)
         if not m:
             continue
-        vaddr, paddr, filesz, memsz = (int(x, 16) for x in m.groups())
+        n += 1
+        vaddr, paddr, filesz, memsz = (int(x, 16) for x in m.groups()[:4])
         flash += filesz
-        if vaddr != paddr or filesz == 0:
+        if "W" in m.group(5) or vaddr != paddr or filesz == 0:
             ram += memsz
-    return flash, ram
+    return flash, ram, n
 
 
 def body(args, r):
     lim = c.limits()
     project = pathlib.Path(args.project).resolve()
-    commit, why = c.judged_commit(project, args.local)
+    commit, why = c.judged_project(project, args.local)
     if why:
         r.reason(why)
         return c.BLOCKED, "cannot judge the tree"
@@ -49,10 +52,13 @@ def body(args, r):
     elf = pathlib.Path(build["details"]["artifacts"]["controller_elf"]["path"])
     r.input("controller_elf", elf)
     rc, out = c.tool_output(["arm-none-eabi-readelf", "-lW", elf], r.log)
-    if rc != 0 or "LOAD" not in out:
-        r.reason("arm-none-eabi-readelf could not list the image's segments")
+    flash, ram, n = usage(out) if rc == 0 else (0, 0, 0)
+    if n == 0:
+        r.reason("arm-none-eabi-readelf listed no loadable segment of the image")
         return c.BLOCKED, "cannot read the image"
-    flash, ram = usage(out)
+    image = pathlib.Path(build["details"]["artifacts"]["controller_image"]["path"])
+    r.input("controller_image", image)
+    flash = max(flash, image.stat().st_size)
     share = lim["size_share_percent"]
     flash_max, ram_max = lim["flash_bytes"] * share // 100, lim["ram_bytes"] * share // 100
     r.data["details"].update({"flash_bytes": flash, "flash_max": flash_max, "ram_bytes": ram, "ram_max": ram_max})

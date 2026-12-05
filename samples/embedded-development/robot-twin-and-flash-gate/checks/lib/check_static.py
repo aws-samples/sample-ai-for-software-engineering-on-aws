@@ -30,16 +30,18 @@ SUPPRESSION_FORMS = (
 )
 
 
-def suppression_problems(tree):
+def suppression_problems(tree, files=None):
+    """Inline suppressions that do not name one check and a reason, in the analysed files and the headers under src/."""
     problems = []
-    for path in sorted((pathlib.Path(tree) / "src").rglob("*")):
-        if path.suffix not in c.SOURCE_SUFFIXES or not path.is_file():
+    paths = set(pathlib.Path(f) for f in files or []) | set((pathlib.Path(tree) / "src").rglob("*.h"))
+    paths |= set((pathlib.Path(tree) / "src").rglob("*.c"))
+    for path in sorted(paths):
+        if path.suffix not in c.SOURCE_SUFFIXES or not path.is_file() or not path.is_relative_to(tree):
             continue
         for n, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
             if SUPPRESSION.search(line) and not any(f.search(line) for f in SUPPRESSION_FORMS):
                 problems.append(f"{path.relative_to(tree)}:{n}: a suppression must name one check and its reason "
-                                f"(`// cppcheck-suppress <id> -- <reason>` or `// NOLINT(<check>): <reason>`, TR "
-                                f"§2.4): {line.strip()}")
+                                f"in a form of TR §2.4: {line.strip()}")
     return problems
 
 
@@ -55,7 +57,7 @@ def gcc_includes():
 def body(args, r):
     lim = c.limits()
     project = pathlib.Path(args.project).resolve()
-    commit, why = c.judged_commit(project, args.local)
+    commit, why = c.judged_project(project, args.local)
     if why:
         r.reason(why)
         return c.BLOCKED, "cannot judge the tree"
@@ -111,7 +113,7 @@ def body(args, r):
 
     for tool, ln in findings:
         r.reason(f"{tool}: {ln.replace(str(tree) + '/', '')}")
-    for p_ in suppression_problems(tree) + c.hiding_problems(tree, ("src",)):
+    for p_ in suppression_problems(tree, files) + c.hiding_problems(tree, ("src",)):
         r.reason(p_)
     r.data["details"]["findings"] = len(findings)
     if r.data["reasons"]:

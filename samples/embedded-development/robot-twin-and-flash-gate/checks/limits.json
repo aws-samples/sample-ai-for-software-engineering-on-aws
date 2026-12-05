@@ -38,7 +38,7 @@
     "value": [
       "src/hal/"
     ],
-    "source": "[TR §1.5] Everything that touches a register goes through the HAL"
+    "source": "[TR §1.5] Everything that touches a register goes through the HAL, in `src/hal/`"
   },
   "cppcheck_version": {
     "value": "2.13",
@@ -75,6 +75,6 @@
       "facts/parameters.yaml",
       "facts/rules.yaml"
     ],
-    "source": "[TR §4.2] The push tests, their seeds and their pass thresholds are frozen and versioned"
+    "source": "[REQ-RB1-007] The rated push impulse and the travel limit are frozen, with the push tests, before any code of this change is written"
   }
 }

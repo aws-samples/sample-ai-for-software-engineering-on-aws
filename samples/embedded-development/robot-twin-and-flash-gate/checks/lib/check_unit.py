@@ -3,15 +3,17 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 """checks/unit.sh: the unit tests against the host HAL, built with the sanitizers of [TR §2.2].
 
-Builds the tests of the committed tree on the host with `-fsanitize=address,undefined`, verifies from
-compile_commands.json that every file of the tests and of their copy of the firmware has the sanitizers in effect,
-then runs every test ctest knows, each in a clean environment with the sanitizers set to stop at the first report.
-Judges by exit status and by Unity's own lines (`file:line:test:PASS`): every Unity binary runs at least one test,
-none fails or is ignored, the Unity summary agrees, no sanitizer reports anything, and the known-answer test
-(`test_kat`) is among them and passes, so its expected value is the host build's [RB1-NOTES p.6 §5.5].
+Builds the tests of the committed tree on the host with `-fsanitize=address,undefined` and verifies, for every test
+binary, that every object it links (ninja's own list of its inputs) was compiled with the sanitizers in effect, the
+test framework included. Then runs every test ctest knows, with a time limit, each in a clean environment with the
+sanitizers set to stop at the first report. Judges by exit status and by Unity's own lines (`file:line:test:PASS`):
+every Unity binary runs at least one test, none fails or is ignored, the Unity summary agrees, no sanitizer reports
+anything, and the known-answer test (`test_kat`) is among them and passes, so its expected value is the host build's
+[RB1-NOTES p.6 §5.5].
 """
 
 import json
+import os
 import pathlib
 import re
 import shlex
@@ -25,6 +27,7 @@ UNITY_LINE = re.compile(r"^(?P<file>[^:\s]+):(?P<line>\d+):(?P<test>\w+):(?P<sta
 UNITY_SUMMARY = re.compile(r"^(\d+) Tests (\d+) Failures (\d+) Ignored\s*$")
 SANITIZER = re.compile(r"(ERROR: AddressSanitizer: .*|ERROR: LeakSanitizer: .*|SUMMARY: \w+Sanitizer: .*|"
                        r".*runtime error: .*)")
+TEST_TIMEOUT_S = 120
 SANITIZER_ENV = {"ASAN_OPTIONS": "halt_on_error=1:detect_leaks=1:abort_on_error=0",
                  "UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1"}
 
@@ -42,15 +45,34 @@ def unity_results(output):
     return tests, summary
 
 
+def sanitized(entry, want):
+    """Whether the sanitizers are in effect for this compile command: the last -fsanitize= has them all, and no
+    -fno-sanitize takes one back."""
+    args = entry.get("arguments") or shlex.split(entry["command"])
+    on = [a.split("=", 1)[1] for a in args if a.startswith("-fsanitize=")]
+    return bool(on) and set(want.split(",")) <= set(on[-1].split(",")) and \
+        not any(a.startswith("-fno-sanitize") for a in args)
+
+
 def sanitizer_problems(entries, tree, want):
     problems = []
     for e in entries:
-        args = e.get("arguments") or shlex.split(e["command"])
-        on = [a.split("=", 1)[1] for a in args if a.startswith("-fsanitize=")]
-        if not on or set(on[-1].split(",")) < set(want.split(",")) or any(a.startswith("-fno-sanitize") for a in args):
+        if not sanitized(e, want):
             name = pathlib.Path(e["file"]).resolve()
             problems.append(f"{name.relative_to(tree) if name.is_relative_to(tree) else name}: -fsanitize={want} not "
                             f"in effect [TR §2.2]")
+    return problems
+
+
+def linked_object_problems(test, objects, by_output, want):
+    """Every object a test binary links comes from a compile command with the sanitizers in effect."""
+    problems = []
+    for obj in objects:
+        e = by_output.get(obj)
+        if e is None:
+            problems.append(f"{test} links {obj}, which compile_commands.json does not build")
+        elif not sanitized(e, want):
+            problems.append(f"{test} links {obj}, compiled without -fsanitize={want} [TR §2.2]")
     return problems
 
 
@@ -80,7 +102,7 @@ def judge_binary(name, status, output):
 def body(args, r):
     lim = c.limits()
     project = pathlib.Path(args.project).resolve()
-    commit, why = c.judged_commit(project, args.local)
+    commit, why = c.judged_project(project, args.local)
     if why:
         r.reason(why)
         return c.BLOCKED, "cannot judge the tree"
@@ -97,10 +119,9 @@ def body(args, r):
             r.reason(ln.replace(str(tree) + "/", ""))
         return c.FAIL, "the tests do not build"
     db = json.loads((build / "compile_commands.json").read_text())
-    tested = [e for e in db if "rb1_host_test.dir" in e.get("output", e.get("command", "")) or
-              pathlib.Path(e["file"]).resolve().is_relative_to(tree / "tests")]
-    problems = sanitizer_problems(tested, tree, want)
-    problems += c.hiding_problems(tree, ("src", "tests"))
+    by_output = {str((pathlib.Path(e.get("directory", build)) / e["output"]).resolve()): e for e in db
+                 if e.get("output")}
+    problems = c.hiding_problems(tree, ("src", "tests"))
 
     listing = subprocess.run(["ctest", "--test-dir", str(build), "--show-only=json-v1"], capture_output=True,
                              text=True)
@@ -112,9 +133,20 @@ def body(args, r):
     for t in tests_known:
         cmd = t["command"]
         env = c.clean_env(**SANITIZER_ENV)
-        p = subprocess.run(cmd, cwd=t.get("properties") and next((x["value"] for x in t["properties"]
-                                                                    if x["name"] == "WORKING_DIRECTORY"), None),
-                           capture_output=True, text=True, env=env)
+        cwd = next((x["value"] for x in t.get("properties", []) if x["name"] == "WORKING_DIRECTORY"), None)
+        if not pathlib.Path(cmd[0]).name.startswith("python"):
+            target = os.path.relpath(cmd[0], build)
+            inputs = subprocess.run(["ninja", "-C", str(build), "-t", "inputs", target], capture_output=True,
+                                    text=True)
+            objects = [str((build / x).resolve()) for x in inputs.stdout.split() if x.endswith((".o", ".obj"))]
+            if inputs.returncode != 0 or not objects:
+                problems.append(f"{t['name']}: ninja cannot list what it links")
+            problems += linked_object_problems(t["name"], objects, by_output, want)
+        try:
+            p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, env=env, timeout=TEST_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            problems.append(f"{t['name']}: did not finish within {TEST_TIMEOUT_S} s")
+            continue
         out = p.stdout + p.stderr
         with open(r.log, "a") as f:
             f.write(f"$ {' '.join(cmd)}\n{out}")

@@ -5,11 +5,11 @@
 
 Pass:
 - the requirement, the push tests and the fact files are frozen: `checks/frozen.json` records a person's approval and
-  the SHA-256 of each, and each still has it [TR §4.2]. Not frozen yet, or a value still *to be set*: BLOCKED. A frozen
-  file changed since: FAIL, whoever changed it (HL-8);
-- every acceptance criterion and every `{fact: …}` of the push tests cites a fact entry that exists [TR §4.1];
-- every limit, threshold and gain in the project's `src/limits.h` names the fact it implements or says it is a design
-  choice [TR §1.6];
+  the SHA-256 of each, and each still has it [TR §4.2]. Not frozen yet, or a value or a text still *to be set* or *to
+  be confirmed*: BLOCKED. A frozen file changed since: FAIL, whoever changed it (HL-8);
+- every acceptance criterion cites a fact entry that exists, and every setting and pass threshold of the push tests is
+  a `{fact: …}` reference to one, not a number of its own [TR §4.1];
+- every `#define` of the project's `src/limits.h` names the fact it implements or says "design choice" [TR §1.6];
 - every hazard of the hazard log is verified by a check that exists in `checks/` or by one of the gates of the
   scenario page, section 3;
 - the twin's parameters, once the twin exists (build plan item 3), each cite a fact entry.
@@ -22,14 +22,14 @@ import sys
 
 import common as c
 
-# The gates and bench tests of the scenario page (section 3, "Checks and gates before the robot"), which the hazard
-# log may name instead of a check. Build plan items 4 and 6 build them.
+# What the hazard log may name instead of a check: the gates of the scenario page, section 3, the guardrails of its
+# section 4 and the bench tests of build plan item 4. Build plan items 4 and 6 build them.
 GATES = ("the flash gate", "the bench tests of build plan item 4", "the self-test on the emulated board",
-         "the `twin` server's read-only guardrail", "the flash gate's backup and read-back",
-         "the flash gate refuses")
+         "the `twin` server's read-only guardrail")
 CHECK_NAME = re.compile(r"`checks/([\w-]+)\.sh`")
-DEFINE = re.compile(r"^#define\s+(\w+)\s+(.+?)\s*(?:/\*(.*?)(?:\*/|$))?\s*$")
-VALUE = re.compile(r"^\(?-?(?:0x[0-9a-fA-F]+|\d+)u?\)?$|^GAIN\(")
+DEFINE = re.compile(r"^\s*#\s*define\s+(\w+)(?:\s+(.*?))?\s*(?:/\*(.*?)(?:\*/|$)|//(.*))?\s*$")
+OPEN = re.compile(r"to be (set|confirmed)", re.I)
+TEST_REFS = ("fall", "stable", "push_point", "battery")
 
 
 def table_rows(md, first_col):
@@ -60,10 +60,23 @@ def frozen_problems(knowledge, record_path, frozen_files, facts):
             failed.append(f"{name} changed after it was frozen; a change to it is a change to the requirement, "
                           f"approved by a person [TR §4.2]")
     for fid, entry in facts.items():
-        for k, v in (entry.get("values") or {}).items():
-            if v is None:
-                blocked.append(f"fact {fid}: {k} is still to be set")
+        if has_null(entry.get("values") or {}) or OPEN.search(entry.get("statement", "")):
+            blocked.append(f"fact {fid} is still to be set or to be confirmed")
+    for name in ("requirement.md", "tests/push-tests.yaml"):
+        path = knowledge / name
+        if path.is_file() and OPEN.search(path.read_text()):
+            blocked.append(f"{name} still has a value to be set or to be confirmed")
     return blocked, failed
+
+
+def has_null(v):
+    if v is None:
+        return True
+    if isinstance(v, dict):
+        return any(has_null(x) for x in v.values())
+    if isinstance(v, list):
+        return any(has_null(x) for x in v)
+    return False
 
 
 def requirement_problems(requirement, facts):
@@ -81,8 +94,19 @@ def requirement_problems(requirement, facts):
 
 
 def push_test_problems(tests_text, facts):
-    return [f"tests/push-tests.yaml cites {f}, which is not a fact entry"
-            for f in re.findall(r"fact: ([A-Z][A-Z0-9-]+)", tests_text) if f not in facts]
+    import yaml
+
+    tests = yaml.safe_load(tests_text)
+    problems = []
+    refs = [(k, tests.get(k)) for k in TEST_REFS] + [(f"pass.{k}", v) for k, v in (tests.get("pass") or {}).items()]
+    if not tests.get("pass"):
+        problems.append("tests/push-tests.yaml has no pass thresholds")
+    for key, v in refs:
+        if not isinstance(v, dict) or set(v) != {"fact"}:
+            problems.append(f"tests/push-tests.yaml {key}: must be a {{fact: …}} reference, not {v!r} [TR §4.1]")
+        elif v["fact"] not in facts:
+            problems.append(f"tests/push-tests.yaml {key} cites {v['fact']}, which is not a fact entry")
+    return problems
 
 
 def limits_problems(limits_h, facts):
@@ -90,15 +114,16 @@ def limits_problems(limits_h, facts):
     lines = limits_h.splitlines()
     for i, line in enumerate(lines):
         m = DEFINE.match(line)
-        if not m or not VALUE.match(m.group(2)):
+        if not m or not m.group(2) or m.group(1).endswith("_H"):
             continue
         n += 1
-        comment = m.group(3) or ""
+        comment = m.group(3) or m.group(4) or ""
         # Without its own comment, a #define takes the block comment above it, or above the group of #defines
         # it belongs to.
         if not comment.strip():
             j = i - 1
-            while j >= 0 and DEFINE.match(lines[j]) and not DEFINE.match(lines[j]).group(3):
+            while j >= 0 and DEFINE.match(lines[j]) and not (DEFINE.match(lines[j]).group(3) or
+                                                             DEFINE.match(lines[j]).group(4)):
                 j -= 1
             if j >= 0 and lines[j].strip().endswith("*/"):
                 end = j
@@ -110,8 +135,8 @@ def limits_problems(limits_h, facts):
                    if f not in facts and not f.startswith(("RB1-", "REQ-", "TR-", "HL-", "AC-"))]
         if unknown:
             problems.append(f"src/limits.h {m.group(1)}: cites {', '.join(unknown)}, not a fact entry")
-        if not cited and "design" not in comment.lower():
-            problems.append(f"src/limits.h {m.group(1)}: names no fact entry and is not marked a design choice "
+        if not cited and not c.DESIGN_CHOICE.search(comment):
+            problems.append(f"src/limits.h {m.group(1)}: names no fact entry and does not say \"design choice\" "
                             f"[TR §1.6]")
     return problems, n
 
@@ -127,7 +152,7 @@ def hazard_problems(hazards, checks_dir):
         for name in names:
             if not (checks_dir / f"{name}.sh").is_file():
                 problems.append(f"{cells[0]} is verified by checks/{name}.sh, which does not exist")
-        if not names and not any(g in verified for g in GATES):
+        if not names and not any(g in verified.lower() for g in GATES):
             problems.append(f"{cells[0]} names neither a check nor a gate of the scenario page: {verified}")
     return problems, len(rows)
 
@@ -135,7 +160,7 @@ def hazard_problems(hazards, checks_dir):
 def body(args, r):
     lim = c.limits()
     project = pathlib.Path(args.project).resolve()
-    commit, why = c.judged_commit(project, args.local)
+    commit, why = c.judged_project(project, args.local)
     if why:
         r.reason(why)
         return c.BLOCKED, "cannot judge the tree"

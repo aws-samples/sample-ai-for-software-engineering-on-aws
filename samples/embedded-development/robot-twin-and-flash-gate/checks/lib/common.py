@@ -28,7 +28,6 @@ EXIT = {PASS: 0, FAIL: 1, USAGE: 2, BLOCKED: 3}
 CHECKS_DIR = pathlib.Path(__file__).resolve().parent.parent
 SAMPLE_DIR = CHECKS_DIR.parent
 KNOWLEDGE_DIR = SAMPLE_DIR / "knowledge"
-PROJECT_DIR = SAMPLE_DIR / "reference-project"
 SOURCE_SUFFIXES = (".c", ".h")
 
 
@@ -222,6 +221,21 @@ def main(check, tier, add_args, body):
 # ---------------------------------------------------------------------------------------------------- robot
 
 FACT_ID = re.compile(r"\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*\b")
+# The words of TR §1.6 for a value no fact sets.
+DESIGN_CHOICE = re.compile(r"\bdesign choice\b", re.I)
+# Output sections of a link map that put nothing into the image.
+NOT_IN_IMAGE = re.compile(r"^\.(comment|ARM\.attributes|debug\w*|stab\w*|note\.gnu\.build-id|gnu\.attributes)$|"
+                          r"^/DISCARD/$")
+MAP_LINE = re.compile(r"^\s*(?:(?:\.\S+|COMMON|[A-Za-z_]\w*)\s+)?0x[0-9a-fA-F]+\s+0x([0-9a-fA-F]+)\s+(\S.*?)\s*$")
+
+
+def judged_project(project, local):
+    """judged_commit, and the project must be the root of its own git work tree: what `materialize` copies is then
+    the whole project (from a subdirectory, `git archive HEAD -- .` names members without the prefix)."""
+    prefix = git(project, "rev-parse", "--show-prefix")
+    if prefix.returncode == 0 and prefix.stdout.strip():
+        return None, f"{project} is a subdirectory of a git work tree; give the project as its own work tree"
+    return judged_commit(project, local)
 
 
 def facts():
@@ -262,3 +276,36 @@ def build_result(results, commit):
         if not p.is_file() or sha256(p) != art["sha256"]:
             return None, f"{name} ({p}) is missing or no longer has the digest checks/build.sh recorded"
     return build, None
+
+
+def map_inputs(map_text):
+    """The inputs that put bytes into the image, from a GNU ld map's memory map, as the paths the map gives
+    (`/…/libgcc.a(_udivmoddi4.o)`, `CMakeFiles/rb1_fw.elf.dir/src/fixed.c.obj`), or None without a memory map. Only
+    input sections of output sections that are in the image count, and only those with a size."""
+    if "Linker script and memory map" not in map_text:
+        return None
+    found, section = set(), None
+    for line in map_text.split("Linker script and memory map", 1)[1].splitlines():
+        if line and not line[0].isspace():
+            section = line.split()[0]
+            continue
+        if section is None or NOT_IN_IMAGE.match(section) or line.lstrip().startswith("*fill*"):
+            continue
+        m = MAP_LINE.match(line)
+        if m and int(m.group(1), 16):
+            found.add(m.group(2))
+    return found
+
+
+def toolchain_archive_dirs(flags):
+    """The folders of the C library and libgcc that arm-none-eabi-gcc links for these flags (its multilib)."""
+    dirs = set()
+    for arg in ("-print-libgcc-file-name", "-print-file-name=libc_nano.a", "-print-file-name=libc.a"):
+        try:
+            p = subprocess.run(["arm-none-eabi-gcc", *flags, arg], capture_output=True, text=True)
+        except FileNotFoundError:
+            return set()
+        path = pathlib.Path(p.stdout.strip())
+        if p.returncode == 0 and path.is_absolute() and path.is_file():
+            dirs.add(str(path.resolve().parent))
+    return dirs
