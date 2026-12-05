@@ -37,7 +37,7 @@
 
 - **§4.1** A behaviour change starts from a change request whose acceptance criteria each cite a fact entry.
 - **§4.2** The push tests, their seeds and their pass thresholds are frozen and versioned in `tests/push-tests.yaml`
-  before any code is written. Changing them is a change to the requirement, approved by a person, never part of a
+  before any code of the change is written. Changing them is a change to the requirement, approved by a person, never part of a
   firmware change.
 - **§4.3** The twin judges a design only while its error on the recorded pushes is within the verification plan.
   Its parameters come from the fact entries; they are not tuned to the recorded pushes.

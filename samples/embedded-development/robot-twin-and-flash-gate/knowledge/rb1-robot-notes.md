@@ -85,7 +85,8 @@ pulse-width modulation (PWM).
 
 **§2.2 Torque and speed.** At a given voltage the torque a motor can give falls linearly with its speed. At 7.4 V each
 wheel gives 0.45 N·m at standstill and none at 1.26 m/s, so the guard's torque limit (§3.3) is available only up to
-0.38 m/s, and at 0.80 m/s a wheel gives at most 0.16 N·m.
+0.38 m/s, and at 0.80 m/s a wheel gives at most 0.16 N·m. The stall torque and the no-load speed scale with the
+battery voltage, so with a nearly empty battery both are about 11 % lower than at 7.4 V.
 
 **§2.3 IMU.** A six-axis IMU (accelerometer and gyroscope) is mounted on the body 0.050 m above the axle, with its x
 axis forward, y to the left and z up; upright and at rest it reads +1 g on z, and a positive rate about y increases
@@ -132,7 +133,7 @@ reported in the telemetry flags (§4.3).
 It does not restart them until the robot has been on its stand and stood up again.
 
 **§3.5 Memory.** The application image shall fit in 184 KiB of flash and 64 KiB of RAM, stack included. The rest of
-its slot holds the image header and trailer (§5.3).
+its slot holds the image header, the TLV area and the image trailer (§5.3, §5.4).
 
 RB1-NOTES rev 1.0 · page 4 of 8
 
@@ -182,25 +183,29 @@ slot. The bootloader swaps it into the primary slot, through the scratch area, f
 
 | Partition | Start | Size | Written by |
 | --- | --- | --- | --- |
-| Bootloader | 0x0000_0000 | 32 KiB | The factory only |
-| Calibration | 0x0000_8000 | 4 KiB | The calibration procedure only |
-| Reserved | 0x0000_9000 | 28 KiB | Nothing; kept free so that the slots start on a 64 KiB boundary |
+| Bootloader | 0x0000_0000 | 48 KiB | The factory only |
+| Calibration | 0x0000_C000 | 4 KiB | The calibration procedure only |
+| Reserved | 0x0000_D000 | 12 KiB | Nothing; kept free so that the slots start on a 64 KiB boundary |
 | Primary slot | 0x0001_0000 | 256 KiB | The bootloader, when it swaps |
 | Secondary slot | 0x0005_0000 | 256 KiB | The flash gate |
 | Scratch | 0x0009_0000 | 8 KiB | The bootloader, when it swaps |
+
+The flash erases in 4 KiB sectors: each slot is 64 sectors and the scratch area two. The bootloader partition holds
+MCUboot with ECDSA P-256 signature checking.
 
 **§5.2 Calibration data.** The calibration area holds the IMU's mounting offsets, the gyroscope's bias at the factory
 and the balance angle (§2.4). A full erase destroys it, and the robot then cannot balance until it is calibrated
 again.
 
 **§5.3 Images.** Every application image starts with a 512-byte header holding its size and a sequence number, and
-ends with a trailer holding the SHA-256 of header and image and an ECDSA P-256 signature over them. The bootloader
-holds the public key; the private key is held only by the signing step of the build server.
+is followed by a TLV area holding the SHA-256 of header and image and an ECDSA P-256 signature over them. The slot
+ends with the image trailer, which holds the swap state and the confirmation flag (§5.4). The bootloader holds the
+public key; the private key is held only by the signing step of the build server.
 
 **§5.4 Start.** At every start the bootloader checks the image in the primary slot: size, digest and signature. It
 swaps in a new image from the secondary slot only if that image's signature verifies. A swapped-in image runs as a
-*trial*: it confirms itself after its self-test (§5.5) passes, by setting the confirmation flag in its image trailer
-in the primary slot. If it has not confirmed itself, the next reset, from the failed self-test, the watchdog or the
+*trial*: it confirms itself after its self-test (§5.5) passes, by setting the confirmation flag in the image trailer
+at the end of the primary slot. If it has not confirmed itself, the next reset, from the failed self-test, the watchdog or the
 flash gate's time-out, swaps the previous image back. The bootloader does not compare sequence numbers; the flash gate
 refuses an image whose sequence number is lower than the running image's.
 
