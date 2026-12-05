@@ -18,7 +18,7 @@ images:
       - name: newlib-nano
         version: 4.4.0.20231231
         # newlib is a collection with a licence per file (the package's copyright file); memcpy, memset and memcmp
-        # are under BSD-style licences. checks/sbom.sh records the per-file licence of what is linked.
+        # are under BSD-style licences. checks/sbom.sh records which archive members are linked.
         licence: LicenseRef-newlib-per-file
         source: Ubuntu 24.04 package libnewlib-arm-none-eabi
         note: from libc_nano.a, memcpy (newlib/libc/machine/arm/memcpy-armv7m.S), memset, memcmp (newlib/libc/string)

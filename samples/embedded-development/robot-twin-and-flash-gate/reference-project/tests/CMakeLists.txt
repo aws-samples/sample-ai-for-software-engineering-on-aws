@@ -11,6 +11,10 @@ add_library(unity STATIC ${UNITY_DIR}/src/unity.c)
 target_include_directories(unity PUBLIC ${UNITY_DIR}/src)
 # The tests compare against values in double; the firmware itself never uses floating point [TR §1.3].
 target_compile_definitions(unity PUBLIC UNITY_INCLUDE_DOUBLE)
+if(RB1_SANITIZE)
+  # Every object of a test binary has the sanitizers, the test framework included [TR §2.2].
+  target_compile_options(unity PRIVATE -fsanitize=${RB1_SANITIZE} -fno-omit-frame-pointer -g)
+endif()
 
 # The tests link their own copy of the firmware, built with the sanitizers when RB1_SANITIZE is set.
 add_library(rb1_host_test STATIC ${RB1_CORE_SOURCES_ABS} ${PROJECT_SOURCE_DIR}/src/hal/host/hal_host.c
