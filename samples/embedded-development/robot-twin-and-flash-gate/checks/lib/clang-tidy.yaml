@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: MIT-0
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# Analyser settings of the team rules [TR §2.4]. Diagnostics in the project's own headers are reported too.
+Checks: >-
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  cert-*,
+  clang-analyzer-*,
+  -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,
+  readability-magic-numbers
+# Two checks are off: bugprone-easily-swappable-parameters would report every left/right pair of the HAL, and
+# DeprecatedOrUnsafeBufferHandling asks for the C11 Annex K functions (memcpy_s), which newlib does not provide.
+HeaderFilterRegex: '.*/src/.*\.h$'
+CheckOptions:
+  # Limits and gains belong in src/limits.h [TR §1.6]; small values such as powers of two and byte offsets are not
+  # limits.
+  - key: readability-magic-numbers.IgnoredIntegerValues
+    value: '1;2;3;4;5;6;7;8;10;12;14;15;16;20;22;24;25;26;27;32;100;255;256;1000'
+  - key: readability-magic-numbers.IgnorePowersOf2IntegerValues
+    value: 'true'
