@@ -100,13 +100,13 @@ adds [RB1-NOTES p.6 §5.1, §5.3]. On the emulated board flash offset 0 is the f
   (a plausible gravity vector, at rest), each loop period (within 5 % of 5 ms), the guard limits, that motion is
   disabled and that the calibration record is valid. Then, in the main loop, the known-answer test: 256 cycles of the
   estimator, the controller and the guard on fixed inputs, whose CRC-32 must equal the value the host build computes
-  (`src/kat_expected.h`). The twin runs the host build, so this is where the controller build shows that it computes
-  the same thing: a different integer width (`long` is 64-bit on the host and 32-bit on the Cortex-M3), the signedness
-  of plain `char`, or undefined behaviour the two compilers treat differently. The result goes to register 0x06. If all
-  pass, the image confirms itself by setting the image-ok byte in the primary slot's MCUboot trailer. If not, the
-  motors stay disabled; on a trial start the controller resets after 1 s and MCUboot swaps the previous image back. On
-  any other start (no trailer magic, or already confirmed) a reset would only start the same image again, so it stays
-  halted until a person acts.
+  (`src/kat_expected.h`). The twin runs the host build, so this is where the controller build shows that it computes the
+  same thing: a different integer width (`long` is 64-bit on an LP64 host such as Linux or macOS, and 32-bit on the
+  Cortex-M3), the signedness of plain `char`, or undefined behaviour the two compilers treat differently. The result
+  goes to register 0x06. If all pass, the image confirms itself by setting the image-ok byte in the primary slot's
+  MCUboot trailer. If not, the motors stay disabled; on a trial start the controller resets after 1 s and MCUboot swaps
+  the previous image back. On any other start (no trailer magic, or already confirmed) a reset would only start the same
+  image again, so it stays halted until a person acts.
 - **Calibration** [RB1-NOTES p.6 §5.2]: a 28-byte record with a CRC-32 at the start of the calibration area, read only.
   The balance angle is in it and nowhere else; `tools/make-calibration.py` writes one.
 
@@ -139,20 +139,25 @@ room for what the twin adds; the twin's sweep in build plan item 3 sets it.
 - **Twin (item 3):** `src/hal/host/rb1_fil.h`, a C interface to one firmware instance in `librb1_fil.so`, loadable with
   ctypes (`tests/test_fil_ctypes.py` shows how): set the IMU's raw readings (axes in `hal.h`), the encoder counts and
   the battery voltage, step one 5 ms cycle, read the duty, the mode, the flags, the commanded wheel speed and torque
-  after the guard (REQ-RB1-007 AC-3, AC-4), the travel and the firmware's own estimates. Serial bytes go both ways.
-  The structures have fixed layouts (28 and 60 bytes, checked at compile time; compare `rb1_fil_sizeof_inputs()` and
+  after the guard (REQ-RB1-007 AC-3, AC-4), the travel and the firmware's own estimates. Serial bytes go both ways. The
+  structures have fixed layouts (28 and 60 bytes, checked at compile time; compare `rb1_fil_sizeof_inputs()` and
   `rb1_fil_sizeof_outputs()`). A harness starts with the IMU readings of the robot at rest on its stand, through the
   self-test (about 0.2 s) and 0.5 s on the stand, then stands it up and holds the body until the mode is balancing.
-  `rb1_fil_restart()` is a reset that keeps the flash. One instance per process.
-- **Emulated board (item 4):** the firmware assumes MCUboot in swap-using-scratch mode with its default
-  `BOOT_MAX_ALIGN` of 8, so image-ok is 24 bytes before the end of the slot (`src/boot.h`). For that to hold, the
-  bootloader build keeps `MCUBOOT_BOOT_MAX_ALIGN` at 8, gives the simulated flash a write-block size of 1, 2, 4 or 8
-  and an erase value of 0xff, sets swap using scratch and ECDSA P-256 explicitly (MCUboot's Zephyr defaults are
-  otherwise), and puts the simulated flash's base at `0x21000000` so MCUboot jumps to `0x21010200`. The image header
-  is MCUboot's: `imgtool sign --header-size 0x200 --pad-header --slot-size 0x40000 --version 1.0.0+<sequence>`, since
-  the image is linked 0x200 bytes into the slot; the notes' sequence number is the header's build number
-  (register 0x02). The flash file must start as 16 MiB of 0xff (a new file is zeros, which the firmware and MCUboot
-  read as a bad trailer), for example `head -c 16777216 /dev/zero | tr '\000' '\377' > flash.bin`. QEMU without
-  `-icount` gave loop periods that jittered by more than 5 % on some starts, which fails the self-test's period check;
-  with `-icount shift=5` they are exactly 5 ms. That shows that the Cortex-M build keeps its loop on the emulated
-  board; icount is not cycle-accurate, so it says nothing about the real part's interrupt timing.
+  `rb1_fil_restart()` is a reset that keeps the flash. One instance per process. On macOS the library is
+  `librb1_fil.dylib`; take the path from the build. The calibration record the twin seeds (its balance angle included)
+  is the one of `src/calibration.h`, written by `tools/make-calibration.py`; that pair is the contract.
+- **Emulated board (item 4):** the firmware assumes MCUboot in swap-using-scratch mode with its default `BOOT_MAX_ALIGN`
+  of 8, so image-ok is 24 bytes before the end of the slot (`src/boot.h`). For that to hold, the bootloader build keeps
+  `MCUBOOT_BOOT_MAX_ALIGN` at 8, gives the simulated flash a write-block size of 1, 2, 4 or 8, an erase-block size of 4
+  KiB (the notes' sector, so the 8 KiB scratch area is two) and an erase value of 0xff, sets swap using scratch and
+  ECDSA P-256 explicitly (MCUboot's Zephyr defaults are otherwise), and puts the simulated flash's base at `0x21000000`
+  so MCUboot jumps to `0x21010200`. The image header is MCUboot's: `imgtool sign --header-size 0x200 --pad-header --pad
+  --slot-size 0x40000 --version 1.0.0+<sequence>`. `--pad-header` because the image is linked 0x200 bytes into the slot;
+  `--pad` because it writes the trailer magic at the end of the 256 KiB signed file, without which MCUboot sees no
+  pending test swap. That whole file is what the flash gate writes and reads back, and the manifest's digest is of those
+  exact bytes. The notes' sequence number is the header's build number (register 0x02). The flash file must start as 16
+  MiB of 0xff (a new file is zeros, which the firmware and MCUboot read as a bad trailer), for example `head -c 16777216
+  /dev/zero | tr '\000' '\377' > flash.bin`. QEMU without `-icount` gave loop periods that jittered by more than 5 % on
+  some starts, which fails the self-test's period check; with `-icount shift=5` they are exactly 5 ms (tried on QEMU
+  8.2; item 4 pins one version for both). That shows that the Cortex-M build keeps its loop on the emulated board;
+  icount is not cycle-accurate, so it says nothing about the real part's interrupt timing.

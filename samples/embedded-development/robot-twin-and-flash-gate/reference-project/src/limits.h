@@ -77,7 +77,7 @@
 #define INV_NOLOAD_GAIN GAIN(26006, 0) /* MOTOR-NOLOAD: 1 / 1.26 m/s */
 
 /* --- Flash layout [RB1-NOTES p.6 §5.1], offsets from the start of the controller's flash --- */
-#define FLASH_CAL_OFF 0x00008000u    /* FLASH-LAYOUT: calibration */
+#define FLASH_CAL_OFF 0x0000C000u    /* FLASH-LAYOUT: calibration, after the 48 KiB bootloader */
 #define FLASH_CAL_SIZE 0x00001000u   /* FLASH-LAYOUT: 4 KiB */
 #define FLASH_PRIMARY_OFF 0x00010000u /* FLASH-LAYOUT: primary slot */
 #define FLASH_SECONDARY_OFF 0x00050000u /* FLASH-LAYOUT: secondary slot */
