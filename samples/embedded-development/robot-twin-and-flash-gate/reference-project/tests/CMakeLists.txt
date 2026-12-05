@@ -23,9 +23,14 @@ endif()
 
 set(RB1_TESTS test_fixed test_link test_calibration test_guard test_estimator test_controller test_boot
     test_firmware test_fil test_kat)
+# The known-answer value's generator: built like the tests, so it computes what they check.
 add_executable(rb1_kat rb1_kat.c)
-target_link_libraries(rb1_kat PRIVATE rb1_host)
+target_link_libraries(rb1_kat PRIVATE rb1_host_test)
 target_compile_options(rb1_kat PRIVATE ${RB1_HOST_FLAGS})
+if(RB1_SANITIZE)
+  target_compile_options(rb1_kat PRIVATE -fsanitize=${RB1_SANITIZE} -fno-omit-frame-pointer -g)
+  target_link_options(rb1_kat PRIVATE -fsanitize=${RB1_SANITIZE})
+endif()
 foreach(t ${RB1_TESTS})
   add_executable(${t} ${t}.c test_support.c)
   target_link_libraries(${t} PRIVATE rb1_host_test unity m)

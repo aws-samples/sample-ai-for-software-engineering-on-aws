@@ -4,6 +4,8 @@
 # The build's dependency list: every component that ends up in an image, with its licence. checks/sbom.sh (build plan
 # item 5) fails when an image's SPDX software bill of materials leaves one out. Tools that build or test the images
 # but put nothing into them are listed separately. Versions are those of the build environment (tools/Dockerfile).
+# `links` says which inputs of the link map belong to a component: a folder of the project, or an archive by its file
+# name. checks/sbom.sh fails on a linked input that no component claims. tools/make-sbom.py writes the SBOM.
 images:
   controller:
     file: build-cm3/rb1_fw.bin
@@ -12,6 +14,7 @@ images:
         version: 1.0.0
         licence: MIT-0
         source: src/
+        links: [src/]
       - name: newlib-nano
         version: 4.4.0.20231231
         # newlib is a collection with a licence per file (the package's copyright file); memcpy, memset and memcmp
@@ -19,11 +22,13 @@ images:
         licence: LicenseRef-newlib-per-file
         source: Ubuntu 24.04 package libnewlib-arm-none-eabi
         note: from libc_nano.a, memcpy (newlib/libc/machine/arm/memcpy-armv7m.S), memset, memcmp (newlib/libc/string)
+        links: [libc_nano.a]
       - name: libgcc
         version: 13.2.rel1
         licence: GPL-3.0-or-later WITH GCC-exception-3.1
         source: Ubuntu 24.04 package gcc-arm-none-eabi
         note: 64-bit division helpers (_aeabi_ldivmod.o, _udivmoddi4.o, _dvmd_tls.o)
+        links: [libgcc.a]
   bootloader:
     # MCUboot and its crypto library, compiled into the bootloader image. Build plan item 4 fills this in with the
     # versions it builds.
@@ -31,6 +36,11 @@ images:
   main-computer:
     # The robot app and the update client. The second part of build plan item 2 fills this in.
     components: []
+licence_refs:
+  LicenseRef-newlib-per-file: >-
+    newlib is a collection of files under several licences, each stated in its source file and summarised in the
+    package's copyright file (libnewlib-arm-none-eabi, Ubuntu 24.04). The files this image links, memcpy-armv7m.S,
+    memset.c and memcmp.c, are under BSD-style licences.
 build-only:
   - {name: gcc-arm-none-eabi, version: 13.2.rel1, licence: GPL-3.0-or-later WITH GCC-exception-3.1}
   - {name: gcc, version: "13", licence: GPL-3.0-or-later WITH GCC-exception-3.1}

@@ -12,7 +12,8 @@
 
 #include "fixed.h"
 
-/* Firmware version reported in register 0x01: major x 256 + minor [RB1-NOTES p.5 §4.5]. */
+/* Firmware version reported in register 0x01: major x 256 + minor [RB1-NOTES p.5 §4.5]. The numbers are the team's
+ * release numbering, a design choice. */
 #define RB1_FW_VERSION_MAJOR 1
 #define RB1_FW_VERSION_MINOR 0
 
