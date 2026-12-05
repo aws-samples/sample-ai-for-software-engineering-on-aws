@@ -278,8 +278,9 @@ def body(args, r):
     syms = symbols(ctl / "rb1_fw.elf", r.log)
     if not syms or "Reset_Handler" not in syms:
         r.reason("rb1_fw.elf has no symbol table (linked with -s?); floating point and dynamic memory cannot be "
-                 "judged")
-        return c.BLOCKED, "no symbol table"
+                 "judged from it")
+        return (c.FAIL, "the team's build rules are not met") if len(r.data["reasons"]) > 1 else \
+            (c.BLOCKED, "no symbol table")
     for s in sorted(syms):
         if SOFT_FLOAT.match(s):
             r.reason(f"rb1_fw.elf links the floating-point helper {s} (TR §1.3)")
