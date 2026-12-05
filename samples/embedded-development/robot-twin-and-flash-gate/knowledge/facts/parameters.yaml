@@ -88,14 +88,14 @@ facts:
   values: {period_ms: 20}
   source: '[RB1-NOTES p.5 §4.3]'
 - id: FLASH-LAYOUT
-  statement: Bootloader 32 KiB at 0x00000000, calibration 4 KiB at 0x00008000, primary slot 256 KiB at 0x00010000,
-    secondary slot 256 KiB at 0x00050000, scratch 8 KiB at 0x00090000.
-  values: {bootloader: 0x00000000, calibration: 0x00008000, primary: 0x00010000, secondary: 0x00050000,
-           scratch: 0x00090000, slot_kib: 256}
+  statement: Bootloader 48 KiB at 0x00000000, calibration 4 KiB at 0x0000C000, primary slot 256 KiB at 0x00010000,
+    secondary slot 256 KiB at 0x00050000, scratch 8 KiB at 0x00090000; the flash erases in 4 KiB sectors.
+  values: {bootloader: 0x00000000, bootloader_kib: 48, calibration: 0x0000C000, primary: 0x00010000,
+           secondary: 0x00050000, scratch: 0x00090000, slot_kib: 256, sector_kib: 4}
   source: '[RB1-NOTES p.6 §5.1]'
 - id: IMAGE-FORMAT
-  statement: A 512-byte header with size and sequence number; a trailer with the SHA-256 and an ECDSA P-256 signature
-    over header and image.
+  statement: A 512-byte header with size and sequence number; after the image a TLV area with the SHA-256 and an
+    ECDSA P-256 signature over header and image; the slot ends with the image trailer.
   values: {header_bytes: 512}
   source: '[RB1-NOTES p.6 §5.3]'
 - id: PUSH-POINT
