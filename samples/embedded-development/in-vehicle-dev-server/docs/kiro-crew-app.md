@@ -435,18 +435,22 @@ not own (`check_trusted()`). Those lines spell the home folder out rather than `
 — because that server expands no `~`. The baseline is the one path the checks' container sees (bind-mounted
 read-only), so it is kept an existing folder below `${sample}/` or `~/workplace/vstatd-team/`, or at or below
 the app's data directory's `baseline/` (not its `runs/` or `sample.json`), resolved with `realpath`, never the home
-folder and with no dot folder below that root; a root that a symbolic link leads out of where it is written (a
-`~/workplace/vstatd-team` that links to `~`, to `~/.ssh` or to another user's home), or a `baseline/` that links out
-of the data directory, allows nothing. A baseline saved in 设置 before these rules that is outside them is dropped
-when the settings are loaded, and runs use the team file's value instead. The checks mount and give the baseline as
-it resolves when the container starts, and check it again on that path by the same rules, with the app's data
-directory (the service hands it to the checks; a run's work tree is under `~/workplace/vstatd-team/runs/`, not in
-it): one that no longer holds (a link swapped since 设置 saved it) starts no container and is BLOCKED for a person
+folder and with no dot folder below that root. A link above a root is followed (`~/workplace` on another disk,
+`$HOME` itself a link, `${sample}` set through a link); a root that is itself a link (a `~/workplace/vstatd-team`
+that links to `~`, to `~/.ssh` or to another user's home) or resolves to the home folder or above it allows nothing,
+and so does one that a link on its way moved into a dot folder of the home folder or into a folder beside it
+(`~/workplace` linked to `~/.ssh` or to another user's `workplace`; the home folder is found by `stat`, so another
+spelling of it counts too); 设置 and the check before `docker run` name the root and say why. A `baseline/` that
+links out of the data directory allows nothing either. A baseline saved in 设置 before these rules that is outside them
+is dropped when the settings are loaded, and runs use the team file's value instead. The checks mount and give the
+baseline as it resolves when the container starts, and check it again on that path by the same rules, with the app's
+data directory (the service hands it to the checks; a run's work tree is under `~/workplace/vstatd-team/runs/`, not
+in it): one that no longer holds (a link swapped since 设置 saved it) starts no container and is BLOCKED for a person
 with the reason. Between that check and Docker resolving the mount source itself there is a short window, which is
-accepted: swapping a folder on that path needs write access above the baseline, and a check container has only
-`runs/<run>` mounted read-write. A run in progress
-keeps who approves its bench requests: `POST /bench/decide` reads that run's own team, and a restart does not
-rewrite it from 设置.
+accepted: swapping a folder on that path needs write access above the baseline, and anyone with that access, an
+agent's shell included (it runs as the same user, D2), can already read those files directly; a check container has
+only `runs/<run>` mounted read-write. A run in progress keeps who approves its bench requests: `POST /bench/decide`
+reads that run's own team, and a restart does not rewrite it from 设置.
 
 The agents do not get the servers: as before, only the app runs checks and bench actions. What a person approves,
 and the D7 rules (attribution to a file's owner, BLOCKED to a person, the repair-round bounds), stay as they are. A

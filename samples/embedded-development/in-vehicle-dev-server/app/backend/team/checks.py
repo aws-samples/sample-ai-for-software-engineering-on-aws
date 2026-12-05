@@ -391,7 +391,8 @@ async def run_checks(run_wt: Path, team: dict[str, Any], *, head: str, results: 
             # Each is mounted (and given) as it resolves now, so a symbolic link swapped after 设置 checked it
             # changes nothing; the baseline is checked again on that path right here, by the rules 设置 saves it by.
             # The window left between here and Docker's own bind is accepted: a swap needs write access above the
-            # baseline, and a check container has only runs/<run> mounted read-write
+            # baseline, and anyone with that access (an agent's shell too, D2) can already read those files directly;
+            # a check container has only runs/<run> mounted read-write
             extra = {k: Path(os.path.realpath(v)) for k, v in values.items()
                      if (k in check["args"] or check["when"] == "release") and v is not None
                      and not Path(v).resolve().is_relative_to(root.resolve()) and k != "project"}
