@@ -512,7 +512,33 @@ def test_a_root_a_link_moved_into_a_dot_folder_or_beside_the_home_folder_or_a_ro
 
     async def go():
         for value, root in cases:
-            await refused(routes, svc, value, f"{root} 现在不算：{WHY[where]}")
+            await refused(routes, svc, value, f"{root} 这次不能用：{WHY[where]}")
+
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("to", ["bob", "home-parent", None], ids=["bob-workplace", "home-parent", "plain"])
+def test_beside_the_home_folder_counts_beside_home_as_written_when_home_is_a_link(tmp_path, monkeypatch, to):
+    """From glayyiyi's review of #71: with $HOME a link (<tmp>/home/alice -> <tmp>/users/alice), "beside" was judged
+    only beside the resolved home, so ~/workplace linked to bob's workplace beside $HOME as written
+    (<tmp>/home/bob/workplace), or to <tmp>/home itself, let both roots in. Both are refused; with ~/workplace a plain
+    folder both still hold."""
+    svc, routes, _ = scenario(tmp_path, monkeypatch)
+    home, _, _ = homes(tmp_path, monkeypatch, home_as=tmp_path.resolve() / "home" / "alice")
+    target = {"bob": home.parent / "bob" / "workplace", "home-parent": home.parent, None: home / "workplace"}[to]
+    (target / "vstatd-team" / "sub").mkdir(parents=True)
+    a_sample(target / "sample")
+    sample_at(svc, home / "workplace" / "sample")
+    if to:
+        (home / "workplace").symlink_to(target)
+    values = (("~/workplace/vstatd-team/sub", "~/workplace/vstatd-team"), ("${sample}/bench/own-baseline", "${sample}"))
+
+    async def go():
+        for value, root in values:
+            if to:
+                await refused(routes, svc, value, f"{root} 这次不能用：{WHY['beside']}")
+            else:
+                await saved(routes, value)
 
     asyncio.run(go())
 

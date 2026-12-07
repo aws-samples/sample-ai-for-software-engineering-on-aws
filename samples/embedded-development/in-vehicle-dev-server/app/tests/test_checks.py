@@ -365,7 +365,40 @@ def test_a_root_a_link_moved_into_a_dot_folder_or_beside_the_home_folder_starts_
         wall = round_(n, base)
         row = wall["checks"][0]
         assert row["verdict"] == "BLOCKED" and "只读挂进" in row["reasons"][0], (base, row)
-        assert f"{root} 现在不算：{WHY[where]}" in row["reasons"][0], (base, row)
+        assert f"{root} 这次不能用：{WHY[where]}" in row["reasons"][0], (base, row)
+        assert len(bench.log.read_text().splitlines()) == started  # no container was started
+        assert wall["cases"][0]["owner"] is None  # a person's
+
+
+@pytest.mark.parametrize("to", ["bob", "home-parent"], ids=["bob-workplace", "home-parent"])
+def test_beside_the_home_folder_written_as_a_link_starts_no_container(tmp_path, monkeypatch, to):
+    """From glayyiyi's review of #71, right before docker run: with $HOME a link (<tmp>/home/alice ->
+    <tmp>/users/alice), ~/workplace swapped after 设置 saved a baseline for a link to bob's workplace beside $HOME as
+    written (<tmp>/home/bob/workplace), or to <tmp>/home itself, is BLOCKED for a person and starts no container."""
+    tmp = tmp_path.resolve()
+    real_home, home = tmp / "users" / "alice", tmp / "home" / "alice"
+    (real_home / "workplace").mkdir(parents=True)
+    home.parent.mkdir()
+    home.symlink_to(real_home)
+    workplace = home / "workplace"
+    bench, data, round_ = installed_at(tmp, monkeypatch, home=home, sample_parent=tmp / "checks-at",
+                                       sample_as=workplace / "sample")
+    target = home.parent / "bob" / "workplace" if to == "bob" else home.parent
+    for top in (workplace, target):
+        (top / "vstatd-team" / "baseline").mkdir(parents=True)
+        for d in ("checks", "reference-project", "bench/baseline"):
+            (top / "sample" / d).mkdir(parents=True)
+    bases = (workplace / "vstatd-team" / "baseline", workplace / "sample" / "bench" / "baseline")
+    for n, base in enumerate(bases, start=1):  # $HOME a link and ~/workplace a plain folder: both run
+        assert round_(n, base)["checks"][0]["verdict"] == "PASS"
+    workplace.rename(workplace.with_name("workplace-was"))
+    workplace.symlink_to(target)
+    for n, (base, root) in enumerate(zip(bases, ("~/workplace/vstatd-team", "${sample}")), start=3):
+        started = len(bench.log.read_text().splitlines())
+        wall = round_(n, base)
+        row = wall["checks"][0]
+        assert row["verdict"] == "BLOCKED" and "只读挂进" in row["reasons"][0], (base, row)
+        assert f"{root} 这次不能用：{WHY['beside']}" in row["reasons"][0], (base, row)
         assert len(bench.log.read_text().splitlines()) == started  # no container was started
         assert wall["cases"][0]["owner"] is None  # a person's
 

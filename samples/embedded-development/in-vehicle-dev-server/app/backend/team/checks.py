@@ -398,8 +398,8 @@ async def run_checks(run_wt: Path, team: dict[str, Any], *, head: str, results: 
                      and not Path(v).resolve().is_relative_to(root.resolve()) and k != "project"}
             why = settings_mod.baseline_refused(str(extra["baseline"]), data_dir) if "baseline" in extra else ""
             if why:
-                res = {"verdict": "BLOCKED", "reasons": [f"没跑：{why}，现在它指向 {extra['baseline']}"], "tier": None,
-                       "summary": "基线目录不能挂进容器"}
+                res = {"verdict": "BLOCKED", "reasons": [f"没跑：{why}。基线目录现在指向 {extra['baseline']}"],
+                       "tier": None, "summary": "基线目录不能挂进容器"}
             else:
                 argv = check_argv(check, results, {**values, **extra})
                 mounts = [(str(sample), False), (str(root), True)] + [(str(p), False) for p in extra.values()]

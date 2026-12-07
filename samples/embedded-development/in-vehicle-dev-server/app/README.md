@@ -124,10 +124,12 @@ and `~` are filled in, never the home folder itself and with no part below that 
 `.ssh`). A symbolic link above a root is followed (`~/workplace` on another disk, `$HOME` itself a link, `${sample}`
 set through a link). A root allows nothing when it is itself a link or resolves to the home folder or above it, and,
 only when a link on its way moved it, also when it lands in a dot folder of the home folder (`~/workplace` linked to
-`~/.ssh`) or in a folder beside the home folder (another user's home and the like), with the home folder found by
-`stat`, so another spelling of it (`/USERS/ALICE`, the `/System/Volumes/Data` firmlink) counts too; a root written
-where it is is judged as before. A `baseline/` that links out of the data directory allows nothing either. 设置 and
-the check before `docker run` name a root that is left out and say why. The checks mount it as it resolves and
+`~/.ssh`) or in a folder beside the home folder (another user's home and the like; beside the folder above `~` both
+as `$HOME` writes it and as it resolves, so with `/home/alice -> /data/alice` both `/home` and `/data` count),
+with the home folder found by `stat`, so another spelling of it (`/USERS/ALICE`, the `/System/Volumes/Data`
+firmlink) counts too; a root written where it is is judged as before. A `baseline/` that links out of the data
+directory allows nothing either. 设置 and the check before `docker run` name a root that is left out and say why.
+The checks mount it as it resolves and
 check it again right before `docker run`, with the app's own data directory. It refuses a control character in any
 path. When upgrading: a team file edited by hand to put `bench.baseline` outside these folders (for example
 `/srv/bench/…`) now stops its checks that read the baseline at BLOCKED in direct mode; move the baseline into one of

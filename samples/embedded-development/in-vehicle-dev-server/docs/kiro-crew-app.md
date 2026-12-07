@@ -439,10 +439,12 @@ folder and with no dot folder below that root. A link above a root is followed (
 `$HOME` itself a link, `${sample}` set through a link); a root that is itself a link (a `~/workplace/vstatd-team`
 that links to `~`, to `~/.ssh` or to another user's home) or resolves to the home folder or above it allows nothing,
 and so does one that a link on its way moved into a dot folder of the home folder or into a folder beside it
-(`~/workplace` linked to `~/.ssh` or to another user's `workplace`; the home folder is found by `stat`, so another
-spelling of it counts too); 设置 and the check before `docker run` name the root and say why. A `baseline/` that
-links out of the data directory allows nothing either. A baseline saved in 设置 before these rules that is outside them
-is dropped when the settings are loaded, and runs use the team file's value instead. The checks mount and give the
+(`~/workplace` linked to `~/.ssh` or to another user's `workplace`; beside is judged by the folder above `~` both
+as `$HOME` writes it and as it resolves, so with `/home/alice -> /data/alice` both `/home` and `/data` count; the
+home folder is found by `stat`, so another spelling of it counts too); 设置 and the check before `docker run` name
+the root and say why. A `baseline/` that links out of the data directory allows nothing either. A baseline saved in
+设置 before these rules that is outside them is dropped when the settings are loaded, and runs use the team file's
+value instead. The checks mount and give the
 baseline as it resolves when the container starts, and check it again on that path by the same rules, with the app's
 data directory (the service hands it to the checks; a run's work tree is under `~/workplace/vstatd-team/runs/`, not
 in it): one that no longer holds (a link swapped since 设置 saved it) starts no container and is BLOCKED for a person

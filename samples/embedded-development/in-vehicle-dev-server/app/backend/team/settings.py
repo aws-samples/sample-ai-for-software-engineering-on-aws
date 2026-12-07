@@ -186,15 +186,17 @@ def _root_refused(path: str) -> str:
         return "它是家目录或家目录的上级"
     if real == path:  # no link on its way
         return ""
-    top = _same_folder_above(real, home)
+    beside = {os.path.dirname(home), os.path.dirname(os.path.abspath(os.path.expanduser("~")))}
+    top = _same_folder_above(real, home)  # "" also when $HOME does not exist: then the dot rule below is skipped
     if top == real or _same_folder_above(home, real):
         return "它是家目录或家目录的上级"
     if top:  # the dot rule only below this home: outside it relpath starts with ..
         if any(part.startswith(".") for part in PurePosixPath(os.path.relpath(real, top)).parts):
             return "它解析到以 . 开头的文件夹里"
     # shortcut: with ~ directly below / every moved root outside ~ counts as another home; fine while benches run as
-    # a normal user, whose home is below /Users or /home
-    elif _same_folder_above(real, os.path.dirname(home)):
+    # a normal user, whose home is below /Users or /home. "Beside" is judged by the folder above ~ both as $HOME
+    # writes it and as it resolves (/home/alice -> /data/alice: both /home and /data count)
+    elif any(_same_folder_above(real, b) for b in beside):
         return "它解析到家目录旁边的文件夹里（别人的家目录一类）"
     return ""
 
@@ -230,7 +232,7 @@ def _roots(data_dir: Path | str | None) -> tuple[list[str], list[str]]:
     for name, path in out:
         why = _root_refused(path)
         if why:
-            dropped.append(f"{name} 现在不算：{why}")
+            dropped.append(f"{name} 这次不能用：{why}")
         else:
             kept.append(os.path.realpath(path))
     return kept, dropped
