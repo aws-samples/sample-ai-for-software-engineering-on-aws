@@ -61,7 +61,10 @@ void kat_start(kat_t *k)
 
 /* The ranges cover the robot's whole operating envelope and beyond it, so saturation and the guard are reached: tilt
  * beyond +-70 deg from the accelerometer, rates up to +-500 deg/s, wheel steps up to +-60 counts per cycle, the battery
- * from empty to full, and drive targets beyond the guard. */
+ * from empty to full, and drive targets beyond the guard. In the last KAT_ZERO_TARGET_CYCLES cycles the drive target
+ * is zero while the other inputs keep moving, so the controller works without a drive target, as after a push or a
+ * stop. Every value is drawn in a fixed order, one statement each, and the drive target is drawn in those cycles too,
+ * so the sequence of the other inputs does not change. */
 bool kat_step(kat_t *k, uint32_t cycles)
 {
     const guard_config_t guard = guard_default_config();
@@ -76,11 +79,14 @@ bool kat_step(kat_t *k, uint32_t cycles)
         imu.gyro[2] = (int16_t)spread(&k->seed, GYRO_SPAN);
         k->enc[0] += ENC_DRIFT + spread(&k->seed, ENC_STEP_SPAN);
         k->enc[1] += ENC_DRIFT + spread(&k->seed, ENC_STEP_SPAN);
+        const int32_t target_speed = spread(&k->seed, 2 * GUARD_SPEED_Q16);
+        const int32_t target_turn = spread(&k->seed, 2 * GUARD_TURN_Q16);
+        const int32_t battery_mv = BATTERY_EMPTY_MV + BATTERY_HALF_SPAN_MV + spread(&k->seed, BATTERY_HALF_SPAN_MV);
         const controller_input_t in = {
-            .target_speed = spread(&k->seed, 2 * GUARD_SPEED_Q16),
-            .target_turn = spread(&k->seed, 2 * GUARD_TURN_Q16),
+            .target_speed = k->done >= KAT_CYCLES - KAT_ZERO_TARGET_CYCLES ? 0 : target_speed,
+            .target_turn = target_turn,
             .balance_angle = kat_cal.balance_angle,
-            .battery_mv = (uint16_t)(BATTERY_EMPTY_MV + BATTERY_HALF_SPAN_MV + spread(&k->seed, BATTERY_HALF_SPAN_MV)),
+            .battery_mv = (uint16_t)battery_mv,
         };
         guard_flags_t flags = {0, 0};
         estimator_update(&k->est, &imu, k->enc[0], k->enc[1], &kat_cal, k->ctl.accel);

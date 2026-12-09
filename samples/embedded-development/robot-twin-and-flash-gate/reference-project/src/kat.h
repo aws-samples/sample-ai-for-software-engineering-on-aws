@@ -18,6 +18,9 @@
 #include "estimator.h"
 
 #define KAT_CYCLES 256u
+/* The last of them have a drive target of zero, so the code that runs only when the robot is told to stand still runs
+ * too. Part of KAT_CYCLES, so the self-test takes as long as before. */
+#define KAT_ZERO_TARGET_CYCLES 64u
 
 typedef struct {
     estimator_t est;
