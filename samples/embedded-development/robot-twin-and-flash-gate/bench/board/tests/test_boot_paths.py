@@ -80,6 +80,7 @@ class BootPaths(unittest.TestCase):
         self.boards = []
         self.flash = ENV["work"] / f"{self.id().rsplit('.', 1)[-1]}.flash"
         board.new_flash(self.flash)
+        self.calibration = board.read(self.flash, board.CAL_OFF, board.CAL_SIZE)
 
     def tearDown(self):
         for b in self.boards:
@@ -119,6 +120,8 @@ class BootPaths(unittest.TestCase):
             self.assertEqual(word & 0xFF, 0x01)
         p = self.primary()
         self.assertEqual((p["sequence"], p["magic"]), (seq, "good"))
+        self.assertEqual(board.read(self.flash, board.CAL_OFF, board.CAL_SIZE), self.calibration,
+                         "the calibration area changed [RB1-NOTES p.6 §5.2]")
 
     def hold_before_confirm(self, b, name):
         """Starts the board under the gdbstub and stops the trial image where it would confirm itself."""
@@ -279,6 +282,23 @@ class BootPaths(unittest.TestCase):
         b.system_reset()
         self.assertSwap(b.wait_boots(2, BOOT_WAIT_S), "none")
         self.assertRuns(b, 1)
+
+    def test_refuses_a_primary_image_changed_after_signing(self):
+        """The primary slot is checked at every start (CONFIG_BOOT_VALIDATE_SLOT0): one byte of the confirmed factory
+        image changed in the flash file, outside the gate, and MCUboot starts nothing."""
+        self.factory("baseline", 1)
+        off = board.PRIMARY_OFF + 0x400
+        byte = board.read(self.flash, off, 1)[0]
+        with open(self.flash, "r+b") as f:
+            f.seek(off)
+            f.write(bytes([byte ^ 0xFF]))
+        b = self.start()
+        b.cont()
+        b.wait_for(lambda: "E: Unable to find bootable image" in b.text(), BOOT_WAIT_S, "MCUboot's refusal")
+        time.sleep(1)
+        lines = b.boots()[0]
+        self.assertIn("E: Image in the primary slot is not valid!", lines, lines)
+        self.assertFalse([ln for ln in lines if "Jumping" in ln], lines)
 
     def test_refuses_an_image_signed_with_another_key(self):
         self.assertRefused(ENV["other_key"])

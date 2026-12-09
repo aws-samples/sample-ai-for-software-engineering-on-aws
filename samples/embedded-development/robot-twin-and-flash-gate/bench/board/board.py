@@ -190,7 +190,8 @@ class Board:
 
     def __init__(self, flash, bootloader, qemu=None, gdb=False, log=None, extra=()):
         self.qemu = qemu or os.environ.get("QEMU", "qemu-system-arm")
-        self.sock_dir = tempfile.mkdtemp(prefix="rb1-board-", dir="/tmp")  # unix socket paths must stay short
+        # Unix socket paths must stay short (about 100 bytes), so they go to /tmp or a short RB1_SOCK_DIR.
+        self.sock_dir = tempfile.mkdtemp(prefix="rb1-board-", dir=os.environ.get("RB1_SOCK_DIR", "/tmp"))
         self.mon_path = os.path.join(self.sock_dir, "mon")
         self.serial_path = os.path.join(self.sock_dir, "serial")
         self.gdb_path = os.path.join(self.sock_dir, "gdb") if gdb else None

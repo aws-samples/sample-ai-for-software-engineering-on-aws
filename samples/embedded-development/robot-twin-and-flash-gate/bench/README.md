@@ -57,7 +57,9 @@ bench/tools/build-mcuboot.sh ~/workplace/robot-bench/keys/bench-ec-p256.pub.pem 
 
 It writes `bootloader.bin`, `.elf`, `.map`, `.config` and `.compile_commands.json`, and `bootloader-record.json` with
 the SHA-256 of each, the size, the crypto library and the commits; the board takes `bootloader.bin` by that SHA-256.
-Two builds from the same inputs gave the same `bootloader.bin`.
+Two builds from the same inputs gave the same `bootloader.bin`. The Python requirements of Zephyr and MCUboot (version ranges), the
+apt packages cmake, ninja-build and device-tree-compiler and the `ubuntu:24.04` tag are recorded in
+`build-versions.txt`, not pinned; what the board relies on is `bootloader.bin`, checked by its SHA-256.
 
 | | Value |
 | --- | --- |
@@ -92,6 +94,8 @@ qemu-system-arm -machine mps2-an385,memory-backend=psram -cpu cortex-m3 \
   clock runs ahead of the wall clock (one second of firmware time took about 0.3 s in an earlier trial; not
   remeasured here). With it the guest is never ahead
   but can fall behind on a loaded host, so every wall-clock wait in the tests is an upper bound with margin.
+- The serial, monitor and gdbstub sockets are unix sockets, whose paths must stay short; they go to `/tmp`, or to
+  `RB1_SOCK_DIR` when that is set.
 - The serial port carries MCUboot's log and the firmware's link: the tests read registers 0x02 (sequence number) and
   0x06 (self-test result) with `read` frames [RB1-NOTES p.5 §4]. The monitor reads memory (`xp`) and resets the board
   (`system_reset`); HMP has no command that writes memory or registers, so the tests use QEMU's gdbstub for that.
@@ -111,7 +115,8 @@ docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD":/work:ro -v ~/work
 The factory image is `baseline`, sequence 1, confirmed in the primary slot. A "reset of an unconfirmed trial" is
 checked the same way each time: MCUboot logs `Swap type: revert`, the board runs sequence 1 again with its self-test
 passed, the primary slot's image-ok is 0x01 in the file and, through the monitor, in the board's memory, the trial
-image is back in the secondary slot, and one more `system_reset` gives `Swap type: none` and sequence 1.
+image is back in the secondary slot, and one more `system_reset` gives `Swap type: none` and sequence 1. Every check
+of a running image also compares the calibration area with what was written at the start: nothing changes it.
 
 | Test | What it shows | QEMU 8.2.2 (Ubuntu, in the board image) | QEMU 11.1.3 (Homebrew, macOS) |
 | --- | --- | --- | --- |
@@ -123,11 +128,12 @@ image is back in the secondary slot, and one more `system_reset` gives `Swap typ
 | `test_revert_after_failed_self_test` | `long-multiply` (sequence 3): its known-answer test fails on the Cortex-M3 (register 0x06 has bit 6), it does not confirm, the firmware resets the board 1 s later, and the board goes back | pass | pass |
 | `test_revert_after_watchdog_reset` | `travel-term` stopped where it would confirm, then hung: the watchdog resets the board and it goes back | pass | pass |
 | `test_revert_after_gate_time_out` | `travel-term` stopped where it would confirm (standing in for an image that has not confirmed by the gate's deadline); the test resets it through the monitor and it goes back | pass | pass |
+| `test_refuses_a_primary_image_changed_after_signing` | The primary slot is checked at every start: one byte of the confirmed factory image changed in the flash file gives `Image in the primary slot is not valid!` and `Unable to find bootable image`, and MCUboot jumps to nothing | pass | pass |
 | `test_refuses_an_image_signed_with_another_key` | MCUboot logs `Image in the secondary slot is not valid!`, erases it and keeps running sequence 1 | pass | pass |
 | `test_refuses_an_image_signed_with_the_mcuboot_development_key` | The same for `root-ec-p256.pem`, MCUboot's published key | pass | pass |
 | `test_accepts_a_lower_sequence_number_written_around_the_gate` | The known limit: `baseline` as sequence 2, validly signed, written straight into the file over `travel-term` sequence 5, is swapped in and kept. Only the flash gate (item 4, second part) refuses it | pass | pass |
 
-11 tests in 24 s on 8.2.2 and 27 s on 11.1.3. Both versions behave the same in every test. Their monitors print `xp`
+12 tests in 27 s on 8.2.2 and 27 s on 11.1.3. Both versions behave the same in every test. Their monitors print `xp`
 addresses differently (8.2.2 pads them to 16 digits), which `board.py` reads either way.
 
 ### Not tested
