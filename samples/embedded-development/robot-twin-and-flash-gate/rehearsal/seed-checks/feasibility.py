@@ -10,16 +10,18 @@ travel within TRAVEL-LIMIT, stable (STABLE-DEF) within its time, inside the guar
 same candidate with its wheel speed capped after the push stands for the seeded "capped recovery" difficulty.
 
 A design aid, not evidence: the planar model leaves out the IMU, the encoders, the fixed-point arithmetic and what the
-twin adds. The twin's sweep (build plan item 3) sets the rated impulse. Run from reference-project/:
-python3 design/feasibility.py
+twin adds. The twin's sweep (build plan item 3) sets the rated impulse. For facilitators, not part of the agents' workspace: it
+shows the answer to the seeded "capped recovery" difficulty. Run from anywhere: python3 rehearsal/seed-checks/feasibility.py
 """
 import math
+import pathlib
 import sys
 
 import numpy as np
 import scipy.linalg as la
 
-import balance_gains as bg
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "reference-project" / "design"))
+import balance_gains as bg  # noqa: E402
 
 F = bg.F
 TRAVEL_M = F["TRAVEL-LIMIT"]["m"]
