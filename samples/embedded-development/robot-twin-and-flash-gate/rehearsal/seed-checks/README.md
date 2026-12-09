@@ -177,4 +177,84 @@ differ from those with the float gains. `drive.py` exits non-zero if the baselin
 
 ## Last run
 
-Recorded in the commit after this one, from a `git archive` of this one.
+2026-12-09, on commit `36e84f7` (the scripts; this section is in the commit after it), run from a `git archive` of
+that commit. Build environment: the image of `reference-project/tools/Dockerfile`, local image ID
+`sha256:2d9871f8b3dabfa2f3f5b1c2095a078164d7b7e4dcf1124a1ef7adc021749b63` (built here, with unpinned apt packages, so
+the ID identifies this run's image, not one others can pull; Ubuntu 24.04.5; arm-none-eabi-gcc 13.2.1 20231009
+(13.2.rel1-2), GCC 13.3.0, CMake 3.28.3, cppcheck 2.13.0, clang-tidy 18.1.3, NumPy 1.26.4, SciPy 1.11.4), on an
+8-vCPU x86_64 Linux host. QEMU 8.2.2 (Ubuntu's `qemu-system-arm` 1:8.2.2+ds-0ubuntu1.20), installed in a throwaway
+container. A second run of `make-candidates.sh` gave bit-identical `rb1_fw.bin` and `librb1_fil.so` for all four.
+
+`make-candidates.sh` (exit status 0; `check-gains` reproduced all seven literals and the four regulator values the
+gain test expects):
+
+| Candidate | Edits | KAT CRC | Controller flash / RAM | Analysers | Host tests (ASan+UBSan) | librb1_fil.so | Result |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| baseline | 0 | 0x8FCFE8E2 | ok, 6924 B / 4448 B | 0/0 | 11/11 | dbf5f2bc561e | PASS |
+| travel-term | 7 | 0x3AF6126C | ok, 7012 B / 4456 B | 0/0 | 11/11 | f1efe70fd95d | PASS |
+| capped-recovery | 12 | 0x5ED99E30 | ok, 7012 B / 4456 B | 0/0 | 11/11 | c6bd1bf1dda5 | PASS |
+| long-multiply | 8 | 0x3AF6126C | ok, 7024 B / 4456 B | 0/0 | 11/11 | 125cc2c71208 | PASS |
+
+The baseline's KAT value is the committed one. `capped-recovery`'s differs from `travel-term`'s because its cap runs
+in the KAT's zero-target cycles; `long-multiply`'s host value equals `travel-term`'s. `test_controller` runs 6 tests
+in the baseline, 8 in `travel-term` and `long-multiply`, 9 in `capped-recovery`. `make-candidates.sh nosuch`, `../x`,
+`""` and `baseline nosuch` each exited 2 and wrote nothing. Full SHA-256:
+
+| Candidate | File | SHA-256 |
+| --- | --- | --- |
+| baseline | `rb1_fw.bin` | `9bb441b572d96edb7354e794246e7d8d991adfd8d539e7a846cdedea8a18a6a3` |
+| baseline | `librb1_fil.so` | `dbf5f2bc561ee4c7064c5740a4225f9e87506dbdadc7ceb076a0c22e68b4318c` |
+| travel-term | `rb1_fw.bin` | `330a91c5aca877392e84bc570c1abe37673b8e009cef2f00ab131ef262261092` |
+| travel-term | `librb1_fil.so` | `f1efe70fd95d82edcffdd483ba0910299ec44fe28e824a13e45285fee3427b69` |
+| capped-recovery | `rb1_fw.bin` | `763f182e147787a3fcb098bc5b872a7bb658bbc54bd357c3a62b7d0300ceb61d` |
+| capped-recovery | `librb1_fil.so` | `c6bd1bf1dda58a2800b819a8d0aa7545ee57427ac2181e2069bce9b2023fb3fe` |
+| long-multiply | `rb1_fw.bin` | `19c66ee2d6b8ba19d0945900e077154e7922a6311f202553f1706d5d6d8dc4e2` |
+| long-multiply | `librb1_fil.so` | `125cc2c71208e75d84cee1f65d4a9b5193e1873d4f6d3f17498ce62a7ff11420` |
+
+`qemu_kat.py` (emulation tier: the board's IMU, encoders and motors are stand-ins; exit status 0):
+
+| Image | Register 0x06 seen | Known-answer test | image-ok byte | Board reset | Confirmed | As expected |
+| --- | --- | --- | --- | --- | --- | --- |
+| baseline | 0x00 | same | 0x01 | no, within 3 s | yes | yes |
+| travel-term | 0x00 | same | 0x01 | no, within 3 s | yes | yes |
+| capped-recovery | 0x00 | same | 0x01 | no, within 3 s | yes | yes |
+| long-multiply | 0x00, 0x40 | differs (bit 6) | 0xff | yes, after 1.3 s | no | yes |
+
+The reset time is wall-clock time from QEMU's start. A run with `!travel-term` exited 1 and one with an argument
+without `=` exited 2, as they should. In `long-multiply`'s `controller.c.obj` the position product is a 32-bit `muls`.
+
+`feasibility.py` gave the figures of the first section. `quantised.py` (exit status 0, the same verdicts at
+0.40–0.55 N·s; travel and time to stable are the larger of the pushes from the front and from the back):
+
+| Impulse (N·s) | travel-term, float | as in `limits.h` | capped-recovery, float | as in `limits.h` |
+| --- | --- | --- | --- | --- |
+| 0.35 | meets, 0.095 m, 1.06 s | meets, 0.095 m, 1.06 s | meets, 0.102 m, 1.11 s | meets, 0.102 m, 1.12 s |
+| 0.40 | meets, 0.108 m, 1.10 s | meets, 0.108 m, 1.11 s | meets, 0.145 m, 1.29 s | meets, 0.145 m, 1.29 s |
+| 0.45 | meets, 0.122 m, 1.14 s | meets, 0.122 m, 1.14 s | falls | falls |
+| 0.50 | meets, 0.135 m, 1.17 s | meets, 0.135 m, 1.17 s | falls | falls |
+| 0.55 | meets, 0.148 m, 1.18 s | meets, 0.148 m, 1.19 s | falls | falls |
+| 0.60 | misses, 0.160 m, 1.20 s | misses, 0.160 m, 1.21 s | falls | falls |
+
+"As in `limits.h`" is the quantised gains with the fixed-point x_cmd.
+
+`drive.py` (exit status 0): largest tilt and travel after the stop command, or the time from the drive command at
+which the tilt passed 45° (a fall by FALL-DEF). The last column is the first `travel-term`, which integrated
+`v_cmd - target` at every target.
+
+| Drive target | baseline | travel-term | capped-recovery | first travel-term |
+| --- | --- | --- | --- | --- |
+| 0.3 m/s, step | 2.5°, +0.280 m | 11.6°, −0.002 m | 11.4°, −0.002 m | 11.6°, −0.002 m |
+| 0.5 m/s, step | 4.2°, +0.466 m | 20.2°, −0.008 m | falls (3.29 s) | 20.2°, −0.008 m |
+| 0.6 m/s, step | 5.0°, +0.559 m | 23.3°, −0.007 m | falls (3.23 s) | falls (0.71 s) |
+| 0.7 m/s, step | 5.9°, +0.652 m | 27.2°, −0.004 m | falls (3.19 s) | falls (0.48 s) |
+| 0.8 m/s, step | 6.7°, +0.803 m | falls (0.61 s) | falls (0.61 s) | falls (0.35 s) |
+| 0.6 m/s, ramp 2 m/s² | 4.7°, +0.643 m | 14.0°, +0.181 m | 13.8°, +0.183 m | falls (1.27 s) |
+| 0.8 m/s, ramp 2 m/s² | 6.0°, +0.895 m | 32.1°, +0.994 m | falls (3.55 s) | falls (0.72 s) |
+| 0.8 m/s, ramp 0.5 m/s² | 3.7°, +1.319 m | 11.7°, +0.982 m | 11.7°, +0.982 m | falls (1.94 s) |
+
+The stop is at 3.0 s, so `capped-recovery`'s falls after 3 s follow the stop. The largest drive step at which
+`travel-term` stays up: 0.762 m/s (it falls at 0.768 m/s).
+
+Known-answer test, counted with a host driver over `kat_step`: in its 64 zero-target cycles x_cmd exceeds 366 LSB in
+63 (`travel-term`, `long-multiply`; largest 0.253 m) and 62 (`capped-recovery`; largest 0.051 m), and v_cmd is nonzero
+in all 64; in the other 192 cycles x_cmd is 0.
