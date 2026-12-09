@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import os
 import re
 import subprocess
 import time
@@ -285,3 +286,22 @@ async def drive(run: Any, mgr: FakeManager, behave: Callable[[SimpleNamespace, s
                 act(a, OUTPUTS[role])
                 finish(a)
     raise AssertionError(f"run did not end: {run.s['status']}")
+
+
+SPELLINGS = ("upper", "firmlink")  # other ways macOS writes one folder: realpath keeps both (review of #71)
+
+
+def spelled(p: Path, how: str | None) -> Path:
+    """*p* written another way that names the same folder: in upper case (a case-insensitive volume) or through the
+    ``/System/Volumes/Data`` firmlink; *p* itself for None."""
+    if how is None:
+        return p
+    return Path(str(p).upper()) if how == "upper" else Path("/System/Volumes/Data" + str(p))
+
+
+def spelled_alike(p: Path, how: str | None) -> bool:
+    """Whether this machine reaches *p* by the spelling *how* as well (a test of it is skipped otherwise)."""
+    try:
+        return how is None or os.path.samefile(p, spelled(p, how))
+    except OSError:
+        return False

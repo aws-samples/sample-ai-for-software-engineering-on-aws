@@ -391,14 +391,15 @@ async def run_checks(run_wt: Path, team: dict[str, Any], *, head: str, results: 
             # Each is mounted (and given) as it resolves now, so a symbolic link swapped after 设置 checked it
             # changes nothing; the baseline is checked again on that path right here, by the rules 设置 saves it by.
             # The window left between here and Docker's own bind is accepted: a swap needs write access above the
-            # baseline, and a check container has only runs/<run> mounted read-write
+            # baseline, and anyone with that access (an agent's shell too, D2) can already read those files directly;
+            # a check container has only runs/<run> mounted read-write
             extra = {k: Path(os.path.realpath(v)) for k, v in values.items()
                      if (k in check["args"] or check["when"] == "release") and v is not None
                      and not Path(v).resolve().is_relative_to(root.resolve()) and k != "project"}
             why = settings_mod.baseline_refused(str(extra["baseline"]), data_dir) if "baseline" in extra else ""
             if why:
-                res = {"verdict": "BLOCKED", "reasons": [f"没跑：{why}，现在它指向 {extra['baseline']}"], "tier": None,
-                       "summary": "基线目录不能挂进容器"}
+                res = {"verdict": "BLOCKED", "reasons": [f"没跑：{why}。基线目录现在指向 {extra['baseline']}"],
+                       "tier": None, "summary": "基线目录不能挂进容器"}
             else:
                 argv = check_argv(check, results, {**values, **extra})
                 mounts = [(str(sample), False), (str(root), True)] + [(str(p), False) for p in extra.values()]
