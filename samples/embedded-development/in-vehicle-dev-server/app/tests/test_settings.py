@@ -9,8 +9,10 @@ import logging
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from http_fakes import AppRoute, FakeWeb, call, owner_check
-from teamkit import FakeManager, mod
+from teamkit import SPELLINGS, FakeManager, mod, spelled, spelled_alike
 
 service, handlers, constants, paths = mod("service"), mod("handlers"), mod("constants"), mod("paths")
 settings_mod, servers_mod = mod("settings"), mod("servers")
@@ -374,6 +376,182 @@ def test_a_root_that_is_a_link_into_a_dot_folder_or_another_users_home_allows_no
                 assert (r.status, r.code) == (400, "invalid_settings"), (target, value)
                 assert any("只读挂进" in p for p in r.body["problems"]), (value, r.body["problems"])
                 assert not (svc.data_dir / "settings.json").exists(), value
+
+    asyncio.run(go())
+
+
+def homes(tmp_path, monkeypatch, home_as=None):
+    """alice's home (<tmp>/users/alice, $HOME, or *home_as* as a link to it) beside bob's, and a disk outside both;
+    resolved first (on a Mac /var is /private/var). → (alice's home as $HOME writes it, bob's home, the disk)."""
+    tmp = tmp_path.resolve()
+    home, bob, disk = tmp / "users" / "alice", tmp / "users" / "bob", tmp / "disk"
+    for d in (home, bob / "workplace", disk):
+        d.mkdir(parents=True)
+    if home_as is not None:
+        home_as.parent.mkdir(parents=True, exist_ok=True)
+        home_as.symlink_to(home)
+        home = home_as
+    monkeypatch.setenv("HOME", str(home))
+    return home, bob, disk
+
+
+def a_sample(folder: Path) -> Path:
+    """A stand-in scenario folder at *folder* (it and its parents made). A baseline saved in 设置 is checked only
+    when it differs from the team file's (``${sample}/bench/baseline``), so these tests save ``own-baseline``."""
+    for d in ("checks", "reference-project", "bench/own-baseline"):
+        (folder / d).mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def sample_at(svc, path: Path) -> None:
+    """The scenario folder as setup.sh records it: *path*, as written."""
+    (svc.data_dir / paths.SAMPLE_FILE).write_text(json.dumps({"sample": str(path)}), encoding="utf-8")
+
+
+async def saved(routes, value):
+    r = await post(routes, {"settings": {"baseline": value}})
+    assert r.status == 200, (value, r.body)
+
+
+async def refused(routes, svc, value, *said):
+    r = await post(routes, {"settings": {"baseline": value}})
+    assert (r.status, r.code) == (400, "invalid_settings"), value
+    for s in ("只读挂进", *said):
+        assert any(s in p for p in r.body["problems"]), (value, s, r.body["problems"])
+    assert not (svc.data_dir / "settings.json").exists(), value
+
+
+def test_a_link_above_a_root_is_followed_with_workplace_on_another_disk(tmp_path, monkeypatch):
+    """From glayyiyi's review of #67: with ~/workplace a link to another disk, the team folder and a ${sample} below
+    it allowed nothing, the baseline bench.py tells a bench owner to use included. A link above a root is followed."""
+    svc, routes, _ = scenario(tmp_path, monkeypatch)
+    home, _, disk = homes(tmp_path, monkeypatch)
+    (disk / "workplace" / "vstatd-team" / "baseline").mkdir(parents=True)
+    a_sample(disk / "workplace" / "sample")
+    (home / "workplace").symlink_to(disk / "workplace")
+    sample_at(svc, home / "workplace" / "sample")
+
+    async def go():
+        for value in ("~/workplace/vstatd-team/baseline", "${sample}/bench/own-baseline"):
+            await saved(routes, value)
+
+    asyncio.run(go())
+
+
+def test_a_link_above_a_root_is_followed_with_the_home_folder_itself_a_link(tmp_path, monkeypatch):
+    """From glayyiyi's review of #67: $HOME itself a link (as /home -> /System/Volumes/Data/home) dropped both roots."""
+    svc, routes, _ = scenario(tmp_path, monkeypatch)
+    home, _, _ = homes(tmp_path, monkeypatch, home_as=tmp_path.resolve() / "links" / "alice")
+    (home / "workplace" / "vstatd-team" / "baseline").mkdir(parents=True)
+    a_sample(home / "workplace" / "sample")
+    sample_at(svc, home / "workplace" / "sample")
+
+    async def go():
+        for value in ("~/workplace/vstatd-team/baseline", "${sample}/bench/own-baseline"):
+            await saved(routes, value)
+
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("how", ["sample.json", "VSTATD_SAMPLE"])
+def test_a_link_above_a_root_is_followed_with_the_scenario_folder_set_through_a_link(tmp_path, monkeypatch, how):
+    """From glayyiyi's review of #67: ${sample} set through a link allowed nothing, as setup.sh records it in
+    sample.json and as VSTATD_SAMPLE gives it."""
+    svc, routes, _ = scenario(tmp_path, monkeypatch)
+    _, _, disk = homes(tmp_path, monkeypatch)
+    a_sample(disk / "src" / "sample")
+    via = tmp_path.resolve() / "src-link"
+    via.symlink_to(disk / "src")
+    if how == "sample.json":
+        sample_at(svc, via / "sample")
+    else:
+        (svc.data_dir / paths.SAMPLE_FILE).unlink()
+        monkeypatch.setenv("VSTATD_SAMPLE", str(via / "sample"))
+
+    async def go():
+        await saved(routes, "${sample}/bench/own-baseline")
+
+    asyncio.run(go())
+
+
+WHY = {"dot": "它解析到以 . 开头的文件夹里", "beside": "它解析到家目录旁边的文件夹里（别人的家目录一类）",
+       "home": "它是家目录或家目录的上级", "self-link": "它本身是链接"}
+MOVED = [(where, how) for where in ("dot", "beside", "home") for how in (None, *SPELLINGS)] + [("self-link", None)]
+
+
+@pytest.mark.parametrize("where,how", MOVED, ids=[f"{w}-{h or 'plain'}" for w, h in MOVED])
+def test_a_root_a_link_moved_into_a_dot_folder_or_beside_the_home_folder_or_a_root_that_is_a_link_allows_nothing(
+        tmp_path, monkeypatch, where, how):
+    """The other side of following a link above a root: ~/workplace linked to ~/.ssh (dot) or to bob's workplace
+    (beside) lets in neither the team folder nor a ${sample} below it; a ${sample} it moved onto the home folder
+    (home) is refused, and the team folder itself a link stays refused. From the review of #71: the same holds with
+    the link written in another spelling of the folder (upper case, the /System/Volumes/Data firmlink), which
+    realpath keeps, so the home folder is found by stat. The reason names the root and says why."""
+    svc, routes, _ = scenario(tmp_path, monkeypatch)
+    home, bob, disk = homes(tmp_path, monkeypatch)
+    if not spelled_alike(home, how):
+        pytest.skip(f"this machine does not reach a folder by its {how} spelling")
+    workplace, team, sample = home / "workplace", "~/workplace/vstatd-team", "${sample}"
+    if where == "self-link":
+        (disk / "elsewhere" / "sub").mkdir(parents=True)
+        (workplace / "vstatd-team").parent.mkdir()
+        (workplace / "vstatd-team").symlink_to(disk / "elsewhere")
+        cases = [("~/workplace/vstatd-team/sub", team)]
+    elif where == "home":
+        a_sample(home)
+        sample_at(svc, workplace / home.name)  # ~/workplace/alice, with ~/workplace -> the folder above the home
+        workplace.symlink_to(spelled(home.parent, how))
+        cases = [("${sample}/bench/own-baseline", sample)]
+    else:
+        target = home / ".ssh" / "workplace" if where == "dot" else bob / "workplace"
+        (target / "vstatd-team" / "sub").mkdir(parents=True)
+        a_sample(target / "sample")
+        sample_at(svc, workplace / "sample")
+        workplace.symlink_to(spelled(target, how))
+        cases = [("~/workplace/vstatd-team/sub", team), ("${sample}/bench/own-baseline", sample)]
+
+    async def go():
+        for value, root in cases:
+            await refused(routes, svc, value, f"{root} 这次不能用：{WHY[where]}")
+
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("to", ["bob", "home-parent", None], ids=["bob-workplace", "home-parent", "plain"])
+def test_beside_the_home_folder_counts_beside_home_as_written_when_home_is_a_link(tmp_path, monkeypatch, to):
+    """From glayyiyi's review of #71: with $HOME a link (<tmp>/home/alice -> <tmp>/users/alice), "beside" was judged
+    only beside the resolved home, so ~/workplace linked to bob's workplace beside $HOME as written
+    (<tmp>/home/bob/workplace), or to <tmp>/home itself, let both roots in. Both are refused; with ~/workplace a plain
+    folder both still hold."""
+    svc, routes, _ = scenario(tmp_path, monkeypatch)
+    home, _, _ = homes(tmp_path, monkeypatch, home_as=tmp_path.resolve() / "home" / "alice")
+    target = {"bob": home.parent / "bob" / "workplace", "home-parent": home.parent, None: home / "workplace"}[to]
+    (target / "vstatd-team" / "sub").mkdir(parents=True)
+    a_sample(target / "sample")
+    sample_at(svc, home / "workplace" / "sample")
+    if to:
+        (home / "workplace").symlink_to(target)
+    values = (("~/workplace/vstatd-team/sub", "~/workplace/vstatd-team"), ("${sample}/bench/own-baseline", "${sample}"))
+
+    async def go():
+        for value, root in values:
+            if to:
+                await refused(routes, svc, value, f"{root} 这次不能用：{WHY['beside']}")
+            else:
+                await saved(routes, value)
+
+    asyncio.run(go())
+
+
+def test_a_scenario_folder_written_beside_the_home_folder_holds_as_before(tmp_path, monkeypatch):
+    """The two rules a link above a root brings are for a root such a link moved only. A ${sample} written where it
+    is, beside the home folder (as /Users/Shared), holds as at 21532db."""
+    svc, routes, _ = scenario(tmp_path, monkeypatch)
+    home, _, _ = homes(tmp_path, monkeypatch)
+    sample_at(svc, a_sample(home.parent / "shared" / "sample"))
+
+    async def go():
+        await saved(routes, "${sample}/bench/own-baseline")
 
     asyncio.run(go())
 
