@@ -2,8 +2,12 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 """The model against the fact entries, and the physical self-check of [RB1-NOTES p.2 §1.3]."""
 import math
+import pathlib
+import shutil
 import struct
+import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -101,6 +105,46 @@ class ModelMatchesFacts(unittest.TestCase):
         # The reaction on the body tilts it backwards, and the gyroscope's y axis says so.
         self.assertLess(p.tilt_deg(), p.balance_angle_deg)
         self.assertLess(p.imu_true()[1][1], 0)
+
+
+class TwinVersion(unittest.TestCase):
+    """The twin version determines the physics: it changes with a fact entry, not only with the model or harness."""
+
+    def copy(self, root):
+        src = plant.SAMPLE
+        for rel in ("twin", "knowledge/facts", "knowledge/tests"):
+            shutil.copytree(src / rel, root / rel)
+        (root / "reference-project/tools").mkdir(parents=True)
+        shutil.copy(src / "reference-project/tools/make-calibration.py", root / "reference-project/tools")
+
+    def version_at(self, root):
+        with mock.patch.object(push, "SAMPLE", root):
+            return push.twin_version()
+
+    def test_a_changed_fact_value_changes_the_version(self):
+        # A temporary copy in the container's own temporary directory; the checkout is not touched.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            self.copy(root)
+            before = self.version_at(root)
+            self.assertEqual(before, push.twin_version())
+            facts = root / "knowledge/facts/parameters.yaml"
+            text = facts.read_text(encoding="utf-8")
+            self.assertEqual(text.count("values: {n_m: 0.45}"), 1)
+            facts.write_text(text.replace("values: {n_m: 0.45}", "values: {n_m: 0.50}"), encoding="utf-8")
+            self.assertNotEqual(self.version_at(root), before)
+
+    def test_changed_push_tests_or_calibration_tool_change_the_version(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            self.copy(root)
+            before = self.version_at(root)
+            for rel in ("knowledge/tests/push-tests.yaml", "reference-project/tools/make-calibration.py"):
+                p = root / rel
+                p.write_bytes(p.read_bytes() + b"\n# changed\n")
+                after = self.version_at(root)
+                self.assertNotEqual(after, before, rel)
+                before = after
 
 
 class TimeConstants(unittest.TestCase):

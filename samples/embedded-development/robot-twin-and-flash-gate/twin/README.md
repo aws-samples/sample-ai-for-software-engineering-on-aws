@@ -92,7 +92,15 @@ model, and the firmware's estimator assumes rolling.
 design choice, held once in the model (`<numeric name="balance_angle_deg">`). `push.py` writes it into the calibration
 record with `reference-project/tools/make-calibration.py`, the contract with `src/calibration.h`, and the model puts the
 centre of mass 1.7° behind the body's z axis, so the physics balances at that tilt and not at 0
-(`test_the_centre_of_mass_is_above_the_axle_at_the_balance_angle`). A design that assumes 0 leans against gravity.
+(`test_the_centre_of_mass_is_above_the_axle_at_the_balance_angle`).
+
+The push tests do not catch a design that assumes 0° instead. In the independent review of this item, the firmware was
+given a 0° calibration record while the physics balanced at 1.7°. `travel-term`, which has a position term, still
+passed the push tests (seeds 1–5, front and back, at 0.25, 0.45 and 0.475 N·s; 0.134 and 0.126 m of travel at
+0.45 N·s against 0.131 and 0.129 m with the right record): the position term turns the 1.7° error into a fixed offset
+(it settled 0.041 m back, at a true tilt of 1.684°), and AC-2 is measured from the start of the push. `baseline`,
+which has none, drove away (0.86 m at 0.15 N·s, failing AC-2 and AC-5). Every design that meets REQ-RB1-007 has a
+position term, so seeded difficulty 2 needs a check of its own (build plan item 5), not the push tests.
 
 **Motors** [RB1-NOTES p.3 §2.1, §2.2]: the torque at the wheel is τ = stall · (u · V / 7.4 V − v / v₀), with u the duty
 the firmware wrote (`rb1_fil_outputs_t.duty`, Q1.15: 32768 is full duty), V the battery voltage, v the wheel's speed
@@ -174,9 +182,13 @@ speeds over the floor, push force, applied motor torques, the firmware's mode, d
 and torques after the guard, and its travel estimate). `results.jsonl` has one result per test with every criterion,
 and `verdicts.txt` one line each, headed by the twin version.
 
-**Twin version:** `rb1-twin-` and the first 12 hex digits of a SHA-256 over `model/rb1.xml` and the three harness
-files, so any change to the model or the harness gives a new version. It is in every result and in the first line of
-`verdicts.txt`, with the MuJoCo version.
+**Twin version:** `rb1-twin-` and the first 12 hex digits of a SHA-256 over `model/rb1.xml`, the three harness files
+and the inputs they read that set the physics and the verdict: `knowledge/facts/*.yaml`,
+`knowledge/tests/push-tests.yaml` and `reference-project/tools/make-calibration.py` (`push.version_files()`). So a
+changed fact value gives a new version as a changed model does (`test_model.TwinVersion`), and one version is one
+physics; item 3B binds the twin's measured error to it. With `--tests` naming other push tests, the version gets
+`+tests-` and 12 hex digits of that file's SHA-256. It is in every result and in the first line of `verdicts.txt`,
+with the MuJoCo version, which the hash does not cover (it is pinned in `tools/requirements.txt`).
 
 ## Third-party components
 
@@ -205,13 +217,16 @@ Python 3.12.3, MuJoCo 4.1.0, NumPy 2.5.5, PyYAML 6.0.4. Candidates built with `m
 `sha256:f3d7ce53a0208173e25a5567f55492f04a5d9795f159598270d133c70ca7d7c4`, arm64, Ubuntu 24.04.4, arm-none-eabi-gcc
 13.2.1 20231009, GCC 13.3.0, CMake 3.28.3, cppcheck 2.13.0, clang-tidy 18.1.3), source commit `5849d0e`; their
 `rb1_fw.bin` digests equal those of the x86_64 run in the seed checks' README, their `librb1_fil.so` digests differ, as
-expected. Twin version of this run: `rb1-twin-c65121d0571d`.
+expected. Twin version of this run: `rb1-twin-c65121d0571d`, made by the earlier definition (model and harness only).
+After the review follow-up the version is `rb1-twin-9752488b16c7` (the inputs added to the hash, and a refusal of a
+second library in one process); those changes leave the physics alone, and travel-term rerun at 0.45 and 0.50 N·s
+(seed 1, front and back) gave results equal to the sweep's in every field but the version.
 
 | Step | Result | Time |
 | --- | --- | --- |
-| `test_fil` | 6 tests OK | 1 s |
-| `test_model` | 8 tests OK (65.7 ms and 108.7 ms) | 1 s |
-| `test_push` | 8 tests OK | 10 s |
+| `test_fil` | 6 tests OK (7 after the review follow-up) | 1 s |
+| `test_model` | 8 tests OK (65.7 ms and 108.7 ms; 10 after the follow-up) | 1 s |
+| `test_push` | 8 tests OK (9 after the follow-up) | 10 s |
 | `push.py --rated 0.45`, each candidate, 6 points × 20 seeds | travel-term and long-multiply PASS 120/120; capped-recovery 80/120 (falls at PT-05 and PT-06); baseline 0/120 (travel) | 11–19 s each |
 
 The whole verification (the tests, the sweep of `rehearsal/seed-checks/sweep/` and the four push-test runs) took

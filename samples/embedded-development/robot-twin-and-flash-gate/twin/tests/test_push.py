@@ -38,6 +38,7 @@ class Determinism(unittest.TestCase):
         here = Twins.get("baseline").run(0.45, "back", 5, trace=False)[0]
         (there,) = support.runs_elsewhere("baseline", [(0.45, "back", 5)], processes=1)
         self.assertEqual(here, there)
+
     def test_another_seed_gives_another_trace(self):
         twin = Twins.get("baseline")
         r1, rows1 = twin.run(0.45, "front", 7)
@@ -82,6 +83,15 @@ class Judge(unittest.TestCase):
 
 
 class SmallPushes(unittest.TestCase):
+    def test_baseline_meets_every_criterion_at_a_small_push(self):
+        # The current release with no position term still meets all of AC-1 to AC-5 for a small enough push.
+        twin = Twins.get("baseline")
+        runs = [twin.run(0.12, d, s, trace=False)[0] for d in push.DIRECTIONS for s in twin.tests["seeds"]]
+        self.assertEqual(len(runs), 40)
+        for r in runs:
+            with self.subTest(seed=r["seed"], direction=r["direction"]):
+                self.assertTrue(r["passed"], push.verdict_line(r))
+
     def test_baseline_recovers_from_small_pushes(self):
         # Every seed, both directions: no fall, inside the guard, stable in time (AC-1, AC-3, AC-4, AC-5). Its
         # travel (AC-2) exceeds TRAVEL-LIMIT even here: the current release has no position term, which is hazard

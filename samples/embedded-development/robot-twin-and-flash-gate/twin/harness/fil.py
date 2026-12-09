@@ -4,9 +4,10 @@
 
 The interface is reference-project/src/hal/host/rb1_fil.h. The library holds one firmware instance and is not
 thread-safe, so a process loads one library and runs its scenarios one after another; parallel runs are separate
-processes. Before anything runs, the library must be the one its build recorded (the SHA-256 in candidate.json of
-the same build, since the digest depends on the host architecture) and speak this harness's interface version and
-structure sizes. Otherwise FilRefused is raised and nothing is run.
+processes. A second, different library path in the same process is refused. Before anything runs, the library must
+be the one its build recorded (the SHA-256 in candidate.json of the same build, since the digest depends on the host
+architecture) and speak this harness's interface version and structure sizes. Otherwise FilRefused is raised and
+nothing is run.
 """
 import ctypes as C
 import hashlib
@@ -33,6 +34,9 @@ class Outputs(C.Structure):
 
 class FilRefused(Exception):
     """The library is not the recorded build, or does not speak this harness's interface."""
+
+
+_loaded_path = None  # the one library this process has loaded (one firmware instance per process)
 
 
 def sha256_file(path):
@@ -63,7 +67,13 @@ class Firmware:
         self.sha256 = sha256_file(lib_path)
         if self.sha256 != want:
             raise FilRefused(f"SHA-256 of {os.path.basename(lib_path)} is {self.sha256}, the build recorded {want}")
-        lib = C.CDLL(os.path.abspath(lib_path))
+        global _loaded_path
+        path = os.path.realpath(lib_path)
+        if _loaded_path not in (None, path):
+            # ctypes loads a second path as a second library: a second firmware instance in this process.
+            raise FilRefused(f"this process already loaded {_loaded_path}; run another library in another process")
+        lib = C.CDLL(path)
+        _loaded_path = path
         lib.rb1_fil_api_version.restype = C.c_uint32
         lib.rb1_fil_sizeof_inputs.restype = C.c_size_t
         lib.rb1_fil_sizeof_outputs.restype = C.c_size_t

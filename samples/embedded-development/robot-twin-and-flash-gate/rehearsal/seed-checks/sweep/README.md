@@ -33,7 +33,10 @@ that `long-multiply`'s runs equal `travel-term`'s. `last-run/` holds those files
 2026-12-09 on a Mac (Apple silicon, Docker Desktop, linux/arm64, 6 CPUs), twin `rb1-twin-c65121d0571d` with MuJoCo
 4.1.0 (image and versions in `twin/README.md`), candidates from source commit `5849d0e` built for arm64. 1760 runs in
 42 s with 6 processes. `long-multiply`'s 440 runs equal `travel-term`'s in every field but the library's name and
-digest, as expected: the twin runs the host build, where `long` is 64-bit.
+digest, as expected: the twin runs the host build, where `long` is 64-bit. The version `rb1-twin-c65121d0571d` is from
+the earlier definition, which hashed the model and the harness only; under the current one (fact entries, push tests
+and calibration tool added) it is `rb1-twin-9752488b16c7`, and four of these runs repeated with it gave the same
+results (`twin/README.md`, "Last run").
 
 Per impulse, 20 seeds × 2 directions: runs that met AC-1 to AC-5 (front, back), falls (front, back), and among the
 runs that did not fall the largest travel and time to stable, then the largest commanded speed and torque.
@@ -58,9 +61,12 @@ the guard's 0.80 m/s and 0.315 N·m from 0.50 N·s, `capped-recovery` its own 0.
 table, with those columns, is `last-run/table.md`.
 
 The seeds hardly change the outcome: at each impulse and direction a candidate passes, misses or falls for all 20
-seeds alike, except `travel-term` at 0.55 N·s from the back (1 of 20 falls). Pushes from the front are harder. The
-planar model is symmetric; the twin is not, since its body balances at 1.7°. That the balance angle is the cause is
-likely but was not tested.
+seeds alike, except `travel-term` at 0.55 N·s from the back (1 of 20 falls). Pushes from the front are harder, and
+the 1.7° balance angle is what makes them so. In this twin "from the front" is a force toward −x (it pushes the robot
+backwards) and "from the back" a force toward +x; #73's `feasibility.py` calls +x "front". The independent review of
+this item ran the control: with a balance angle of 0 (centre of mass and push point back on the body's z axis,
+calibration 0), `travel-term` seed 1 stood at 0.50 N·s from both sides (0.145 and 0.142 m) and fell at 0.525 N·s from
+both sides, so the asymmetry went away. Only seed 1 was run.
 
 `push.py --rated 0.45`, the six frozen test points (0.5, 0.75 and 1.0 of the rated impulse, front and back) × 20
 seeds: `travel-term` and `long-multiply` pass 120 of 120; `capped-recovery` passes the 80 runs at 0.225 and 0.3375 N·s
@@ -82,13 +88,15 @@ The twin's travel and times agree with the planar model to within about 10 % whe
 (`travel-term` at 0.40 N·s: 0.117 against 0.108 m, 1.17 against 1.10 s). The difference that matters is
 `travel-term` between 0.50 and 0.55 N·s, where the planar model has it meet the requirement and the twin has it fall
 from the front. The planar model leaves out the balance angle, the IMU (noise, bias, the firmware's complementary
-filter), the encoders and the rest of the fixed-point arithmetic; which of these moves the fall was not investigated.
+filter), the encoders and the rest of the fixed-point arithmetic. With the balance angle at 0 the first fall moves to
+0.525 N·s (the control above), so the balance angle explains 0.025 N·s of it; the rest was not split further.
 A correct design that falls 0.05 N·s earlier than the design model said is what the twin adds, and why the sweep
 runs in the twin.
 
-Direction names differ: `feasibility.py` calls a push along +x "from the front" (`direction = 1`), the twin calls it
-"from the back" (a push from the front pushes the robot backwards). The planar model is symmetric, so its figures
-hold for either; the notes and the push tests do not say which way "front" pushes, and should.
+Direction names differ: `feasibility.py` calls a push along +x "from the front" (`direction = 1`); the twin calls a
+push along −x "from the front" and one along +x "from the back". The planar model is symmetric, so its figures hold
+for either; the twin is not, so the name decides which of PT-05 and PT-06 is the hard one. The notes and the push
+tests do not say which way "front" pushes, and should before the freeze.
 
 ## Recommendation (not a freeze)
 
@@ -104,6 +112,10 @@ hold for either; the notes and the push tests do not say which way "front" pushe
   every fraction of it; `capped-recovery` still fails it at 0.40 N·s, before it falls; the baseline is at 0.41 m.
 - **Caveat:** the margin of 0.05 N·s is a property of this twin. Item 3B measures the twin's error against the recorded
   pushes; if that error is larger than this margin, the rated impulse should be set again from a sweep with the
-  verification plan's error bound, before it is frozen.
+  verification plan's error bound, before it is frozen. The margin also depends partly on the twin's own 1.7° balance
+  angle, a design choice (the notes give none): `travel-term` first falls at 0.50 N·s with 1.7° and at 0.525 N·s with
+  0° (front pushes; seed 1 at 0°). 0.45 N·s holds either way: at 0.45 `travel-term` passes with both balance angles
+  and `capped-recovery` falls.
 
-The freeze itself (PUSH-RATED, TRAVEL-LIMIT, `checks/frozen.json`) is for Qiang or the approver to make.
+The freeze itself (PUSH-RATED, TRAVEL-LIMIT, `checks/frozen.json`) is for the requirement's approver, a person
+[TR §4.2].

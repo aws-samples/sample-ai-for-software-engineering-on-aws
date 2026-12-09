@@ -39,6 +39,12 @@ def _run(job):
     return r
 
 
+def _check(lib, record):
+    """Loads the candidate in a process of its own, so a refusal is raised before the pool starts and this process
+    never holds a firmware instance."""
+    return push.fil.Firmware(lib, record).sha256
+
+
 def summarise(runs):
     """Per impulse: runs passed, falls, the worst travel and time to stable among the runs that did not fall, and the
     largest commanded speed and torque."""
@@ -128,7 +134,8 @@ def main(argv=None):
         for name in a.names:
             d = pathlib.Path(a.candidates) / name
             lib, record = str(d / "build-host" / "librb1_fil.so"), str(d / "candidate.json")
-            _load(lib, record)  # refuses here, before any worker starts, if the library is not the recorded one
+            with mp.get_context("spawn").Pool(1) as check:
+                check.apply(_check, (lib, record))  # refuses here, before any worker starts
             t1 = time.monotonic()
             with mp.get_context("spawn").Pool(a.jobs, initializer=_load, initargs=(lib, record)) as pool:
                 runs = pool.map(_run, jobs, chunksize=4)

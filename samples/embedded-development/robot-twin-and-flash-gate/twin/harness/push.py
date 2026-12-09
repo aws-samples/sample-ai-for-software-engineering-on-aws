@@ -42,6 +42,10 @@ SAMPLE = plant_mod.SAMPLE
 TESTS = SAMPLE / "knowledge" / "tests" / "push-tests.yaml"
 MAKE_CAL = SAMPLE / "reference-project" / "tools" / "make-calibration.py"
 TWIN_FILES = ["twin/model/rb1.xml", "twin/harness/fil.py", "twin/harness/plant.py", "twin/harness/push.py"]
+# What else sets the physics and the verdict, read at run time: the fact entries, the push tests and the tool that
+# writes the calibration record. The twin version covers them too, so one version is one physics.
+INPUT_FILES = ["knowledge/tests/push-tests.yaml", "reference-project/tools/make-calibration.py"]
+FACT_GLOB = "knowledge/facts/*.yaml"
 
 STAND_TILT_DEG = -32.5  # design choice: the middle of STAND-TILT (the robot leans back 30 to 35 deg)
 STAND_S = 0.6           # design choice: longer than the firmware's 0.5 s on the stand; the self-test runs meanwhile
@@ -66,10 +70,18 @@ TRACE_FIELDS = [  # name: unit; one row per 5 ms loop cycle, the state at the en
 Q16 = 65536.0
 
 
+def version_files(root=None):
+    """The files the twin version is made of, relative to the sample's directory, in a fixed order."""
+    root = pathlib.Path(root or SAMPLE)
+    facts = sorted(p.relative_to(root).as_posix() for p in root.glob(FACT_GLOB))
+    return TWIN_FILES + INPUT_FILES + facts
+
+
 def twin_version():
-    """rb1-twin- and the first 12 hex digits of the SHA-256 over the model's and the harness's files."""
+    """rb1-twin- and the first 12 hex digits of the SHA-256 over the model, the harness and the inputs that set the
+    physics (version_files)."""
     h = hashlib.sha256()
-    for rel in TWIN_FILES:
+    for rel in version_files(SAMPLE):
         h.update(rel.encode() + b"\0" + (SAMPLE / rel).read_bytes() + b"\0")
     return "rb1-twin-" + h.hexdigest()[:12]
 
@@ -132,6 +144,9 @@ class Twin:
         self.plant = plant_mod.Plant(self.facts)
         self.cal = calibration(self.plant.balance_angle_deg)
         self.version = twin_version()
+        if pathlib.Path(tests_path).resolve() != TESTS.resolve():
+            # Other push tests than the frozen ones: the version says so.
+            self.version += "+tests-" + hashlib.sha256(pathlib.Path(tests_path).read_bytes()).hexdigest()[:12]
         self.candidate = self.fw.record.get("name", "")
 
     def run(self, impulse, direction, seed, trace=True, motors=True, test_id=""):

@@ -69,6 +69,13 @@ class Refusals(unittest.TestCase):
             with self.assertRaisesRegex(fil.FilRefused, "version"):
                 fil.Firmware(self.lib, self.record)
 
+    def test_a_second_library_in_the_same_process_is_refused(self):
+        fil.Firmware(self.lib, self.record)  # this process's one library (the tests load the baseline only)
+        other_lib, other_record = support.candidate("travel-term")
+        with self.assertRaisesRegex(fil.FilRefused, "already loaded"):
+            fil.Firmware(other_lib, other_record)
+        fil.Firmware(self.lib, self.record)  # the same one again is fine
+
 
 if __name__ == "__main__":
     unittest.main()
