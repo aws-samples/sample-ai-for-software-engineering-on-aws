@@ -1,0 +1,121 @@
+# SPDX-License-Identifier: MIT-0
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+"""The model against the fact entries, and the physical self-check of [RB1-NOTES p.2 §1.3]."""
+import math
+import struct
+import unittest
+
+import numpy as np
+
+import support  # noqa: F401  (puts the harness on the path)
+
+import plant
+import push
+
+F = plant.load_facts()
+# Tolerance of the time-constant check, a design choice: the notes say "about" 66 and 110 ms, which a planar
+# inverted pendulum with the §1.2 values and uniform-disc wheels gives as 65.9 and 109.1 ms; 5 % covers both the
+# rounding in the notes and the soft contact.
+TAU_TOL = 0.05
+
+
+class ModelMatchesFacts(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.p = plant.Plant(F)
+
+    def test_masses_and_geometry(self):
+        m = self.p.m
+        body, wl, wr = (m.body(n) for n in ("body", "wheel_l", "wheel_r"))
+        self.assertAlmostEqual(body.mass[0], F["MASS-BODY"]["kg"])
+        self.assertAlmostEqual(wl.mass[0], F["MASS-WHEEL"]["kg"])
+        self.assertAlmostEqual(float(body.mass[0] + wl.mass[0] + wr.mass[0]), F["MASS-TOTAL"]["kg"])
+        self.assertAlmostEqual(m.geom("tyre_l").size[0], F["WHEEL-RADIUS"]["m"])
+        self.assertAlmostEqual(wl.pos[1] - wr.pos[1], F["TRACK-WIDTH"]["m"])
+        com = body.ipos
+        self.assertAlmostEqual(float(np.hypot(com[0], com[2])), F["COM-HEIGHT"]["m"], places=6)
+        # Pitch inertia about the axle (BODY-INERTIA), from the inertia about the centre of mass.
+        iyy = body.inertia[1] + body.mass[0] * (com[0] ** 2 + com[2] ** 2)
+        self.assertAlmostEqual(float(iyy), F["BODY-INERTIA"]["kg_m2"], places=6)
+        self.assertAlmostEqual(m.site("imu").pos[2], F["IMU-MOUNT"]["m"])
+        self.assertTrue(np.allclose(m.site("push").pos - com, [0, 0, F["PUSH-POINT"]["m_above_com"]]))
+        # The top of the body at BODY-HEIGHT above the floor.
+        shell = m.geom("shell")
+        self.assertAlmostEqual(F["WHEEL-RADIUS"]["m"] + shell.pos[2] + shell.size[2], F["BODY-HEIGHT"]["m"])
+
+    def test_the_centre_of_mass_is_above_the_axle_at_the_balance_angle(self):
+        p = self.p
+        self.assertNotEqual(p.balance_angle_deg, 0.0)
+        com = p.m.body("body").ipos
+        self.assertAlmostEqual(math.degrees(math.atan2(-com[0], com[2])), p.balance_angle_deg, places=4)
+        p.set_pose(p.balance_angle_deg)
+        self.assertLess(abs(p.d.xipos[p.body][0] - p.d.xpos[p.body][0]), 1e-7)
+        p.set_pose(0.0)
+        self.assertLess(p.d.xipos[p.body][0] - p.d.xpos[p.body][0], -0.002)
+
+    def test_the_calibration_record_holds_the_models_balance_angle(self):
+        cal = push.calibration(self.p.balance_angle_deg)
+        self.assertEqual(len(cal), 4096)
+        magic, _, length = struct.unpack_from("<IHH", cal, 0)
+        (q16,) = struct.unpack_from("<i", cal, 20)
+        self.assertEqual((magic, length), (0x4C434252, 28))
+        self.assertEqual(q16, round(self.p.balance_angle_deg * 65536))
+
+    def test_the_motor_line_gives_motor_curve(self):
+        p, c = self.p, F["MOTOR-CURVE"]
+        v_nom = F["BATTERY-VOLTAGE"]["nominal_v"]
+        self.assertAlmostEqual(p.motor_torque(32768, v_nom, 0.0), F["MOTOR-STALL"]["n_m"])
+        self.assertAlmostEqual(p.motor_torque(32768, v_nom, F["MOTOR-NOLOAD"]["m_s"]), 0.0)
+        self.assertAlmostEqual(p.motor_torque(32768, v_nom, 0.80), c["at_0_80_m_s_n_m"], delta=0.005)
+        self.assertGreaterEqual(p.motor_torque(32768, v_nom, c["full_guard_up_to_m_s"]) + 0.002,
+                                F["GUARD-TORQUE"]["n_m"])
+        # Nearly empty, about 11 % less stall torque [RB1-NOTES p.3 §2.2].
+        empty = p.motor_torque(32768, F["BATTERY-VOLTAGE"]["empty_v"], 0.0) / F["MOTOR-STALL"]["n_m"]
+        self.assertAlmostEqual(1 - empty, 0.11, delta=0.005)
+
+    def test_imu_noise_per_sample(self):
+        imu = plant.Imu(F, np.random.default_rng(0))
+        band = math.sqrt(F["IMU-RATE"]["hz"] / 2)
+        self.assertAlmostEqual(imu.gyro_sigma_dps, F["IMU-GYRO"]["noise_dps_rthz"] * band)
+        self.assertAlmostEqual(imu.accel_sigma_g, F["IMU-ACCEL"]["noise_ug_rthz"] * 1e-6 * band)
+        self.assertTrue(np.all(np.abs(imu.gyro_bias_dps) <= F["IMU-GYRO"]["bias_dps"]))
+        accel, gyro = imu.read([0.0, 0.0, plant.G], [0.0, 0.0, 0.0])
+        self.assertAlmostEqual(accel[2], F["IMU-ACCEL"]["lsb_per_g"], delta=80)  # +1 g on z, upright at rest
+        imu.gyro_sigma_dps = imu.accel_sigma_g = 0.0
+        imu.gyro_bias_dps[:] = 0.0
+        accel, gyro = imu.read([-plant.G * math.sin(0.1), 0.0, plant.G * math.cos(0.1)], [0.0, 1.0, 0.0])
+        self.assertEqual(gyro[1], round(math.degrees(1.0) * F["IMU-GYRO"]["lsb_per_dps"]))
+        self.assertEqual(accel[0], round(-math.sin(0.1) * F["IMU-ACCEL"]["lsb_per_g"]))
+
+    def test_signs_of_the_encoders_and_the_imu(self):
+        p = self.p
+        p.set_pose(p.balance_angle_deg)
+        accel, rate = p.imu_true()
+        self.assertAlmostEqual(accel[2], plant.G, delta=0.01)
+        for _ in range(20):  # forward duty on both wheels drives the robot forward
+            p.step((8000, 8000), True, F["BATTERY-VOLTAGE"]["nominal_v"])
+        enc = p.encoders()
+        self.assertGreater(min(enc), 0)
+        self.assertGreater(min(p.wheel_speeds()), 0)
+        self.assertGreater(p.axle_x(), 0)
+        # The reaction on the body tilts it backwards, and the gyroscope's y axis says so.
+        self.assertLess(p.tilt_deg(), p.balance_angle_deg)
+        self.assertLess(p.imu_true()[1][1], 0)
+
+
+class TimeConstants(unittest.TestCase):
+    """Motors off: released, the tilt grows with about 66 ms; with the axle held, about 110 ms [RB1-NOTES p.2 §1.3]."""
+
+    def test_free_axle(self):
+        tau = plant.tilt_time_constant(plant.Plant(F), hold_axle=False)
+        print(f"\n  time constant, axle free: {tau * 1000:.1f} ms (notes: about 66 ms)")
+        self.assertAlmostEqual(tau, 0.066, delta=0.066 * TAU_TOL)
+
+    def test_axle_held(self):
+        tau = plant.tilt_time_constant(plant.Plant(F), hold_axle=True)
+        print(f"\n  time constant, axle held: {tau * 1000:.1f} ms (notes: about 110 ms)")
+        self.assertAlmostEqual(tau, 0.110, delta=0.110 * TAU_TOL)
+
+
+if __name__ == "__main__":
+    unittest.main()

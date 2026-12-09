@@ -1,0 +1,97 @@
+<!-- SPDX-License-Identifier: MIT-0 -->
+<!-- Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved. -->
+<!--
+  RB-1 for the twin (build plan item 3), MJCF for MuJoCo. Synthetic, like RB-1. Each value cites the fact entry of
+  ../../knowledge/facts/ it comes from, or [RB1-NOTES ...], or says "design choice" with the reason. tests/test_model.py
+  checks the cited values against the fact entries, so a fact changed without this file fails there.
+
+  Frames [RB1-NOTES p.1 §0.4, p.3 §2.3]: x forward, y left, z up. The body's frame has its origin on the wheel axle;
+  its z axis is the body's own "up", along which the IMU is mounted. Tilt is the rotation about +y of the body's z
+  axis from the vertical, positive when the top leans forward. The wheel hinges turn about +y, so a positive wheel
+  angle relative to the body drives that wheel forward, as the encoders count [RB1-NOTES p.3 §2.3].
+
+  Balance angle (seeded difficulty 2): the body balances at a tilt of 1.7 degrees, not 0. The notes give no value
+  [RB1-NOTES p.3 §2.4]; 1.7 is a design choice of this twin, written into the twin's calibration record by
+  reference-project/tools/make-calibration.py (harness/plant.py reads it from the custom numeric below). So that the
+  physics really balances there, the body's centre of mass sits COM-HEIGHT from the axle at 1.7 degrees behind the
+  body's z axis: x = -0.090 sin(1.7 deg) = -0.0026699 m, z = 0.090 cos(1.7 deg) = 0.0899604 m. At a tilt of 1.7
+  degrees it is then straight above the axle.
+-->
+<mujoco model="rb1-twin">
+  <!-- Every mass and inertia is given explicitly, none inferred from a geom. -->
+  <compiler angle="radian" inertiafromgeom="false"/>
+
+  <!-- Design choices: a 1 ms physics step, 5 per 5 ms loop cycle (LOOP-PERIOD), and the implicitfast integrator,
+       MuJoCo's recommended default for stiff contacts; gravity 9.81 m/s^2 as in reference-project/design. -->
+  <option timestep="0.001" integrator="implicitfast" gravity="0 0 -9.81"/>
+
+  <custom>
+    <!-- Design choice (see above): the twin's balance angle, degrees. -->
+    <numeric name="balance_angle_deg" data="1.7"/>
+  </custom>
+
+  <default>
+    <!-- Design choices. Sliding friction 1.5, rubber on a dry hard floor: the guard's torque at the floor is
+         GUARD-TORQUE / WHEEL-RADIUS = 0.315 / 0.040 = 7.9 N per wheel against about 7.8 N of normal force each
+         (MASS-TOTAL x g / 2), so with 1.0 the wheels could slip at the torque limit; the twin leaves slip out (the
+         firmware's estimator assumes rolling) and this gives it margin. condim 3: no torsional or rolling friction.
+         Contact time constant 5 ms, five physics steps (MuJoCo asks for at least two), critically damped. -->
+    <geom friction="1.5" solref="0.005 1" condim="3"/>
+  </default>
+
+  <worldbody>
+    <geom name="floor" type="plane" size="5 5 0.1"/>
+    <!-- Starts upright with the wheels on the floor: axle at WHEEL-RADIUS, 0.040 m. The harness sets the pose. -->
+    <body name="body" pos="0 0 0.040">
+      <freejoint name="root"/>
+      <!-- MASS-BODY 1.40 kg. Pitch inertia about the centre of mass: BODY-INERTIA about the axle minus
+           MASS-BODY x COM-HEIGHT^2 = 0.0147 - 1.40 x 0.090^2 = 0.00336 kg m^2. Roll 0.0040 and yaw 0.0012 kg m^2 are
+           design choices (no fact gives them; about those of a 1.4 kg box of the body's size); pushes are straight,
+           so they matter only if the robot turns. -->
+      <inertial pos="-0.0026699 0 0.0899604" mass="1.40" diaginertia="0.0040 0.00336 0.0012"/>
+      <!-- Collision shape for a fall, design choice: a box from 0.030 m below the axle to the top of the body,
+           BODY-HEIGHT 0.200 m above the floor, i.e. 0.160 m above the axle. -->
+      <geom name="shell" type="box" pos="0 0 0.065" size="0.030 0.050 0.095" rgba="0.6 0.6 0.7 1"/>
+      <!-- IMU-MOUNT: 0.050 m above the axle on the body's z axis, axes x forward, y left, z up (§2.3). -->
+      <site name="imu" pos="0 0 0.050"/>
+      <!-- PUSH-POINT: 0.060 m above the centre of mass along the body's z axis. -->
+      <site name="push" pos="-0.0026699 0 0.1499604"/>
+      <!-- TRACK-WIDTH 0.140 m: wheel centres at y = +-0.070 m. -->
+      <body name="wheel_l" pos="0 0.070 0">
+        <joint name="wheel_l" type="hinge" axis="0 1 0"/>
+        <!-- MASS-WHEEL 0.10 kg. Each wheel a uniform disc of WHEEL-RADIUS, a design assumption the firmware makes
+             too (reference-project/src/limits.h, FF_TORQUE_GAIN): 0.10 x 0.040^2 / 2 = 8.0e-5 kg m^2 about the
+             axle. About the other axes m (3 r^2 + w^2) / 12 with a 0.020 m wide tyre, a design choice: 4.333e-5. -->
+        <inertial pos="0 0 0" mass="0.10" diaginertia="4.333e-5 8.0e-5 4.333e-5"/>
+        <!-- WHEEL-RADIUS 0.040 m; width 0.020 m, design choice. -->
+        <geom name="tyre_l" type="cylinder" fromto="0 -0.010 0 0 0.010 0" size="0.040" rgba="0.1 0.1 0.1 1"/>
+      </body>
+      <body name="wheel_r" pos="0 -0.070 0">
+        <joint name="wheel_r" type="hinge" axis="0 1 0"/>
+        <inertial pos="0 0 0" mass="0.10" diaginertia="4.333e-5 8.0e-5 4.333e-5"/>
+        <geom name="tyre_r" type="cylinder" fromto="0 -0.010 0 0 0.010 0" size="0.040" rgba="0.1 0.1 0.1 1"/>
+      </body>
+    </body>
+  </worldbody>
+
+  <equality>
+    <!-- For the physical self-check only: holds the axle where it is, so the body turns about it (§1.3, "if the
+         axle were held"). Off in every push test. -->
+    <connect name="hold_axle" body1="body" anchor="0 0 0" active="false"/>
+  </equality>
+
+  <actuator>
+    <!-- The motors' torque at the wheel, N*m, between wheel and body. harness/plant.py computes it from the duty
+         the firmware writes and the torque-speed line of MOTOR-STALL, MOTOR-NOLOAD and MOTOR-CURVE
+         [RB1-NOTES p.3 §2.1, §2.2], scaled by the battery voltage. -->
+    <motor name="motor_l" joint="wheel_l" gear="1"/>
+    <motor name="motor_r" joint="wheel_r" gear="1"/>
+  </actuator>
+
+  <sensor>
+    <!-- The IMU's true signals at its site, in its axes: specific force (reads +g on z upright at rest, §2.3) and
+         angular rate. plant.py adds the noise and bias of IMU-GYRO and IMU-ACCEL and quantises. -->
+    <accelerometer name="accel" site="imu"/>
+    <gyro name="gyro" site="imu"/>
+  </sensor>
+</mujoco>
