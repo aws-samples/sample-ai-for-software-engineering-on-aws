@@ -27,7 +27,7 @@ are the second part; `dependencies.yaml` has an empty entry for them until then.
 | `src/hal/mps2_an385/` | HAL, start-up code and linker script of the emulated controller board |
 | `src/hal/host/` | Host HAL (the fake of [TR §4.4]) and `rb1_fil.h`, the twin's interface |
 | `tests/` | Unity unit tests against the host HAL; `test_fil_ctypes.py` loads the twin's library as the twin does; `rb1_kat.c` writes `src/kat_expected.h` |
-| `design/` | `balance_gains.py`, the design record of the controller's gains, and `feasibility.py`, which checks that the change request can be met; both read the fact entries |
+| `design/` | `balance_gains.py`, the design record of the controller's gains; it reads the fact entries |
 | `tools/` | `Dockerfile` of the build environment, `run-analysers.sh`, `make-calibration.py` |
 | `dependencies.yaml` | Every component that ends up in an image, with its licence, for the software bills of materials |
 
@@ -123,17 +123,6 @@ line. It does not fall up to 0.60 N·s, but with no position term it travels unt
 That is the hazard HL-2 the change request is about: every rated impulse in the range of [RB1-NOTES p.7 §6.5] takes it
 well past the travel limit of 0.15 m. These are design figures from a planar model, not evidence; the twin decides.
 
-## Is the change request feasible?
-
-Before the requirement is frozen [TR §4.2], `design/feasibility.py` checks on the same planar model, a design aid,
-that a design can meet REQ-RB1-007 at all, by the requirement's own definitions: no fall (FALL-DEF), travel within
-TRAVEL-LIMIT, stable (STABLE-DEF) within 2.0 s, inside the guard, pushed from the front and from the back. A
-candidate with a travel term in the balance law (a weight on the commanded position since the push) meets all three
-up to 0.55 N·s, with 0.122 m of travel and 1.14 s to stable at 0.45 N·s. The same candidate with its wheel speed
-capped at 0.40 m/s after the push meets them up to 0.40 N·s and falls at 0.45 N·s; with a rated impulse of 0.45 N·s
-or more, that is the seeded "capped recovery" difficulty. On this model a rated impulse of 0.45 to 0.50 N·s leaves
-room for what the twin adds; the twin's sweep in build plan item 3 sets it.
-
 ## Interfaces for the twin and the bench
 
 - **Twin (item 3):** `src/hal/host/rb1_fil.h`, a C interface to one firmware instance in `librb1_fil.so`, loadable with
@@ -148,11 +137,11 @@ room for what the twin adds; the twin's sweep in build plan item 3 sets it.
   is the one of `src/calibration.h`, written by `tools/make-calibration.py`; that pair is the contract.
 - **Emulated board (item 4):** the firmware assumes MCUboot in swap-using-scratch mode with its default `BOOT_MAX_ALIGN`
   of 8, so image-ok is 24 bytes before the end of the slot (`src/boot.h`). For that to hold, the bootloader build keeps
-  `MCUBOOT_BOOT_MAX_ALIGN` at 8, gives the simulated flash a write-block size of 1, 2, 4 or 8, an erase-block size of 4
+  `MCUBOOT_BOOT_MAX_ALIGN` at 8, gives the simulated flash a write-block size of 4 bytes, an erase-block size of 4
   KiB (the notes' sector, so the 8 KiB scratch area is two) and an erase value of 0xff, sets swap using scratch and
   ECDSA P-256 explicitly (MCUboot's Zephyr defaults are otherwise), and puts the simulated flash's base at `0x21000000`
   so MCUboot jumps to `0x21010200`. The image header is MCUboot's: `imgtool sign --header-size 0x200 --pad-header --pad
-  --slot-size 0x40000 --version 1.0.0+<sequence>`. `--pad-header` because the image is linked 0x200 bytes into the slot;
+  --align 4 --slot-size 0x40000 --version 1.0.0+<sequence>`. `--pad-header` because the image is linked 0x200 bytes into the slot;
   `--pad` because it writes the trailer magic at the end of the 256 KiB signed file, without which MCUboot sees no
   pending test swap. That whole file is what the flash gate writes and reads back, and the manifest's digest is of those
   exact bytes. The notes' sequence number is the header's build number (register 0x02). The flash file must start as 16
