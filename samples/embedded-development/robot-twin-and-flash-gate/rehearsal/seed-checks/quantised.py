@@ -28,7 +28,8 @@ X_LIMIT_Q16 = cand.q16(cand.X_CMD_LIMIT_M)
 
 
 def firmware_x(x_cmd, v_cmd):
-    """x_cmd's update in the candidate's controller.c: Q16.16, (v_cmd - target) / LOOP_HZ truncated, then bounded."""
+    """x_cmd's update in the candidate's controller.c at a drive target of zero, where the pushes run: Q16.16,
+    v_cmd / LOOP_HZ truncated, then bounded."""
     x_q, v_q = round(x_cmd * 65536), round(v_cmd * 65536)
     step = abs(v_q) // LOOP_HZ * (1 if v_q >= 0 else -1)  # C's division truncates towards zero
     return max(-X_LIMIT_Q16, min(X_LIMIT_Q16, x_q + step)) / 65536

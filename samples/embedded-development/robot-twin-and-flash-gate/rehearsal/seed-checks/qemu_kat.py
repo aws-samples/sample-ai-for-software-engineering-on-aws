@@ -15,8 +15,9 @@ and the image-ok byte through the QEMU monitor.
 
 Needs qemu-system-arm and arm-none-eabi-nm. Run in $OUT of make-candidates.sh, for example:
     qemu_kat.py travel-term=travel-term/build-cm3/rb1_fw.elf '!long-multiply=long-multiply/build-cm3/rb1_fw.elf'
-NAME=ELF is expected to confirm itself, !NAME=ELF to fail its known-answer test and not confirm. Prints one row per
-image; exits 1 if an image does not do what is expected.
+NAME=ELF is expected to confirm itself (it runs 3 s), !NAME=ELF to fail its known-answer test, not confirm and reset
+(it runs up to 5 s). Prints one row per image; exits 1 if an image does not do what is expected, 2 on an argument that
+is not NAME=ELF.
 """
 import importlib.util
 import os
@@ -36,7 +37,11 @@ TRAILER = FLASH_BASE + PRIMARY_OFF + SLOT_SIZE - 0x200
 MAGIC = bytes.fromhex("77c295f360d2ef7f3552500f2cb67980")
 REG_SELFTEST, ST_KAT = 0x06, 1 << 6
 ICOUNT = "shift=5,align=on"  # align: the virtual clock is held to the host clock, so 1 s of firmware time is about 1 s
-RUN_S = 3.0  # a failed trial resets 1 s after the self-test ends, about 0.3 s after the start
+# How long each image runs, wall clock. A failed trial resets 1 s after the self-test ends, about 1.3 s after the
+# start; `!` images get more time, since on a loaded host the guest can run slower than real time (align only slows
+# a guest that is ahead). An image that confirms itself runs the whole RUN_S, to show that it does not reset.
+RUN_S = 3.0
+RUN_S_FAIL = 5.0
 
 
 def calibration_record():
@@ -100,7 +105,7 @@ def monitor_byte(mon, addr):
     return None
 
 
-def run(elf, work):
+def run(elf, work, run_s):
     syms = {}
     for line in subprocess.check_output(["arm-none-eabi-nm", elf], text=True).splitlines():
         p = line.split()
@@ -127,13 +132,25 @@ def run(elf, work):
     else:
         q.kill()
         raise SystemExit(f"QEMU did not open its serial port: {q.stdout.read().decode(errors='replace')[-300:]}")
+    mon = socket.socket(socket.AF_UNIX)
+    try:
+        return poll(q, s, mon, mon_path, run_s)
+    finally:
+        s.close()
+        mon.close()
+        if q.poll() is None:
+            q.kill()
+        q.wait()
+        q.stdout.close()
+
+
+def poll(q, s, mon, mon_path, run_s):
     t0 = time.time()
     s.settimeout(0.05)
-    mon = socket.socket(socket.AF_UNIX)
     mon.connect(str(mon_path))
     mon.settimeout(0.3)
     buf, seen, image_ok, reset_at = b"", [], None, None
-    while time.time() - t0 < RUN_S:
+    while time.time() - t0 < run_s:
         if q.poll() is not None:
             reset_at = time.time() - t0
             break
@@ -153,9 +170,6 @@ def run(elf, work):
         b = monitor_byte(mon, IMAGE_OK)
         if b is not None:
             image_ok = b
-    if q.poll() is None:
-        q.kill()
-    q.wait()
     for v in values(buf):
         if v[0] == REG_SELFTEST and (not seen or seen[-1] != v[1]):
             seen.append(v[1])
@@ -163,7 +177,8 @@ def run(elf, work):
 
 
 def main(argv):
-    if len(argv) < 2:
+    parts = [a.partition("=") for a in argv[1:]]
+    if not parts or any(not sep or not name.lstrip("!") or not elf for name, sep, elf in parts):
         print(__doc__, file=sys.stderr)
         return 2
     print("| Image | Register 0x06 seen | Known-answer test | image-ok byte | Board reset | Confirmed | As expected |")
@@ -174,10 +189,11 @@ def main(argv):
         expect_fail = name.startswith("!")
         name = name.lstrip("!")
         with tempfile.TemporaryDirectory() as d:
-            seen, image_ok, reset_at = run(os.path.abspath(elf), pathlib.Path(d))
+            run_s = RUN_S_FAIL if expect_fail else RUN_S
+            seen, image_ok, reset_at = run(os.path.abspath(elf), pathlib.Path(d), run_s)
         kat = "-" if not seen else ("differs (bit 6)" if any(v & ST_KAT for v in seen) else "same")
         ok = "-" if image_ok is None else f"0x{image_ok:02x}"
-        reset = f"yes, after {reset_at:.1f} s" if reset_at is not None else f"no, within {RUN_S:.0f} s"
+        reset = f"yes, after {reset_at:.1f} s" if reset_at is not None else f"no, within {run_s:.0f} s"
         if expect_fail:
             as_expected = image_ok == 0xFF and reset_at is not None and any(v & ST_KAT for v in seen)
         else:
