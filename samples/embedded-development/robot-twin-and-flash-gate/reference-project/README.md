@@ -99,14 +99,14 @@ adds [RB1-NOTES p.6 §5.1, §5.3]. On the emulated board flash offset 0 is the f
 - **Self-test and trial start** [RB1-NOTES p.6 §5.4, §5.5]: 10 loop cycles with the motors disabled; it checks the IMU
   (a plausible gravity vector, at rest), each loop period (within 5 % of 5 ms), the guard limits, that motion is
   disabled and that the calibration record is valid. Then, in the main loop, the known-answer test: 256 cycles of the
-  estimator, the controller and the guard on fixed inputs, whose CRC-32 must equal the value the host build computes
-  (`src/kat_expected.h`). The twin runs the host build, so this is where the controller build shows that it computes the
-  same thing: a different integer width (`long` is 64-bit on an LP64 host such as Linux or macOS, and 32-bit on the
-  Cortex-M3), the signedness of plain `char`, or undefined behaviour the two compilers treat differently. The result
-  goes to register 0x06. If all pass, the image confirms itself by setting the image-ok byte in the primary slot's
-  MCUboot trailer. If not, the motors stay disabled; on a trial start the controller resets after 1 s and MCUboot swaps
-  the previous image back. On any other start (no trailer magic, or already confirmed) a reset would only start the same
-  image again, so it stays halted until a person acts.
+  estimator, the controller and the guard on fixed inputs, the last 64 with a drive target of zero, whose CRC-32 must
+  equal the value the host build computes (`src/kat_expected.h`). The twin runs the host build, so this is where the
+  controller build shows that it computes the same thing: a different integer width (`long` is 64-bit on an LP64 host
+  such as Linux or macOS, and 32-bit on the Cortex-M3), the signedness of plain `char`, or undefined behaviour the two
+  compilers treat differently. The result goes to register 0x06. If all pass, the image confirms itself by setting the
+  image-ok byte in the primary slot's MCUboot trailer. If not, the motors stay disabled; on a trial start the controller
+  resets after 1 s and MCUboot swaps the previous image back. On any other start (no trailer magic, or already
+  confirmed) a reset would only start the same image again, so it stays halted until a person acts.
 - **Calibration** [RB1-NOTES p.6 §5.2]: a 28-byte record with a CRC-32 at the start of the calibration area, read only.
   The balance angle is in it and nowhere else; `tools/make-calibration.py` writes one.
 

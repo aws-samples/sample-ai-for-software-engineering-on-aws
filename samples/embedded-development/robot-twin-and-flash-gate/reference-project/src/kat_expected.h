@@ -5,6 +5,6 @@
 #ifndef RB1_KAT_EXPECTED_H
 #define RB1_KAT_EXPECTED_H
 
-#define KAT_EXPECTED_CRC 0x75D86517u
+#define KAT_EXPECTED_CRC 0x8FCFE8E2u
 
 #endif
