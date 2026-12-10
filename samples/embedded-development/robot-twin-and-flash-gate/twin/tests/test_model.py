@@ -78,6 +78,16 @@ class ModelMatchesFacts(unittest.TestCase):
         empty = p.motor_torque(32768, F["BATTERY-VOLTAGE"]["empty_v"], 0.0) / F["MOTOR-STALL"]["n_m"]
         self.assertAlmostEqual(1 - empty, 0.11, delta=0.005)
 
+    def test_the_driver_deadband_comes_from_the_pwm_fact(self):
+        # 2 edges x dead time x PWM frequency [RB1-NOTES p.3 §2.1]: 2 x 1 us x 20 kHz = 4 % of duty.
+        p, v_nom, stall = self.p, F["BATTERY-VOLTAGE"]["nominal_v"], F["MOTOR-STALL"]["n_m"]
+        loss = 2 * F["PWM"]["dead_time_us"] * 1e-6 * F["PWM"]["khz"] * 1e3
+        self.assertAlmostEqual(loss, 0.04)
+        for sign in (1, -1):
+            self.assertEqual(p.motor_torque(sign * round(0.039 * 32768), v_nom, 0.0), 0.0)
+            self.assertAlmostEqual(p.motor_torque(sign * 16384, v_nom, 0.0), sign * stall * (0.5 - loss))
+            self.assertAlmostEqual(p.motor_torque(sign * 32768, v_nom, 0.0), sign * stall)  # no switching
+
     def test_imu_noise_per_sample(self):
         imu = plant.Imu(F, np.random.default_rng(0))
         band = math.sqrt(F["IMU-RATE"]["hz"] / 2)

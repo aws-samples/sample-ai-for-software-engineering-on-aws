@@ -75,6 +75,8 @@ class Plant:
         self.noload = facts["MOTOR-NOLOAD"]["m_s"]
         self.v_nominal = facts["BATTERY-VOLTAGE"]["nominal_v"]
         self.counts = facts["ENCODER-RES"]["counts"]
+        pwm = facts["PWM"]
+        self.deadband = 2 * pwm["dead_time_us"] * 1e-6 * pwm["khz"] * 1e3  # fraction of duty lost, bridge_duty
         self.balance_angle_deg = float(self.m.numeric("balance_angle_deg").data[0])
         self.body = self.m.body("body").id
         self.wheels = [self.m.body("wheel_l").id, self.m.body("wheel_r").id]
@@ -137,13 +139,27 @@ class Plant:
         """Cumulative counts, left and right: the wheel's angle relative to the body, ENCODER-RES per turn."""
         return tuple(math.floor(self.d.qpos[a] / (2 * math.pi) * self.counts) for a in self.hinge_q)
 
+    def bridge_duty(self, duty_q15):
+        """The duty the H-bridge delivers for the commanded one (Q1.15, 32768 is full duty), as a fraction. The PWM
+        fact [RB1-NOTES p.3 §2.1] gives the driver's dead time, 1 us, and the PWM frequency, 20 kHz. Each PWM period
+        has two switching edges, and at each the bridge drives nothing for the dead time, so a switching bridge
+        loses 2 x 1 us x 20 kHz = 4 % of duty, and a duty below that drives nothing (self.deadband). At full duty
+        the bridge does not switch and loses nothing, so MOTOR-STALL and MOTOR-CURVE still hold there. Derived from
+        the fact entry alone, not fitted to any recording.
+        shortcut: the loss is a fixed duty offset with the duty's sign; in a real bridge the sign of the motor's
+        current decides it, which matters only when the current reverses within a cycle."""
+        u = duty_q15 / 32768
+        if abs(u) >= 1.0:
+            return u
+        return math.copysign(max(0.0, abs(u) - self.deadband), u)
+
     def motor_torque(self, duty_q15, battery_v, rel_speed_m_s):
         """Torque at the wheel, N*m, from the duty in Q1.15 (32768 is full duty, rb1_fil_outputs_t.duty). The
         torque-speed line of [RB1-NOTES p.3 §2.2]: MOTOR-STALL at standstill and none at MOTOR-NOLOAD for full duty
         at the nominal voltage, both scaled by the battery voltage, so tau = stall (u V / V_nominal - v / v_noload)
-        with v the wheel's speed relative to the body at the tyre. This is the line the firmware inverts
-        (reference-project/src/controller.c, to_duty)."""
-        u = duty_q15 / 32768
+        with u the duty the bridge delivers (bridge_duty) and v the wheel's speed relative to the body at the tyre.
+        Without the deadband this is the line the firmware inverts (reference-project/src/controller.c, to_duty)."""
+        u = self.bridge_duty(duty_q15)
         return self.stall * (u * battery_v / self.v_nominal - rel_speed_m_s / self.noload)
 
     def step(self, duty, motors_on, battery_v, force_x=0.0):
