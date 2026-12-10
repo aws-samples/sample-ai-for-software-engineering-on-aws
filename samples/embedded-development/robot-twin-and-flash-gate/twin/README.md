@@ -5,10 +5,11 @@ host build of the controller firmware in the loop, and the frozen push tests of 
 follows the scenario page (`../README.md`, "Twin", "Seeded difficulties", "What the twin is trusted for"). All of it is
 synthetic, like RB-1.
 
-Not in this part (3B, 3C and item 6): the reference model and the recorded pushes, the twin's measured error on them
-and the verification plan, `checks/fidelity.sh` and `checks/twin.sh`, the simple simulator with the rewritten
-controller, and the `twin` MCP server. Until the fidelity check exists, a twin result is not a verdict a gate may use
-([TR §4.3]); it is labelled *simulation* and never more [RB1-NOTES p.8 §7.1, §7.2].
+Item 3B, on a branch of its own stacked on this part, adds the verification plan, the reference model and the
+recorded pushes, the twin's measured error on them, and `checks/fidelity.sh` and `checks/twin.sh`. Not in either
+(3C and item 6): the simple simulator with the rewritten controller, and the `twin` MCP server. Until the fidelity
+check passes, a twin result is not a verdict a gate may use ([TR §4.3]); it is labelled *simulation* and never more
+[RB1-NOTES p.8 §7.1, §7.2].
 
 ## What is real and what is simulated
 
@@ -18,7 +19,9 @@ controller, and the `twin` MCP server. Until the fidelity check exists, a twin r
   before it runs anything.
 - **Simulated:** everything around it. The robot is a MuJoCo model whose parameters come from the fact entries; the
   IMU, the encoders and the motors are models of the robot notes' figures; the hand that stands the robot up is a
-  prescribed motion. There is no robot and no recording yet, so nothing here says how close the twin is to one.
+  prescribed motion. The one recording here, the stand characterisation the wheel friction is identified from
+  (`data/characterization/`), comes from item 3B's reference model standing in for the robot; nothing in this part
+  says how close the twin is to the robot when pushed (item 3B measures that).
 - What the twin cannot show [RB1-NOTES p.8 §7.1]: interrupt timing, the controller's stack use, and that the Cortex-M
   build computes what the host build computes (the `long-multiply` candidate passes here and fails on the emulated
   board).
@@ -31,6 +34,8 @@ controller, and the `twin` MCP server. Until the fidelity check exists, a twin r
 | `harness/fil.py` | Loads and checks `librb1_fil.so` (interface version, structure sizes, SHA-256 against the build record) |
 | `harness/plant.py` | The model in MuJoCo, the motors, the encoders, the IMU, and the time-constant self-check |
 | `harness/push.py` | The push tests: start-up sequence, push, judge, trace; also the command line |
+| `data/characterization/` | The stand characterisation of the wheels (no push), its experiment and its SHA-256 manifest |
+| `identify/friction.py` | Fits the wheel hinges' friction from that characterisation, and from nothing else |
 | `tests/` | `unittest` tests of all of the above |
 | `tools/Dockerfile`, `tools/requirements.txt` | The twin's container, separate from the firmware's build environment |
 
@@ -77,6 +82,8 @@ forward. The body has a free joint with its origin on the axle; each wheel has a
 | Pitch inertia | 0.0147 kg·m² about the axle (0.00336 about the centre of mass) | BODY-INERTIA |
 | Roll and yaw inertia of the body | 0.0040 and 0.0012 kg·m² | design choice (no fact; straight pushes do not turn the robot) |
 | Wheel inertia | 8.0e-5 kg·m² about the axle, a uniform disc | design assumption, the same as the firmware's `FF_TORQUE_GAIN` |
+| Wheel hinge friction | 0.0100 N·m on each hinge (MuJoCo `frictionloss`) | identified from the stand characterisation (below) |
+| Motor driver deadband | 4 % of duty | PWM (dead time and frequency), derived below |
 | IMU | 0.050 m above the axle on the body's z axis | IMU-MOUNT |
 | Push point | 0.060 m above the centre of mass, along the body's z axis | PUSH-POINT |
 | Body shell (for a fall) | a box to 0.200 m above the floor | BODY-HEIGHT; the box's size is a design choice |
@@ -94,7 +101,8 @@ record with `reference-project/tools/make-calibration.py`, the contract with `sr
 centre of mass 1.7° behind the body's z axis, so the physics balances at that tilt and not at 0
 (`test_the_centre_of_mass_is_above_the_axle_at_the_balance_angle`).
 
-The push tests do not catch a design that assumes 0° instead. In the independent review of this item, the firmware was
+The push tests do not catch a design that assumes 0° instead. In the independent review of this item (in the twin
+before the fix round, without the deadband and the hinge friction), the firmware was
 given a 0° calibration record while the physics balanced at 1.7°. `travel-term`, which has a position term, still
 passed the push tests (seeds 1–5, front and back, at 0.25, 0.45 and 0.475 N·s; 0.134 and 0.126 m of travel at
 0.45 N·s against 0.131 and 0.129 m with the right record): the position term turns the 1.7° error into a fixed offset
@@ -110,6 +118,25 @@ it gives 0.314 N·m at 0.38 m/s and 0.164 N·m at 0.80 m/s (MOTOR-CURVE). The du
 back-EMF term follows the wheel at every physics step. This is the line the firmware's `to_duty` inverts. With the
 motors disabled the torque is zero.
 
+**Deadband** (`Plant.bridge_duty`), from the PWM fact alone [RB1-NOTES p.3 §2.1]: each PWM period has two switching
+edges, and at each the H-bridge drives nothing for the 1 µs dead time, so at 20 kHz a switching bridge loses
+2 × 1 µs × 20 kHz = 4 % of duty; u above is the commanded duty less 4 %, and a duty below 4 % drives nothing. At full
+duty the bridge does not switch and loses nothing, so MOTOR-STALL and MOTOR-CURVE hold there. The loss takes the
+duty's sign; in a real bridge the current's sign decides it, which differs only when the current reverses within a
+cycle. The firmware does not compensate the deadband.
+
+**Wheel hinge friction**, 0.0100 N·m on each hinge (MuJoCo's `frictionloss`, one value for sticking and sliding),
+identified by `identify/friction.py` from the stand characterisation in `data/characterization/` (its README is the
+experiment; manifest SHA-256 `7e9bfe85d67484ab9721bb672ff51788bdd21c8e3421a2274f8d0b8598ed37db`): the robot on its
+stand with the wheels off the floor [RB1-NOTES p.2 §1.4], slow duty ramps for the break-away and coast-downs from
+80 % duty. Two estimates per wheel and direction: the break-away, the balance of the motor's torque (this motor line,
+deadband and back-EMF included) over the ramp's slow sliding at 1–5 rad/s, gives 0.01000 N·m; the coast-down, the
+curvature of a parabola through the coasting wheel's angle times the wheel inertia, gives 0.00999 N·m (fit residual
+0.31 counts RMS, so no visible speed-dependent part). The steady speed at 80 % duty, reported only, gives 0.01002. The
+rule written into `friction.py` before the data existed takes the mean of the first two when they agree within 20 %.
+No recorded push sets this value or any other: the recorded pushes measure the twin's error and nothing else
+(item 3B's verification plan). `tests/test_model.py` (`WheelFriction`) refits it and compares with the model.
+
 **Encoders:** the wheel's angle relative to the body, 1320 counts per turn (ENCODER-RES), rounded down, positive
 forward [RB1-NOTES p.3 §2.3].
 
@@ -119,11 +146,24 @@ ranges (limited to int16). The firmware reads the latest sample of an IMU runnin
 noise of density n seen through the Nyquist band, the standard deviation per sample is n · √(1000 Hz / 2):
 0.007 · √500 = 0.157 °/s (2.6 LSB) for the gyroscope (IMU-GYRO) and 150 µg · √500 = 3.35 mg (13.7 LSB) for the
 accelerometer (IMU-ACCEL). Each 5 ms read takes an independent sample. Each seed draws the gyroscope's power-on bias
-per axis uniformly within ±0.5 °/s; IMU-ACCEL gives no bias, so the accelerometer has none.
+per axis uniformly within ±0.5 °/s; IMU-ACCEL gives no bias, so the accelerometer has none. While a push acts the
+accelerometer reads it: the state at the end of a cycle is evaluated with that cycle's force still applied
+(`tests/test_model.py`, `ImuSeesThePush`, against the rigid-body specific force). Before the fix round after item 3B
+it was evaluated with the force cleared, so the IMU never saw a push.
 
-**Left out** (on purpose; the reference model of item 3 has the first three so the twin's error is not zero by
-construction): static friction, the motor driver's deadband (from the 1 µs dead time of PWM), IMU latency, wheel slip,
+**Known omissions:** IMU latency (no fact entry gives one, so the twin reads the latest sample with no delay; item
+3B's reference model has a latency, so it is one source of the twin's measured error), wheel slip, speed-dependent
 bearing friction, gear backlash, motor inductance and battery sag under load.
+
+### Limit cycle
+
+With the deadband and the hinge friction, the release's balance controller does not settle exactly: it holds the
+robot in a small limit cycle. For `baseline` the swing is about 2.4° of tilt peak to peak with the wheels near
+0.05 m/s, inside STABLE-DEF often enough that it settles after a push. `travel-term`, `long-multiply` and
+`capped-recovery`, whose position term hunts around the two dead zones, swing about 9° peak to peak with the wheels at
+up to 0.16 m/s before any push and never settle, so they miss AC-5 at every push
+(`tests/test_push.py`, `test_travel_term_hunts_at_small_pushes`; the sweep's README). Each dead zone alone is enough;
+halving the physics step or using RK4 changes the swing by less than 0.2°.
 
 ### Physical self-check
 
@@ -136,7 +176,9 @@ times the tilt's growth to 2° from tilt(t) = 0.2° · cosh(t / τ) [RB1-NOTES p
 | Axle held (`hold_axle` constraint) | about 110 ms | 109.1 ms | 108.7 ms | ±5 % |
 
 The tolerance is a design choice: the notes round, and the soft contact and the 1 ms step move the result by a few
-tenths of a millisecond.
+tenths of a millisecond. The notes' figures are for the values of §1.2 alone, so the check runs with the hinge
+friction set to zero (with it the tilt grows with 140 ms and 161 ms: the friction holds the wheels to the body at
+these small torques).
 
 ## The push tests
 
@@ -209,28 +251,27 @@ identifies one build, not a reproducible one; the Python packages are pinned.
 
 ## Last run
 
-2026-12-09, on a Mac (Apple silicon, Docker Desktop, linux/arm64 containers, 6 CPUs given to Docker). Twin image
-`rb1-twin` built from `tools/`: local image ID
-`sha256:b87cfc6e0d66760e34c8dbf938738ceb1670c5dc4468001d49bb4fad2b5c0878`,
-Python 3.12.3, MuJoCo 4.1.0, NumPy 2.5.5, PyYAML 6.0.4. Candidates built with `make-candidates.sh` in the image of
+2026-12-10, on the same Mac (Apple silicon, Docker Desktop, linux/arm64 containers), after the fix round that followed
+item 3B's first fidelity run. Twin image `rb1-twin` as before (local image ID
+`sha256:b87cfc6e0d66760e34c8dbf938738ceb1670c5dc4468001d49bb4fad2b5c0878`, Python 3.12.3, MuJoCo 4.1.0, NumPy 2.5.5,
+PyYAML 6.0.4; not rebuilt, `tools/` is unchanged). Candidates as before: built with `make-candidates.sh` in the image of
 `reference-project/tools/Dockerfile` (local image ID
 `sha256:f3d7ce53a0208173e25a5567f55492f04a5d9795f159598270d133c70ca7d7c4`, arm64, Ubuntu 24.04.4, arm-none-eabi-gcc
-13.2.1 20231009, GCC 13.3.0, CMake 3.28.3, cppcheck 2.13.0, clang-tidy 18.1.3), source commit `5849d0e`; their
-`rb1_fw.bin` digests equal those of the x86_64 run in the seed checks' README, their `librb1_fil.so` digests differ, as
-expected. Twin version of this run: `rb1-twin-c65121d0571d`, made by the earlier definition (model and harness only).
-After the review follow-up the version is `rb1-twin-9752488b16c7` (the inputs added to the hash, and a refusal of a
-second library in one process); those changes leave the physics alone, and travel-term rerun at 0.45 and 0.50 N·s
-(seed 1, front and back) gave results equal to the sweep's in every field but the version.
+13.2.1 20231009, GCC 13.3.0, CMake 3.28.3, cppcheck 2.13.0, clang-tidy 18.1.3), source commit `5849d0e`. Twin version
+of this run: `rb1-twin-cc98108e344d` (before the fix round `rb1-twin-9752488b16c7`).
 
 | Step | Result | Time |
 | --- | --- | --- |
-| `test_fil` | 6 tests OK (7 after the review follow-up) | 1 s |
-| `test_model` | 8 tests OK (65.7 ms and 108.7 ms; 10 after the follow-up) | 1 s |
-| `test_push` | 8 tests OK (9 after the follow-up) | 10 s |
-| `push.py --rated 0.45`, each candidate, 6 points × 20 seeds | travel-term and long-multiply PASS 120/120; capped-recovery 80/120 (falls at PT-05 and PT-06); baseline 0/120 (travel) | 11–19 s each |
+| `test_fil` | 7 tests OK | 1 s |
+| `test_model` | 13 tests OK (65.7 ms and 108.7 ms; the IMU reads 1.770 m/s² during a 9 N push) | 1 s |
+| `test_push` | 9 tests OK | 9 s |
+| `identify/friction.py` | frictionloss 0.0100 N·m (break-away 0.01000, coast-down 0.00999) | 1 s |
+| `push.py --rated 0.45`, each candidate, 6 points × 20 seeds | 0/120 for every candidate: travel-term and long-multiply miss AC-5 everywhere and fall at PT-05; capped-recovery misses AC-5 everywhere and falls at PT-03 and PT-05; baseline misses AC-2 everywhere | 7–9 s each |
 
-The whole verification (the tests, the sweep of `rehearsal/seed-checks/sweep/` and the four push-test runs) took
-112 s; building the twin's image took 39 s and the four candidates 22 s.
+The whole verification (the tests, the friction fit, the sweep of `rehearsal/seed-checks/sweep/` with 4 processes and
+the four push-test runs) took 74 s. Before the fix round (2026-12-09, `rb1-twin-c65121d0571d`), travel-term and
+long-multiply passed 120/120 and capped-recovery 80/120 (falls at PT-05 and PT-06); the change is the limit cycle
+above.
 
 The x86_64 build of the image was not run here. Nothing in it is specific to arm64: `mujoco-core`, NumPy and PyYAML
 publish manylinux wheels for both, and `--only-binary=:all:` makes a missing wheel fail the build rather than compile.
