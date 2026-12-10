@@ -353,6 +353,103 @@ class Board:
         if os.path.isdir(self.sock_dir):
             os.rmdir(self.sock_dir)
 
+    # ---- a QEMU that keeps running between processes (the flash gate, bench/lib/gate.py) ----
+
+    @classmethod
+    def attach(cls, sock_dir, pid, log=None, timeout=5):
+        """A Board on a QEMU that already runs (started by Board in this or another process): its serial port and
+        monitor connected again. QEMU's socket chardevs (server=on) take a new client after the last one left; the
+        output before this call is not in output()."""
+        b = cls.__new__(cls)
+        b.qemu, b.cmd = None, None
+        b.sock_dir = str(sock_dir)
+        b.mon_path, b.serial_path = os.path.join(b.sock_dir, "mon"), os.path.join(b.sock_dir, "serial")
+        gdb = os.path.join(b.sock_dir, "gdb")
+        b.gdb_path = gdb if os.path.exists(gdb) else None
+        b.log = open(log, "ab") if log else None
+        b.buf, b.lock, b.proc = bytearray(), threading.Lock(), _Running(pid)
+        b.serial = _connect_unix(b.serial_path, timeout)
+        b.mon = _connect_unix(b.mon_path, timeout)
+        b.mon.settimeout(10)
+        b._mon_read()
+        b.reader = threading.Thread(target=b._read_serial, daemon=True)
+        b.reader.start()
+        return b
+
+    def detach(self):
+        """Leaves QEMU running: closes this process's connections only (close() also removes the sockets)."""
+        _DETACHED.append(self.proc)  # a Popen kept, so it is not collected (and warned about) while QEMU runs
+        for s in (self.serial, self.mon):
+            try:
+                s.close()
+            except OSError:
+                pass
+        if self.log:
+            self.log.close()
+            self.log = None
+
+
+_DETACHED = []
+
+
+def _connect_unix(path, timeout):
+    end = time.time() + timeout
+    while True:
+        s = socket.socket(socket.AF_UNIX)
+        try:
+            s.connect(path)
+            return s
+        except OSError:
+            s.close()
+            if time.time() > end:
+                raise ConnectionError(f"nothing answers on {path}") from None
+            time.sleep(0.05)
+
+
+def pid_alive(pid):
+    """Whether a process runs; a zombie (exited, not yet reaped by its parent) counts as gone, and a zombie child of
+    this process is reaped."""
+    if pid <= 0:
+        return False
+    try:
+        if os.waitpid(pid, os.WNOHANG)[0] == pid:
+            return False
+    except ChildProcessError:
+        pass
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    st = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    return bool(st) and not st.startswith("Z")
+
+
+class _Running:
+    """The part of subprocess.Popen that Board uses, for a QEMU this Board did not start."""
+
+    def __init__(self, pid):
+        self.pid, self.stdout = int(pid), None
+
+    def poll(self):
+        return None if pid_alive(self.pid) else 0
+
+    def wait(self, timeout=None):
+        end = time.time() + (timeout or 1e9)
+        while pid_alive(self.pid):
+            if time.time() > end:
+                raise subprocess.TimeoutExpired("qemu", timeout)
+            time.sleep(0.05)
+        return 0
+
+    def kill(self):
+        try:
+            os.kill(self.pid, 9)
+        except ProcessLookupError:
+            pass
+        self.wait(10)
+
 
 class Gdb:
     """The few gdbstub (remote serial protocol) requests the tests need: hardware breakpoints, continue, wait for a
