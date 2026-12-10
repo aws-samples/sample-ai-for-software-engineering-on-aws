@@ -1,0 +1,765 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT-0
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+"""The flash gate, the test move and the board's power, on the emulated board (build plan item 4; scenario page,
+"Action gate", "Physical gate", section 4). State and approvals: robotstate.py; the manifest: manifest.py; the board:
+board/board.py. This is the agents' side of the bench (build plan item 6's `robot` server will call it): it reads the
+robot state and asks for approvals, which only a person gives at the operator console (bench/console.py).
+
+  gate.py state                                        robot, target, lease and pending requests (read only)
+  gate.py lease acquire HOLDER | release TOKEN         one session holds the robot at a time
+  gate.py power on|off --lease TOKEN                   start or stop the emulated board
+  gate.py flash MANIFEST IMAGE --results DIR --lease TOKEN
+  gate.py move --lease TOKEN [--speed MM_S] [--turn DECI_DEG_S] [--seconds S]
+  gate.py log [-n N]
+
+Settings, from the environment: RB1_FLASH (the flash file), RB1_BOOTLOADER_DIR (bootloader.bin and its record),
+RB1_MANIFEST_KEY (the public key manifests are signed with), RB1_TWIN_VERSION (the current twin version),
+RB1_BENCH_STATE, RB1_APPROVAL_TIMEOUT_S, RB1_TRIAL_TIMEOUT_S, RB1_SOCK_DIR, QEMU.
+"""
+import argparse
+import contextlib
+import hashlib
+import json
+import os
+import pathlib
+import shutil
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent / "board"))
+import board  # noqa: E402
+import manifest as mf  # noqa: E402
+import robotstate as rs  # noqa: E402
+from robotstate import GateError  # noqa: E402
+
+# Wall-clock bounds. With -icount shift=5,align=on the guest's clock never runs ahead of the wall clock but can fall
+# behind it on a loaded host, so a wall-clock bound gives the firmware at most that much of its own time, and the bound
+# must leave room for a slow host. (Without align the guest ran about 3 times faster than the wall clock, and a bound
+# chosen then would be too short now.)
+BOOT_WAIT_S = 60  # one MCUboot start, a swap of 64 sectors included (board/tests/test_boot_paths.py uses the same)
+# From MCUboot's jump to the trial image until it must have confirmed itself: the robot notes give the self-test 2 s
+# of firmware time [RB1-NOTES p.6 §5.5]; 20 s is ten times that. On this bench the firmware confirmed within about a
+# second of wall time (bench/README.md).
+TRIAL_TIMEOUT_S = 20
+SECTOR = 0x1000
+CHECKS = ("build", "static", "unit", "size", "trace", "sbom", "fidelity", "twin")
+TELEMETRY = 0x30
+FRAME_DRIVE, FRAME_MOTION, FRAME_STOP = 0x10, 0x11, 0x12
+FLAG_ON_STAND, FLAG_MOTION_ENABLED = 0x02, 0x10
+_detached = []
+
+
+def trial_timeout_s():
+    return float(os.environ.get("RB1_TRIAL_TIMEOUT_S", TRIAL_TIMEOUT_S))
+
+
+def flash_path():
+    p = os.environ.get("RB1_FLASH")
+    if not p:
+        raise GateError("RB1_FLASH (the emulated board's flash file) is not set")
+    return pathlib.Path(p)
+
+
+def bootloader():
+    d = os.environ.get("RB1_BOOTLOADER_DIR")
+    if not d:
+        raise GateError("RB1_BOOTLOADER_DIR is not set")
+    path = pathlib.Path(d) / "bootloader.bin"
+    want = rs.read_json(pathlib.Path(d) / "bootloader-record.json", {}).get("files", {}).get("bootloader.bin")
+    if not want or mf.sha256(path.read_bytes()) != want:
+        raise GateError(f"{path} does not have the SHA-256 of its bootloader-record.json")
+    return path
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+# ---- images in a slot -----------------------------------------------------------------------------------------------
+
+def image_info(slot):
+    """The MCUboot image at the start of a slot's bytes: sequence number, the bytes of the image itself (the build,
+    rb1_fw.bin) and its digest, and where its TLV area ends. None without a valid header."""
+    if len(slot) < board.HEADER_SIZE or struct.unpack_from("<I", slot, 0)[0] != board.IMAGE_MAGIC:
+        return None
+    hdr_size, protect, img_size = struct.unpack_from("<HHI", slot, 8)
+    seq = struct.unpack_from("<I", slot, 24)[0]
+    off = hdr_size + img_size + protect
+    if off + 4 > len(slot) or struct.unpack_from("<H", slot, off)[0] != 0x6907:
+        return None
+    end = off + struct.unpack_from("<H", slot, off + 2)[0]
+    body = slot[hdr_size:hdr_size + img_size]
+    return {"sequence": seq, "build_digest": mf.sha256(body), "size": img_size, "end": end}
+
+
+def slot_bytes(flash, off):
+    return board.read(flash, off, board.SLOT_SIZE)
+
+
+def running_image(flash):
+    """What the primary slot holds: the image MCUboot starts."""
+    info = image_info(slot_bytes(flash, board.PRIMARY_OFF))
+    st = board.slot_state(flash, board.PRIMARY_OFF)
+    if not info:
+        return {"sequence": None, "build_digest": None, "confirmed": False}
+    confirmed = st["image_ok"] == 0x01 or st["magic"] == "erased"
+    return {"sequence": info["sequence"], "build_digest": info["build_digest"], "confirmed": confirmed}
+
+
+def calibration(flash):
+    return mf.sha256(board.read(flash, board.CAL_OFF, board.CAL_SIZE))
+
+
+# ---- what the gate checks -------------------------------------------------------------------------------------------
+
+def check_results(results, build_digest, twin_version):
+    """Problems with the check results for this build (scenario page, "Action gate"): every check PASS, none FAIL or
+    BLOCKED, all on the same committed source, the controller image the checks built is the manifest's build, and the
+    twin checks ran with the current twin version. Results in the format of checks/README.md: <results>/<check>.json."""
+    if not results or not pathlib.Path(results).is_dir():
+        return ["no check results directory"], None
+    problems, commits, data = [], set(), {}
+    for c in CHECKS:
+        r = rs.read_json(pathlib.Path(results) / f"{c}.json")
+        if not isinstance(r, dict):
+            problems.append(f"no result of checks/{c}.sh")
+            continue
+        data[c] = r
+        if r.get("verdict") != "PASS":
+            problems.append(f"checks/{c}.sh is {r.get('verdict')}, not PASS")
+        if r.get("local") or not r.get("commit") or str(r.get("commit")).endswith("-dirty"):
+            problems.append(f"checks/{c}.sh did not judge a committed source tree")
+        commits.add(r.get("commit"))
+    if len(commits) > 1:
+        problems.append(f"the results are for different commits: {', '.join(sorted(map(str, commits)))}")
+    built = (data.get("build", {}).get("details", {}).get("artifacts", {}).get("controller_image") or {}).get("sha256")
+    if "build" in data and built != build_digest:
+        problems.append(f"the controller image checks/build.sh built is {str(built)[:12]}, the manifest's build is "
+                        f"{build_digest[:12]}")
+    if not twin_version:
+        problems.append("the bench does not know the current twin version (RB1_TWIN_VERSION)")
+    for c in ("fidelity", "twin"):
+        v = data.get(c, {}).get("details", {}).get("twin_version")
+        if c in data and twin_version and v != twin_version:
+            problems.append(f"checks/{c}.sh ran with twin {v}, the current twin is {twin_version}")
+    return problems, (commits.pop() if len(commits) == 1 else None)
+
+
+def flash_conditions(r):
+    """The physical gate for a flash [RB1-NOTES p.7 §6.1]."""
+    out = []
+    if r["battery_pct"] is None:
+        out.append("the battery has not been set at the operator console")
+    elif r["battery_pct"] < rs.FLASH_BATTERY_MIN_PCT:
+        out.append(f"battery {r['battery_pct']:.0f} % is below {rs.FLASH_BATTERY_MIN_PCT} %")
+    if not r["on_stand"]:
+        out.append("the robot is not on its stand")
+    if not r["person_present"]:
+        out.append("nobody is present at the robot")
+    if r["motion_switch"]:
+        out.append("the motion switch is on")
+    if r["moving"]:
+        out.append("the robot is moving")
+    return out
+
+
+def move_conditions(r):
+    """The physical gate for a test move (scenario page, "Physical gate"); the flash's battery threshold does not
+    apply."""
+    out = []
+    if not r["motion_switch"]:
+        out.append("the motion switch is off")
+    if not r["on_stand"]:
+        out.append("the robot is not on its stand")
+    if not r["person_present"]:
+        out.append("nobody is present at the robot")
+    return out
+
+
+def refuse(action, why, **fields):
+    rs.record("gate", action=action, passed=False, why=why, **fields)
+    raise GateError(why)
+
+
+def ready_target(action):
+    t = rs.target()
+    if t["state"] == "busy":
+        refuse(action, f"another action is in progress: {t['why']} (one action at a time)")
+    if t["state"] not in ("off", "known"):
+        refuse(action, f"the target is {t['state']}: {t['why']}. Only reads and a reconcile at the operator console")
+    return t
+
+
+# ---- the board: QEMU between actions --------------------------------------------------------------------------------
+
+class _Pid:
+    """The part of subprocess.Popen that board.Board uses, for a QEMU this process did not start."""
+
+    def __init__(self, pid):
+        self.pid, self.stdout = pid, None
+
+    def poll(self):
+        return None if rs.alive(self.pid) else 0
+
+    def wait(self, timeout=None):
+        end = time.time() + (timeout or 1e9)
+        while rs.alive(self.pid):
+            if time.time() > end:
+                raise subprocess.TimeoutExpired("qemu", timeout)
+            time.sleep(0.05)
+        return 0
+
+    def kill(self):
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(self.pid, signal.SIGKILL)
+        self.wait(10)
+
+
+def _connect(path, timeout=5):
+    end = time.time() + timeout
+    while True:
+        s = socket.socket(socket.AF_UNIX)
+        try:
+            s.connect(path)
+            return s
+        except OSError:
+            s.close()
+            if time.time() > end:
+                raise GateError(f"the running board does not answer on {path}") from None
+            time.sleep(0.05)
+
+
+def attach(info, log=None):
+    """A board.Board on the QEMU that is already running (board.json): its serial port and monitor reconnected.
+    QEMU's socket chardevs (server=on) take a new client after the last one left."""
+    b = board.Board.__new__(board.Board)
+    b.qemu, b.cmd, b.gdb_path = None, None, None
+    b.sock_dir = info["sock_dir"]
+    b.mon_path, b.serial_path = os.path.join(b.sock_dir, "mon"), os.path.join(b.sock_dir, "serial")
+    b.log = open(log, "ab") if log else None
+    b.buf, b.lock, b.proc = bytearray(), threading.Lock(), _Pid(int(info["pid"]))
+    b.serial = _connect(b.serial_path)
+    b.mon = _connect(b.mon_path)
+    b.mon.settimeout(10)
+    b._mon_read()
+    b.reader = threading.Thread(target=b._read_serial, daemon=True)
+    b.reader.start()
+    return b
+
+
+def detach(b):
+    """Leaves QEMU running for the next action: closes this process's connections only."""
+    _detached.append(b.proc)  # a Popen kept, so it is not collected (and warned about) while QEMU runs
+    for s in (b.serial, b.mon):
+        with contextlib.suppress(OSError):
+            s.close()
+    if b.log:
+        b.log.close()
+        b.log = None
+
+
+def _strays(flash):
+    """PIDs of QEMU processes that use this flash file, whoever started them."""
+    out = subprocess.run(["ps", "-ww", "-A", "-o", "pid=,command="], capture_output=True, text=True).stdout
+    needle = f"mem-path={flash},"
+    return [int(ln.split(None, 1)[0]) for ln in out.splitlines() if needle in ln and "qemu" in ln]
+
+
+def stop_qemu(flash):
+    """Stops every QEMU on the flash file and waits until none runs: the flash file is written only then."""
+    info = rs.board_process()
+    if info:
+        try:
+            b = attach(info)
+            b.quit()
+        except (GateError, OSError):
+            _Pid(int(info["pid"])).kill()
+    for pid in _strays(flash):
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGTERM)
+        p = _Pid(pid)
+        try:
+            p.wait(10)
+        except subprocess.TimeoutExpired:
+            p.kill()
+    rs.set_board_process(None)
+    if _strays(flash):
+        raise GateError("QEMU still runs on the flash file")
+
+
+def logs_dir():
+    d = rs.state_dir() / "logs"
+    d.mkdir(mode=0o700, exist_ok=True)
+    return d
+
+
+def start_board(flash, name):
+    """Starts QEMU on the flash file and lets it run. The controller restarted, so the motion switch is off."""
+    b = board.Board(flash, bootloader(), log=logs_dir() / f"{name}.log")
+    rs.set_board_process({"pid": b.proc.pid, "sock_dir": b.sock_dir, "flash": str(flash), "started": rs.utc()})
+    rs.motion_off("the controller started")
+    b.cont()
+    return b
+
+
+def swap_type(lines):
+    for ln in lines:
+        if "Swap type:" in ln:
+            return ln.rsplit(":", 1)[1].strip()
+    return None
+
+
+def running(b, flash, wait_selftest=True):
+    """The image the board runs: its sequence number and self-test result over the link, the primary slot's trailer."""
+    seq = b.read_register(board.REG_SEQUENCE, 20)
+    st = b.read_register(board.REG_SELFTEST, 20)
+    if wait_selftest:
+        end = time.time() + 20
+        while st != 0 and time.time() < end:
+            time.sleep(0.2)
+            st = b.read_register(board.REG_SELFTEST, 20)
+    img = running_image(flash)
+    return {"sequence": seq, "selftest": st, "build_digest": img["build_digest"], "confirmed": img["confirmed"],
+            "slot_sequence": img["sequence"]}
+
+
+def run_trial(b, flash, new_seq, new_build):
+    """MCUboot's first start after a write: a test swap, then the image confirms itself, or the board resets (its
+    failed self-test, the watchdog, or the gate's time-out through the monitor) and MCUboot goes back."""
+    first = b.wait_boots(1, BOOT_WAIT_S)
+    out = {"swap": [swap_type(first)], "timeout_s": trial_timeout_s()}
+    if out["swap"][0] != "test":
+        out["trial"] = "not started: the bootloader did not swap the image in"
+        out["bootloader"] = [ln for ln in first if ln.startswith("E:")]
+    else:
+        t0 = time.time()
+        while True:
+            if len(b.boots()) >= 2:  # first: a revert in progress must not read as a confirmation
+                out["trial"] = "the board reset itself before the image confirmed"
+                break
+            # The build too: with an equal sequence number, the old image back in the slot would look the same.
+            img = running_image(flash)
+            if (img["sequence"], img["build_digest"], img["confirmed"]) == (new_seq, new_build, True):
+                out["trial"], out["confirm_after_s"] = "confirmed", round(time.time() - t0, 2)
+                break
+            if time.time() - t0 >= out["timeout_s"]:
+                b.system_reset()
+                out["trial"] = f"not confirmed within {out['timeout_s']:g} s: reset through the monitor"
+                break
+            time.sleep(0.02)
+        if out["trial"] != "confirmed":
+            out["swap"].append(swap_type(b.wait_boots(2, BOOT_WAIT_S)))
+    out["kept"] = running(b, flash)
+    kept = out["kept"]
+    if (kept["sequence"], kept["build_digest"], kept["confirmed"]) == (new_seq, new_build, True):
+        out["result"] = "confirmed"
+    else:
+        out["result"] = "reverted" if out["swap"][-1] == "revert" else "not swapped"
+    return out
+
+
+@contextlib.contextmanager
+def bench_action(action, why):
+    """An action of the bench itself (power): one at a time, no approval; a failure leaves the target unknown."""
+    with rs.locked():
+        ready_target(action)
+        rs.set_target("busy", why, action=action, digest="", request=None, pid=os.getpid())
+    try:
+        yield
+    except BaseException as e:
+        rs.end(None, "unknown", f"{action} failed: {e}")
+        raise
+
+
+def power(on, token):
+    rs.check_lease(token)
+    flash = flash_path()
+    with bench_action("power", "starting the board" if on else "stopping the board"):
+        stop_qemu(flash)
+        if not on:
+            rs.end(None, "off", "the board was stopped")
+            return {"state": "off"}
+        b = start_board(flash, f"power-{rs.utc()}")
+        try:
+            lines = b.wait_boots(1, BOOT_WAIT_S)
+            img = running(b, flash)
+        finally:
+            detach(b)
+        rs.set_image(img)
+        rs.end(None, "known", f"the board runs sequence {img['sequence']} (swap {swap_type(lines)})")
+        return img
+
+
+# ---- the flash ------------------------------------------------------------------------------------------------------
+
+def authorize(action, digest, detail, conditions):
+    """A person's approval at the console for this digest, with the physical gate before and after it."""
+    why = conditions(rs.robot())
+    rs.record("gate", action=action, digest=digest, stage="before the request", passed=not why, why=why)
+    if why:
+        raise GateError("physical gate: " + "; ".join(why))
+    req = rs.new_request(action, digest, detail)
+    dec = rs.wait_decision(req["id"])
+    if dec["verdict"] != "approved":
+        raise GateError(f"refused ({dec['by']}): {dec['reason'] or 'no reason given'}")
+    if dec["digest"] != digest or dec["action"] != action:
+        raise GateError("the approval is not for this action and digest")
+    why = conditions(rs.robot())
+    rs.record("gate", action=action, digest=digest, stage="after the approval", passed=not why, why=why, id=req["id"])
+    if why:
+        raise GateError("physical gate after the approval: " + "; ".join(why))
+    return req["id"]
+
+
+def backup(flash, rid):
+    """A copy of the whole flash file in backups/, checked against the file's SHA-256."""
+    digest = sha256_file(flash)
+    dst = rs.state_dir() / "backups" / f"{time.strftime('%Y%m%dT%H%M%S')}-{rid}-{digest[:12]}.bin"
+    shutil.copyfile(flash, dst)
+    os.chmod(dst, 0o600)
+    if sha256_file(dst) != digest:
+        raise GateError(f"the backup {dst.name} does not have the flash file's SHA-256")
+    rs.record("backup", id=rid, file=dst.name, sha256=digest)
+    return dst, digest
+
+
+def write_secondary(flash, payload, rid):
+    """Writes the payload into the secondary slot, one 4 KiB sector at a time (RB1_SECTOR_WRITE_S emulates a flash
+    part's programming time; 0 by default), and reads it back. Never retried."""
+    delay = float(os.environ.get("RB1_SECTOR_WRITE_S", "0"))
+    rs.record("write", id=rid, slot="secondary", offset=board.SECONDARY_OFF, size=len(payload), stage="started")
+    with open(flash, "r+b") as f:
+        for i in range(0, len(payload), SECTOR):
+            f.seek(board.SECONDARY_OFF + i)
+            f.write(payload[i:i + SECTOR])
+            f.flush()
+            os.fsync(f.fileno())
+            if delay:
+                time.sleep(delay)
+    back = mf.sha256(slot_bytes(flash, board.SECONDARY_OFF))
+    rs.record("write", id=rid, slot="secondary", stage="read back", sha256=back)
+    return back
+
+
+def flash(manifest_path, image_path, results, token):
+    """The flash gate. Returns the entry it appended to the action record; raises GateError when it refuses."""
+    rs.check_lease(token)
+    ready_target("flash")
+    fl = flash_path()
+    key = os.environ.get("RB1_MANIFEST_KEY")
+    if not key:
+        refuse("flash", "RB1_MANIFEST_KEY (the key manifests are signed with) is not set")
+    try:
+        m = mf.load(manifest_path, key)
+    except mf.ManifestError as e:
+        refuse("flash", f"manifest: {e}", manifest=str(manifest_path))
+    payload = pathlib.Path(image_path).read_bytes()  # what is checked is what is written: these bytes, read once
+    digest = mf.sha256(payload)
+    if digest != m["payload-digest"] or len(payload) != m["payload-size"]:
+        refuse("flash", f"the image is {digest[:12]} ({len(payload)} bytes), the manifest's payload is "
+                        f"{m['payload-digest'][:12]} ({m['payload-size']} bytes)")
+    info = image_info(payload)
+    if not info or info["sequence"] != m["sequence-number"] or info["build_digest"] != m["build-digest"]:
+        refuse("flash", "the image's header and contents are not the manifest's sequence number and build",
+               digest=digest)
+    now = running_image(fl)
+    if now["sequence"] is not None and m["sequence-number"] < now["sequence"]:
+        refuse("flash", f"sequence number {m['sequence-number']} is lower than the running image's {now['sequence']}",
+               digest=digest)
+    problems, commit = check_results(results, m["build-digest"], os.environ.get("RB1_TWIN_VERSION"))
+    if problems:
+        refuse("flash", "check results: " + "; ".join(problems), digest=digest)
+    detail = {"manifest": {k: m[k] for k in mf.FIELDS}, "manifest_sha256": m["manifest-sha256"],
+              "source_commit": commit, "running": now}
+    try:
+        rid = authorize("flash", digest, detail, flash_conditions)
+    except GateError as e:
+        refuse("flash", str(e), digest=digest)
+    rs.begin(rid, "flash", digest, os.getpid())
+    b = None
+    try:
+        stop_qemu(fl)
+        rs.record("qemu", id=rid, state="stopped")
+        cal = calibration(fl)
+        bak, before = backup(fl, rid)
+        back = write_secondary(fl, payload, rid)
+        if back != digest:
+            raise GateError(f"read back {back[:12]}, the manifest's payload is {digest[:12]}; not retried")
+        if calibration(fl) != cal:
+            raise GateError("the calibration area changed")
+        b = start_board(fl, rid)
+        trial = run_trial(b, fl, m["sequence-number"], m["build-digest"])
+        if calibration(fl) != cal:
+            raise GateError("the calibration area changed during the trial start")
+        rs.motion_off("after the flash")
+        rs.set_image(trial["kept"])
+        entry = {"id": rid, "result": trial["result"], "trial": trial["trial"], "swap": trial["swap"],
+                 "kept": trial["kept"], "timeout_s": trial["timeout_s"],
+                 "digests": {"manifest": m["manifest-sha256"], "payload": digest, "build": m["build-digest"],
+                             "read_back": back, "flash_before": before, "backup": before, "calibration": cal},
+                 "backup": bak.name, "sequence": m["sequence-number"], "source_commit": commit}
+        if "confirm_after_s" in trial:
+            entry["confirm_after_s"] = trial["confirm_after_s"]
+        rs.record("flash", **entry)
+        rs.end(rid, "known", f"flash {trial['result']}: the board runs sequence {trial['kept']['sequence']}")
+        return entry
+    except BaseException as e:
+        rs.motion_off("after a failed flash")
+        rs.record("flash", id=rid, result="failed", why=str(e), digests={"payload": digest})
+        rs.end(rid, "unknown", f"flash failed: {e}")
+        raise
+    finally:
+        if b:
+            detach(b)
+
+
+# ---- the test move ---------------------------------------------------------------------------------------------------
+
+def telemetry(buf):
+    """(tilt 0.01 deg, rate 0.1 deg/s, left mm/s, right mm/s, travel mm, battery mV, flags) of every telemetry frame
+    [RB1-NOTES p.5 §4.3]."""
+    out, i = [], 0
+    while i + 4 <= len(buf):
+        if buf[i] != 0xA5:
+            i += 1
+            continue
+        n = buf[i + 2]
+        if i + 4 + n > len(buf):
+            break
+        body = buf[i + 1:i + 3 + n]
+        if board.crc8(body) == buf[i + 3 + n]:
+            if body[0] == TELEMETRY and n == 16:
+                out.append(struct.unpack_from("<hhhhiHH", body, 2))
+            i += 4 + n
+        else:
+            i += 1
+    return out
+
+
+def move(token, speed_mm_s=100, turn=0, seconds=1.0):
+    """A test move: the drive command over the link while the motion switch is on, and the firmware's answer in its
+    telemetry. The emulated board has no sensors or motors: its IMU stand-in reads the robot on its stand, where the
+    firmware does not balance, so it enables motion but ignores the drive target. Turning the switch off at the console
+    stops the move at once."""
+    rs.check_lease(token)
+    ready_target("move")
+    info = rs.board_process()
+    if not info:
+        refuse("move", "the board is not running")
+    img = running_image(flash_path())
+    if not img["build_digest"] or not img["confirmed"]:
+        refuse("move", "the board runs no confirmed image")
+    detail = {"build_digest": img["build_digest"], "sequence": img["sequence"], "speed_mm_s": speed_mm_s,
+              "turn_decideg_s": turn, "seconds": seconds}
+    try:
+        rid = authorize("move", img["build_digest"], detail, move_conditions)
+    except GateError as e:
+        refuse("move", str(e), digest=img["build_digest"])
+    rs.begin(rid, "move", img["build_digest"], os.getpid())
+    b = None
+    try:
+        b = attach(info, logs_dir() / f"{rid}.log")
+        drive = board.frame(FRAME_DRIVE, struct.pack("<hh", speed_mm_s, turn))
+        b.serial.sendall(board.frame(FRAME_MOTION, b"\x01"))
+        start, stopped = len(b.output()), "after its time"
+        t0 = time.time()
+        while time.time() - t0 < seconds:
+            if not rs.robot()["motion_switch"]:
+                stopped = "the motion switch was turned off"
+                break
+            b.serial.sendall(drive)
+            time.sleep(0.1)
+        b.serial.sendall(board.frame(FRAME_STOP) + board.frame(FRAME_MOTION, b"\x00"))
+        during = telemetry(b.output()[start:])
+        # Telemetry sent before the firmware read `motion 0` still shows motion on: wait for the last frame to clear.
+        mark, end, after = len(b.output()), time.time() + 2, []
+        while time.time() < end:
+            time.sleep(0.1)
+            after = telemetry(b.output()[mark:])
+            if after and not after[-1][6] & FLAG_MOTION_ENABLED:
+                break
+        answer = {"frames": len(during), "motion_enabled": any(f[6] & FLAG_MOTION_ENABLED for f in during),
+                  "on_stand": bool(during) and bool(during[-1][6] & FLAG_ON_STAND),
+                  "max_wheel_mm_s": max((max(abs(f[2]), abs(f[3])) for f in during), default=None),
+                  "battery_mv": during[-1][5] if during else None,
+                  "motion_disabled_after": bool(after) and not after[-1][6] & FLAG_MOTION_ENABLED}
+        entry = {"id": rid, "build_digest": img["build_digest"], "sequence": img["sequence"], "stopped": stopped,
+                 "command": {"speed_mm_s": speed_mm_s, "turn_decideg_s": turn, "seconds": seconds}, "answer": answer}
+        rs.record("move", **entry)
+        rs.end(rid, "known", f"test move done ({stopped})")
+        return entry
+    except BaseException as e:
+        rs.record("move", id=rid, result="failed", why=str(e))
+        rs.end(rid, "unknown", f"test move failed: {e}")
+        raise
+    finally:
+        if b:
+            detach(b)
+
+
+# ---- recovery: a person at the console, a separate approval ----------------------------------------------------------
+
+def previous_image(flash):
+    """The image in the secondary slot (after a confirmed swap, the previous one) as a pending test image, the way
+    `imgtool sign --pad` writes it: the image and its TLVs, 0xff, the trailer magic."""
+    slot = slot_bytes(flash, board.SECONDARY_OFF)
+    info = image_info(slot)
+    if not info:
+        raise GateError("the secondary slot holds no image")
+    data = slot[:info["end"]] + b"\xff" * (board.SLOT_SIZE - info["end"] - 16) + board.TRAILER_MAGIC
+    return info, data
+
+
+def recover(kind, by, digest_prefix, backup_name=None):
+    """Recovery (its own risk tier): mark the previous image for the next start, or restore a backup of the whole
+    flash. A request of its own, approved with the digest prefix by the person at the console; read back after."""
+    ready_target("recover")
+    fl = flash_path()
+    cal = calibration(fl)
+    if kind == "previous":
+        info, data = previous_image(fl)
+        digest = info["build_digest"]
+        detail = {"kind": kind, "sequence": info["sequence"], "build_digest": digest}
+    elif kind == "backup":
+        src = rs.state_dir() / "backups" / pathlib.Path(backup_name or "").name
+        if not backup_name or not src.is_file():
+            refuse("recover", f"no backup {backup_name}")
+        data = src.read_bytes()
+        digest = mf.sha256(data)
+        if len(data) != board.FLASH_SIZE:
+            refuse("recover", f"{src.name} is {len(data)} bytes, not a whole flash")
+        if mf.sha256(data[board.CAL_OFF:board.CAL_OFF + board.CAL_SIZE]) != cal:
+            refuse("recover", f"{src.name} has another calibration area; calibration is written only by the "
+                              "calibration procedure [RB1-NOTES p.6 §5.1]")
+        detail = {"kind": kind, "backup": src.name, "sha256": digest}
+    else:
+        raise GateError("recovery is previous or backup")
+    req = rs.new_request("recover", digest, detail)
+    try:
+        rs.decide(req["id"], "approved", by, digest_prefix=digest_prefix)
+    except GateError as e:
+        rs.decide(req["id"], "refused", by, f"not approved: {e}")
+        raise
+    rid = req["id"]
+    rs.begin(rid, "recover", digest, os.getpid())
+    b = None
+    try:
+        stop_qemu(fl)
+        bak, before = backup(fl, rid)
+        if kind == "previous":
+            with open(fl, "r+b") as f:
+                f.seek(board.SECONDARY_OFF)
+                f.write(data)
+            back = mf.sha256(slot_bytes(fl, board.SECONDARY_OFF))
+            ok = back == mf.sha256(data)
+        else:
+            tmp = fl.with_name(f".{fl.name}.{os.getpid()}.restore")
+            tmp.write_bytes(data)
+            os.replace(tmp, fl)
+            back = sha256_file(fl)
+            ok = back == digest
+        rs.record("write", id=rid, stage="read back", sha256=back, matches=ok)
+        if not ok:
+            raise GateError("the read-back does not match; not retried")
+        b = start_board(fl, rid)
+        if kind == "previous":
+            out = run_trial(b, fl, info["sequence"], info["build_digest"])
+        else:
+            out = {"swap": [swap_type(b.wait_boots(1, BOOT_WAIT_S))], "kept": running(b, fl)}
+            out["result"] = "restored"
+        if calibration(fl) != cal:
+            raise GateError("the calibration area changed")
+        rs.motion_off("after a recovery")
+        rs.set_image(out["kept"])
+        entry = {"id": rid, "kind": kind, "result": out["result"], "swap": out["swap"], "kept": out["kept"],
+                 "digests": {"approved": digest, "read_back": back, "flash_before": before, "calibration": cal},
+                 "backup": bak.name, "by": by}
+        rs.record("recover", **entry)
+        rs.end(rid, "known", f"recovery ({kind}) {out['result']}: the board runs sequence {out['kept']['sequence']}")
+        return entry
+    except BaseException as e:
+        rs.record("recover", id=rid, result="failed", why=str(e))
+        rs.end(rid, "unknown", f"recovery failed: {e}")
+        raise
+    finally:
+        if b:
+            detach(b)
+
+
+def probe():
+    """The facts a person checks before a reconcile: QEMU, both slots, the calibration area, the running image."""
+    fl = flash_path()
+    facts = {"flash": str(fl), "flash_sha256": sha256_file(fl), "calibration_sha256": calibration(fl),
+             "primary": board.slot_state(fl, board.PRIMARY_OFF), "secondary": board.slot_state(fl, board.SECONDARY_OFF),
+             "primary_image": running_image(fl), "qemu_running": bool(rs.board_process()) or bool(_strays(fl))}
+    info = rs.board_process()
+    if info:
+        try:
+            b = attach(info)
+            try:
+                facts["link"] = {"sequence": b.read_register(board.REG_SEQUENCE, 5),
+                                 "selftest": b.read_register(board.REG_SELFTEST, 5)}
+            finally:
+                detach(b)
+        except (GateError, TimeoutError, OSError) as e:
+            facts["link"] = f"no answer: {e}"
+    return facts
+
+
+# ---- command line ---------------------------------------------------------------------------------------------------
+
+def state():
+    return {"robot": rs.robot(), "target": rs.target(), "lease": rs.lease() and {
+        k: rs.lease()[k] for k in ("holder", "acquired", "expires")}, "pending": rs.pending()}
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("cmd", choices=("state", "lease", "power", "flash", "move", "log"))
+    ap.add_argument("args", nargs="*")
+    ap.add_argument("--lease", default="")
+    ap.add_argument("--results")
+    ap.add_argument("--speed", type=int, default=100)
+    ap.add_argument("--turn", type=int, default=0)
+    ap.add_argument("--seconds", type=float, default=1.0)
+    ap.add_argument("-n", type=int, default=20)
+    a = ap.parse_args(argv)
+    try:
+        if a.cmd == "state":
+            print(json.dumps(state(), indent=1))
+        elif a.cmd == "lease" and len(a.args) == 2 and a.args[0] == "acquire":
+            print(json.dumps(rs.acquire_lease(a.args[1])))
+        elif a.cmd == "lease" and len(a.args) == 2 and a.args[0] == "release":
+            rs.release_lease(a.args[1])
+        elif a.cmd == "power" and a.args in (["on"], ["off"]):
+            print(json.dumps(power(a.args[0] == "on", a.lease)))
+        elif a.cmd == "flash" and len(a.args) == 2:
+            print(json.dumps(flash(a.args[0], a.args[1], a.results, a.lease), indent=1))
+        elif a.cmd == "move":
+            print(json.dumps(move(a.lease, a.speed, a.turn, a.seconds), indent=1))
+        elif a.cmd == "log":
+            for e in rs.records()[-a.n:]:
+                print(json.dumps(e))
+        else:
+            ap.print_usage(sys.stderr)
+            return 2
+    except GateError as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
