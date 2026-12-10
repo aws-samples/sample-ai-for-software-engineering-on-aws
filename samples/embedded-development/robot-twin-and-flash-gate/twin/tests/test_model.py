@@ -5,6 +5,7 @@ import math
 import pathlib
 import shutil
 import struct
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -124,10 +125,14 @@ class ImuSeesThePush(unittest.TestCase):
     x for the translation, plus alpha * (z_imu - z_com) from the pitch the lever arm (z_push - z_com) causes, with
     alpha = F (z_push - z_com) / I_pitch about the robot's centre of mass. The wheels turn freely on their hinges, so
     for the pitch they count as point masses at the axle. In the push tests' first 5 ms the body turns by about
-    0.1 degree, so the upright formula holds to well under the tolerance."""
+    0.1 degree, so the upright formula holds to well under the tolerance. The literal F / M does not hold at the
+    IMU: it sits below the centre of mass and the push above it, so the pitch takes back most of it (here 1.77 of
+    5.63 m/s^2)."""
 
     def test_the_accelerometer_reads_the_push_while_it_acts(self):
         p = plant.Plant(F)
+        # The wheel hinges' friction would couple the wheels' spin to the pitch; this test is about the IMU.
+        p.m.dof_frictionloss[p.hinge_v] = 0.0
         p.set_pose(0.0)
         p.d.qpos[2] += 0.1  # lifted clear of the floor
         mujoco.mj_forward(p.m, p.d)
@@ -150,6 +155,20 @@ class ImuSeesThePush(unittest.TestCase):
         # Once the push has ended, the accelerometer no longer reads it (free fall: nothing but rotation).
         p.step((0, 0), False, F["BATTERY-VOLTAGE"]["nominal_v"], 0.0)
         self.assertLess(abs(p.imu_true()[0][0]), 0.05 * force / total)
+
+
+class WheelFriction(unittest.TestCase):
+    """The wheel hinges' friction is the one identify/friction.py fits from the stand characterisation."""
+
+    def test_the_model_has_the_fitted_friction(self):
+        sys.path.insert(0, str(plant.SAMPLE / "twin" / "identify"))
+        import friction
+        fit = friction.identify()
+        self.assertTrue(fit["agree"])
+        m = plant.Plant(F).m
+        for name in ("wheel_l", "wheel_r"):
+            self.assertAlmostEqual(float(m.dof_frictionloss[m.jnt_dofadr[m.joint(name).id]]),
+                                   fit["frictionloss_n_m"], places=9)
 
 
 class TwinVersion(unittest.TestCase):

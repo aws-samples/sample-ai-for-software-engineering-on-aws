@@ -191,7 +191,10 @@ class Plant:
 def tilt_time_constant(plant, hold_axle, start_deg=0.2, until_deg=2.0):
     """The physical self-check of [RB1-NOTES p.2 §1.3]: released at rest start_deg from the balance angle with the
     motors off (no torque), the tilt from the balance angle grows as start cosh(t / tau) while it is small. Returns
-    tau in s from the first loop cycle at which it passes until_deg: tau = t / acosh(tilt / start)."""
+    tau in s from the first loop cycle at which it passes until_deg: tau = t / acosh(tilt / start). The notes'
+    figures are for the values of §1.2 alone, so the check runs with the wheel hinges' friction (identified from the
+    stand characterisation, model/rb1.xml) set to zero on this plant."""
+    plant.m.dof_frictionloss[plant.hinge_v] = 0.0
     b = plant.balance_angle_deg
     plant.set_pose(b + start_deg, hold_axle=hold_axle)
     t, dt = 0.0, plant.substeps * plant.m.opt.timestep

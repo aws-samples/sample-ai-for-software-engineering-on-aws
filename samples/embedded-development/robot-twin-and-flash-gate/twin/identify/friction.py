@@ -5,10 +5,16 @@ its README describes the experiment), and from nothing else: no recorded push, n
 
 Two estimates per wheel and direction, then one value for the twin:
 
-1. Break-away (ramp-fwd, ramp-rev). The first cycle at which the wheel's speed, averaged over the last 20 ms
-   (4 cycles), passes 1 rad/s. The torque at that cycle, at standstill, from the twin's own motor line and deadband
-   (harness/plant.py: MOTOR-STALL x bridge_duty x V / V_nominal). The ramp keeps rising while the wheel speeds up to
-   1 rad/s, so this reads high by at most sqrt(2 J w k) with k the ramp's torque rate (printed as the bias bound).
+1. Break-away (ramp-fwd, ramp-rev). Every cycle at which the wheel, just broken away, turns at 1 to 5 rad/s
+   (speed w over a centred 0.2 s window): the ramp rises so slowly that the wheel is in balance there, so the
+   motor's torque at that duty and speed, from the twin's own motor line and deadband (harness/plant.py:
+   MOTOR-STALL (bridge_duty V / V_nominal - w r / MOTOR-NOLOAD)), is the friction; the mean over those cycles. The
+   wheel's acceleration adds at most sqrt(2 J w k), with k the ramp's torque rate (printed as the bias bound).
+   Revised after the first look at the data, before any value went into the twin: the first version took the
+   torque at standstill (no back-EMF term) at the first cycle past 1 rad/s over 20 ms and read 0.0236 N*m; the back-
+   EMF at 1 rad/s alone is 0.014 N*m. With the back-EMF term but the 20 ms window it read 0.0066 N*m: one encoder
+   count in 20 ms is 0.24 rad/s, 0.0034 N*m of back-EMF. Below the break-away the wheel creeps, from 4.2 % duty on
+   (a soft friction, as MuJoCo's frictionloss is); the twin has the same frictionloss, so the creep is not motion.
 2. Coast-down (coast-fwd, coast-rev). From the cycle after the driver goes off to the last but one cycle at which the
    count still changes, a least-squares parabola through the wheel's angle against time; its curvature is the
    deceleration a, and the friction torque is J a, with J the twin's wheel inertia about its hinge (model/rb1.xml,
@@ -39,8 +45,8 @@ DATA = SAMPLE / "twin" / "data" / "characterization"
 sys.path.insert(0, str(SAMPLE / "twin" / "harness"))
 import plant  # noqa: E402
 
-BREAKAWAY_RAD_S = 1.0
-WINDOW = 4  # cycles, 20 ms
+BREAKAWAY_RAD_S, SLIDE_MAX_RAD_S = 1.0, 5.0
+HALF = 20  # cycles each side of the speed's centred window, 0.2 s in all
 AGREE = 0.20
 STEADY_S = 0.5
 
@@ -68,12 +74,19 @@ def wheel_inertia(model=plant.MODEL):
 
 
 def breakaway(rows, side, p, rad_per_count, dt):
+    """Mean friction over the ramp's cycles where the wheel turns at BREAKAWAY_RAD_S to SLIDE_MAX_RAD_S, and the
+    time of the first of them."""
     enc = np.array([r["enc_" + side] for r in rows])
-    for k in range(WINDOW, len(rows)):
-        if rows[k]["driver_on"] and abs(enc[k] - enc[k - WINDOW]) * rad_per_count / (WINDOW * dt) > BREAKAWAY_RAD_S:
+    torques, first = [], None
+    for k in range(HALF, len(rows) - HALF):
+        w = (enc[k + HALF] - enc[k - HALF]) * rad_per_count / (2 * HALF * dt)
+        if rows[k]["driver_on"] and BREAKAWAY_RAD_S <= abs(w) <= SLIDE_MAX_RAD_S:
             r = rows[k]
-            return abs(p.motor_torque(r["duty_" + side], r["battery_mv"] / 1000, 0.0)), r["t_s"]
-    raise ValueError("the wheel never broke away")
+            torques.append(abs(p.motor_torque(r["duty_" + side], r["battery_mv"] / 1000, w * p.r)))
+            first = r["t_s"] if first is None else first
+    if not torques:
+        raise ValueError("the wheel never broke away")
+    return float(np.mean(torques)), first, len(torques)
 
 
 def coast(rows, side, rad_per_count, j):
@@ -111,8 +124,8 @@ def identify(data_dir=DATA):
     for d in ("fwd", "rev"):
         for side in ("l", "r"):
             key = f"{d}-{side}"
-            tq, t = breakaway(data[f"ramp-{d}"], side, p, rad_per_count, dt)
-            res["breakaway"][key] = {"torque_n_m": tq, "t_s": t}
+            tq, t, n = breakaway(data[f"ramp-{d}"], side, p, rad_per_count, dt)
+            res["breakaway"][key] = {"torque_n_m": tq, "first_t_s": t, "cycles": n}
             res["coast"][key] = coast(data[f"coast-{d}"], side, rad_per_count, j)
             res["steady"][key] = steady(data[f"coast-{d}"], side, p, rad_per_count, dt)
     ramp = [r for r in data["ramp-fwd"] if r["duty_l"]]

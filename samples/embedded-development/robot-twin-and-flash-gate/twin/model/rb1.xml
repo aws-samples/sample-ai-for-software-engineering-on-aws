@@ -58,7 +58,11 @@
       <site name="push" pos="-0.0026699 0 0.1499604"/>
       <!-- TRACK-WIDTH 0.140 m: wheel centres at y = +-0.070 m. -->
       <body name="wheel_l" pos="0 0.070 0">
-        <joint name="wheel_l" type="hinge" axis="0 1 0"/>
+        <!-- Wheel hinge friction 0.0100 N*m (frictionloss, the same on both wheels): identified by
+             twin/identify/friction.py from the stand characterisation twin/data/characterization/ (manifest.json
+             SHA-256 7e9bfe85d674...), the mean of its break-away estimate (0.01000) and its coast-down estimate
+             (0.00999), which agree. No recorded push sets it. tests/test_model.py (WheelFriction) refits it. -->
+        <joint name="wheel_l" type="hinge" axis="0 1 0" frictionloss="0.0100"/>
         <!-- MASS-WHEEL 0.10 kg. Each wheel a uniform disc of WHEEL-RADIUS, a design assumption the firmware makes
              too (reference-project/src/limits.h, FF_TORQUE_GAIN): 0.10 x 0.040^2 / 2 = 8.0e-5 kg m^2 about the
              axle. About the other axes m (3 r^2 + w^2) / 12 with a 0.020 m wide tyre, a design choice: 4.333e-5. -->
@@ -67,7 +71,7 @@
         <geom name="tyre_l" type="cylinder" fromto="0 -0.010 0 0 0.010 0" size="0.040" rgba="0.1 0.1 0.1 1"/>
       </body>
       <body name="wheel_r" pos="0 -0.070 0">
-        <joint name="wheel_r" type="hinge" axis="0 1 0"/>
+        <joint name="wheel_r" type="hinge" axis="0 1 0" frictionloss="0.0100"/>
         <inertial pos="0 0 0" mass="0.10" diaginertia="4.333e-5 8.0e-5 4.333e-5"/>
         <geom name="tyre_r" type="cylinder" fromto="0 -0.010 0 0 0.010 0" size="0.040" rgba="0.1 0.1 0.1 1"/>
       </body>
