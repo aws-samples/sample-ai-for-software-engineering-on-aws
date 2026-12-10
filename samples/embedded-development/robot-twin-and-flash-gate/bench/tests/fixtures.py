@@ -15,6 +15,7 @@ Inputs, from the environment (bench/README.md):
 import json
 import os
 import pathlib
+import shutil
 import sys
 import tempfile
 import threading
@@ -23,6 +24,8 @@ import unittest
 
 LIB = pathlib.Path(__file__).resolve().parents[1] / "lib"
 sys.path.insert(0, str(LIB))
+sys.path.insert(0, str(LIB.parent))
+import console  # noqa: E402
 import gate  # noqa: E402
 import manifest as mf  # noqa: E402
 import robotstate as rs  # noqa: E402
@@ -83,6 +86,7 @@ class GateCase(unittest.TestCase):
         name = self.id().rsplit(".", 1)[-1]
         self.dir = ENV["work"] / name
         self.dir.mkdir(parents=True, exist_ok=True)
+        shutil.rmtree(self.dir / "state", ignore_errors=True)  # a rerun with the same RB1_WORK starts clean
         self.env = {"RB1_BENCH_STATE": str(self.dir / "state"), "RB1_FLASH": str(self.dir / "flash.bin"),
                     "RB1_MANIFEST_KEY": str(ENV["pub"]), "RB1_TWIN_VERSION": TWIN, "RB1_APPROVAL_TIMEOUT_S": "30"}
         self._saved = {k: os.environ.get(k) for k in list(self.env) + ["RB1_TRIAL_TIMEOUT_S", "RB1_SECTOR_WRITE_S"]}
@@ -153,8 +157,8 @@ class GateCase(unittest.TestCase):
 
     # ---- the person at the console ----
 
-    def answer(self, verdict="approved", prefix=None, action=None, after=0.0, count=1):
-        """A person at the console answers the next `count` requests (for `action`) in a thread."""
+    def answer(self, verdict="approved", prefix=None, action="flash", after=0.0, count=1):
+        """A person at the console answers the next `count` requests for `action` in a thread."""
         def run():
             done, end = 0, time.time() + 120
             while done < count and time.time() < end and not self.stop.is_set():

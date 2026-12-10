@@ -60,11 +60,14 @@ def key_id(public_key):
 
 
 def public_key(path):
+    """The public key manifests are verified with. A private key is refused: the verifying side never needs it."""
     data = pathlib.Path(path).read_bytes()
+    if b"PRIVATE KEY" in data:
+        raise ManifestError(f"{path} is a private key; the gate takes the public key only")
     try:
         key = serialization.load_pem_public_key(data)
     except ValueError:
-        key = serialization.load_pem_private_key(data, password=None).public_key()
+        raise ManifestError(f"{path} is not a PEM public key") from None
     if not isinstance(key, ec.EllipticCurvePublicKey) or key.curve.name != "secp256r1":
         raise ManifestError(f"{path} is not an ECDSA P-256 key")
     return key
@@ -88,21 +91,26 @@ def sign(manifest, private_key_path):
 
 def _digest(m, name):
     d = m[name]
+    if set(d) != {"algorithm", "value"}:
+        raise ManifestError(f"{name} has fields other than algorithm and value")
     if d.get("algorithm") != "sha-256" or not isinstance(d.get("value"), str) or len(d["value"]) != 64:
         raise ManifestError(f"{name} is not a SHA-256 digest")
     return d["value"].lower()
 
 
 def load(path, trusted_key, class_id=CLASS_ID):
-    """The verified manifest of an envelope file; raises ManifestError for a bad signature, a missing or malformed
-    field, or another device class."""
+    """The verified manifest of an envelope file; raises ManifestError for a bad signature, a missing, unknown or
+    malformed field, or another device class. The file is read once: what is verified is what is hashed and shown."""
     try:
-        env = json.loads(pathlib.Path(path).read_text())
+        raw = pathlib.Path(path).read_bytes()
+        env = json.loads(raw)
     except (OSError, ValueError) as e:
         raise ManifestError(f"the manifest is not readable JSON: {e}") from None
     if not isinstance(env, dict) or not isinstance(env.get("manifest"), dict) or not isinstance(env.get("signature"),
                                                                                               dict):
         raise ManifestError("the file is not a manifest envelope (manifest and signature)")
+    if set(env) != {"manifest", "signature"}:
+        raise ManifestError(f"the envelope has fields other than manifest and signature: {sorted(set(env))}")
     m, sig = env["manifest"], env["signature"]
     key = public_key(trusted_key)
     if sig.get("algorithm") != "ES256":
@@ -113,6 +121,11 @@ def load(path, trusted_key, class_id=CLASS_ID):
         key.verify(base64.b64decode(sig.get("value", ""), validate=True), canonical(m), ec.ECDSA(hashes.SHA256()))
     except (InvalidSignature, ValueError):
         raise ManifestError("the manifest's signature does not verify") from None
+    # Unknown fields are refused, not ignored: a signed field the gate does not read would still look approved
+    # (RFC 9124 THREAT.MFST.OVERRIDE), and the console shows the whole manifest.
+    extra = sorted(set(m) - set(FIELDS))
+    if extra:
+        raise ManifestError(f"the manifest has fields the gate does not read: {', '.join(extra)}")
     for name, kind in FIELDS.items():
         if name not in m:
             raise ManifestError(f"the manifest has no {name}")
@@ -127,4 +140,4 @@ def load(path, trusted_key, class_id=CLASS_ID):
     if m["sequence-number"] < 0:
         raise ManifestError("sequence-number is negative")
     return {**m, "payload-digest": _digest(m, "payload-digest"), "build-digest": _digest(m, "build-digest"),
-            "manifest-sha256": sha256(pathlib.Path(path).read_bytes())}
+            "manifest-sha256": sha256(raw), "manifest": m}

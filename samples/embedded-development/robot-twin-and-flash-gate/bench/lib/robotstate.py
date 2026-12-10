@@ -29,9 +29,12 @@ import os
 import pathlib
 import secrets
 import socket
-import subprocess
+import sys
 import time
 from datetime import datetime, timezone
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "board"))
+import board  # noqa: E402
 
 # [RB1-NOTES p.7 §6.4]: 6.6 V is 0 %, 8.4 V is 100 %, linear between.
 VOLTAGE_EMPTY, VOLTAGE_FULL = 6.6, 8.4
@@ -114,24 +117,7 @@ def locked():
         yield
 
 
-def alive(pid):
-    """Whether a process runs; a zombie child of this process is reaped and counts as gone."""
-    if pid <= 0:
-        return False
-    try:
-        if os.waitpid(pid, os.WNOHANG)[0] == pid:
-            return False
-    except ChildProcessError:
-        pass
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    # A zombie (exited, not yet reaped by its parent, such as a QEMU another process started) answers kill(0).
-    st = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
-    return bool(st) and not st.startswith("Z")
+alive = board.pid_alive  # a zombie counts as gone
 
 
 # ---- the simulated robot ----
@@ -341,14 +327,20 @@ def wait_decision(rid, poll=0.1):
         time.sleep(poll)
 
 
-def begin(rid, action, digest, pid):
-    """Starts an approved action: one at a time, each approval used once. The target must be off or known."""
+def begin(rid, action, digest, pid, token=None, check=None):
+    """Starts an approved action: one at a time, each approval used once. The target must be off or known. Under the
+    same lock, at the time of use: the lease is still this session's (token), and check() (the action's own
+    conditions, which raises GateError) still holds."""
     with locked():
         t = target()
         if t["state"] == "busy":
             raise GateError(f"the target is busy: {t['why']} (one action at a time)")
         if t["state"] not in ("off", "known"):
             raise GateError(f"the target is {t['state']}: {t['why']}")
+        if token is not None:
+            check_lease(token)
+        if check:
+            check()
         r, dec = request(rid), decision(rid)
         if not r or not dec or dec["verdict"] != "approved" or r["action"] != action or r["digest"] != digest \
                 or dec["digest"] != digest:

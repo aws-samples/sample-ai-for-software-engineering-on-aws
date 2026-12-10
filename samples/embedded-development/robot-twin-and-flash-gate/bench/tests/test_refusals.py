@@ -21,7 +21,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fixtures as fx  # noqa: E402
-from fixtures import ENV, board, gate, mf, rs  # noqa: E402
+from fixtures import ENV, board, console, gate, mf, rs  # noqa: E402
 
 
 def setUpModule():
@@ -88,6 +88,84 @@ class Sequence(fx.GateCase):
         self.assertRefused(lambda: self.request_flash("travel-term", 2),
                            "sequence number 2 is lower than the running image's 5")
         self.assertFalse(rs.pending(), "a request was made")
+
+
+class EqualSequence(fx.GateCase):
+    """The running image is baseline, sequence 1 (review 🟡4)."""
+
+    def test_an_equal_sequence_number_for_another_build(self):
+        self.answer("refused")
+        self.assertRefused(lambda: self.request_flash("travel-term", 1),
+                           "sequence number 1 is the running image's, for another build")
+        self.assertFalse(self.events("request"), "a request was made")
+
+    def test_an_equal_sequence_number_for_the_same_build_is_a_re_flash(self):
+        self.answer("refused")
+        # Past the sequence rule and the checks: the person refuses it at the console.
+        self.assertRefused(lambda: self.request_flash("baseline", 1), "refused (alice (test))")
+        self.assertEqual(len(self.events("request")), 1)
+
+
+class AtTheTimeOfUse(fx.GateCase):
+    """What can change during the approval wait is checked again before anything is written (review 🔴1, 🟡1, 🟡2,
+    🟡5)."""
+
+    def test_the_lease_changes_hands_during_the_approval_wait(self):
+        def person():
+            while not rs.pending() and not self.stop.is_set():
+                time.sleep(0.05)
+            q = rs.pending()[0]
+            rs.release_lease(self.token)
+            rs.acquire_lease("another session")
+            rs.decide(q["id"], "approved", "alice (test)", digest_prefix=q["digest"][:6])
+        th = threading.Thread(target=person)
+        th.start()
+        self.threads.append(th)
+        self.assertRefused(lambda: self.request_flash("travel-term", 2),
+                           "at the start, after the approval: the robot is leased to another session")
+        self.assertEqual(rs.target()["state"], "off")
+
+    def test_the_physical_gate_is_checked_again_right_before_the_write(self):
+        real = gate.backup
+
+        def backup_then_person_leaves(fl, rid):
+            out = real(fl, rid)
+            rs.set_robot("alice (test)", person_present=False, on_stand=False)
+            return out
+        self.answer()
+        with mock.patch.object(gate, "backup", backup_then_person_leaves):
+            self.assertRefused(lambda: self.request_flash("travel-term", 2),
+                               "physical gate before the write: the robot is not on its stand; nobody is present")
+        # Nothing was written, so the target is back where it was (off: no board ran), not unknown.
+        self.assertEqual(rs.target()["state"], "off")
+        self.assertIsNone(rs.board_process())
+
+    def recovery_backup(self):
+        dst = rs.state_dir() / "backups" / "20261210T000000-test-backup.bin"
+        dst.write_bytes(self.flash.read_bytes())
+        return dst
+
+    def test_recovery_needs_the_flash_physical_gate(self):
+        src = self.recovery_backup()
+        digest = mf.sha256(src.read_bytes())
+        rs.set_robot("alice (test)", voltage_v=6.8, person_present=False)
+        self.assertRefused(lambda: console.recover("backup", src.name, digest[:6], "alice (test)"),
+                           "physical gate: battery 11 % is below 50 %; nobody is present")
+        self.assertFalse([e for e in self.events("decision") if e["verdict"] == "approved"])
+
+    def test_recovery_checks_the_physical_gate_again_right_before_the_write(self):
+        src = self.recovery_backup()
+        digest = mf.sha256(src.read_bytes())
+        real = gate.backup
+
+        def backup_then_battery_drops(fl, rid):
+            out = real(fl, rid)
+            rs.set_robot("alice (test)", voltage_v=6.8)
+            return out
+        with mock.patch.object(gate, "backup", backup_then_battery_drops):
+            self.assertRefused(lambda: console.recover("backup", src.name, digest[:6], "alice (test)"),
+                               "physical gate before the write: battery 11 % is below 50 %")
+        self.assertEqual(rs.target()["state"], "off")
 
 
 class Physical(fx.GateCase):
@@ -177,11 +255,22 @@ class Manifest(fx.GateCase):
         self.assertRefused(lambda: self.request_flash("travel-term", 2, edit={"class-id": str(uuid.uuid4())}),
                            "is not this device's")
 
+    def test_a_signed_field_the_gate_does_not_read(self):
+        self.assertRefused(lambda: self.request_flash("travel-term", 2, edit={"storage-location": "primary"}),
+                           "fields the gate does not read: storage-location")
+
+    def test_a_private_key_as_the_verifying_key(self):
+        os.environ["RB1_MANIFEST_KEY"] = str(ENV["key"])
+        self.assertRefused(lambda: self.request_flash("travel-term", 2), "is a private key")
+
     def test_a_round_trip(self):
-        m = mf.load(self.manifest("travel-term", 2), ENV["pub"])
+        p = self.manifest("travel-term", 2)
+        m = mf.load(p, ENV["pub"])
         self.assertEqual((m["sequence-number"], m["payload-size"]), (2, 0x40000))
         self.assertEqual(m["payload-digest"], mf.sha256(fx.signed("travel-term", 2)))
         self.assertEqual(m["build-digest"], mf.sha256(ENV["bin"]["travel-term"].read_bytes()))
+        self.assertEqual(m["manifest"], json.loads(p.read_text())["manifest"])
+        self.assertEqual(m["manifest-sha256"], mf.sha256(p.read_bytes()))
 
 
 class CheckResults(fx.GateCase):
@@ -225,7 +314,7 @@ class Target(fx.GateCase):
         with self.assertRaisesRegex(rs.GateError, "the target is unknown"):
             gate.power(True, self.token)
         with self.assertRaisesRegex(rs.GateError, "the target is unknown"):
-            gate.recover("previous", "alice (test)", "000000")
+            console.recover("previous", None, "000000", "alice (test)")
         self.assertEqual(gate.state()["target"]["state"], "unknown")  # reads still work
 
     def test_an_interrupted_action_leaves_the_target_unknown(self):

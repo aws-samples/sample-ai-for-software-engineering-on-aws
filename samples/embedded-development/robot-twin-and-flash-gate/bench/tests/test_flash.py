@@ -17,7 +17,8 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fixtures as fx  # noqa: E402
-from fixtures import board, gate, mf, rs  # noqa: E402
+from fixtures import board, console, gate, mf, rs  # noqa: E402
+from unittest import mock  # noqa: E402
 
 BENCH = pathlib.Path(__file__).resolve().parents[1]
 
@@ -108,15 +109,99 @@ class Flash(fx.GateCase):
         self.assertRuns(1)
 
     def test_the_gates_time_out_resets_through_the_monitor(self):
-        """A trial time-out of 0 s: the gate resets the board as soon as MCUboot has jumped. With align=on the
-        firmware cannot have run its self-test (at least 10 loop cycles of 5 ms) by then, so the image is unconfirmed
-        and MCUboot goes back."""
-        os.environ["RB1_TRIAL_TIMEOUT_S"] = "0"
+        """The trial image is held where it would confirm itself (a hardware breakpoint through QEMU's gdbstub, as in
+        board/tests/test_boot_paths.py), so it cannot confirm whatever the timing; after the gate's time-out of 1 s
+        the gate resets the board through the monitor and MCUboot goes back (review 🟡6)."""
+        os.environ["RB1_TRIAL_TIMEOUT_S"] = "1"
+        confirm = board.elf_symbols(fx.ENV["bin"]["travel-term"].with_suffix(".elf"))["boot_confirm_primary"]
+        held = threading.Event()
+
+        def start_held(flash, name):  # gate.start_board, with the gdbstub and the breakpoint
+            b = board.Board(flash, gate.bootloader(), gdb=True, log=gate.logs_dir() / f"{name}.log")
+            rs.set_board_process({"pid": b.proc.pid, "sock_dir": b.sock_dir, "flash": str(flash)})
+            g = board.Gdb(b)
+            self.addCleanup(g.close)
+            g.break_at(confirm)
+            g.cont()
+
+            def hold():
+                self.assertEqual(g.wait_stop(60), confirm)
+                g.clear(confirm)
+                held.set()
+            threading.Thread(target=hold, daemon=True).start()
+            reset = b.system_reset
+
+            def reset_then_go_on():
+                self.assertTrue(held.wait(60), "the image never reached boot_confirm_primary")
+                reset()
+                g.cont()
+            b.system_reset = reset_then_go_on
+            return b
         self.answer()
-        entry = self.request_flash("travel-term", 2)
+        t0 = time.time()
+        with mock.patch.object(gate, "start_board", start_held):
+            entry = self.request_flash("travel-term", 2)
+        self.assertTrue(held.is_set())
         self.assertEqual(entry["result"], "reverted")
-        self.assertIn("reset through the monitor", entry["trial"])
+        self.assertEqual(entry["trial"], "not confirmed within 1 s: reset through the monitor")
         self.assertEqual(entry["swap"], ["test", "revert"])
+        self.assertGreaterEqual(time.time() - t0, 1)
+        self.assertRuns(1)
+
+    def test_a_lower_sequence_approved_after_a_newer_flash_is_refused(self):
+        """Two flash requests pending at once: the higher one approved and flashed first, then the lower one approved.
+        The sequence rule is checked again at the time of use, so the lower one is refused and nothing is written
+        (review 🔴1, the reviewer's probe P2)."""
+        os.environ["RB1_APPROVAL_TIMEOUT_S"] = "120"
+        out = {}
+
+        def request(seq):
+            try:
+                out[seq] = self.request_flash("travel-term", seq)
+            except rs.GateError as e:
+                out[seq] = e
+        threads = [threading.Thread(target=request, args=(seq,)) for seq in (5, 3)]
+        for th in threads:
+            th.start()
+            self.threads.append(th)
+        end = time.time() + 60
+        while len(rs.pending()) < 2 and time.time() < end:
+            time.sleep(0.05)
+        by_seq = {q["detail"]["manifest"]["sequence-number"]: q for q in rs.pending()}
+        self.assertEqual(sorted(by_seq), [3, 5])
+        rs.decide(by_seq[5]["id"], "approved", "alice (test)", digest_prefix=by_seq[5]["digest"][:6])
+        threads[0].join(90)
+        self.assertEqual(out[5]["result"], "confirmed")
+        after = gate.sha256_file(self.flash)
+        writes = len(self.events("write"))
+        rs.decide(by_seq[3]["id"], "approved", "alice (test)", digest_prefix=by_seq[3]["digest"][:6])
+        threads[1].join(90)
+        self.assertIsInstance(out[3], rs.GateError)
+        self.assertIn("at the start, after the approval: sequence number 3 is lower than the running image's 5",
+                      str(out[3]))
+        self.assertIn("sequence number 3 is lower", self.events("gate")[-1]["why"])
+        self.assertEqual(len(self.events("write")), writes, "the lower one was written")
+        self.assertEqual(gate.sha256_file(self.flash), after)
+        self.assertRuns(5)
+
+    def test_a_refusal_right_before_the_write_starts_the_board_again(self):
+        """The board ran (known), the gate stopped QEMU for the write, then nobody was present: nothing is written,
+        the board is started again and the target is known, not unknown (review 🟡1)."""
+        self.power_on()
+        before = gate.sha256_file(self.flash)
+        real = gate.backup
+
+        def backup_then_person_leaves(fl, rid):
+            out = real(fl, rid)
+            rs.set_robot("alice (test)", person_present=False)
+            return out
+        self.answer()
+        with mock.patch.object(gate, "backup", backup_then_person_leaves), \
+                self.assertRaisesRegex(rs.GateError, "physical gate before the write: nobody is present"):
+            self.request_flash("travel-term", 2)
+        self.assertFalse(self.events("write"))
+        self.assertEqual(gate.sha256_file(self.flash), before)
+        rs.set_robot("alice (test)", person_present=True)
         self.assertRuns(1)
 
     def test_an_interrupted_write_leaves_the_target_unknown_and_the_backup_restores_it(self):
@@ -158,7 +243,7 @@ class Flash(fx.GateCase):
         backups = sorted((rs.state_dir() / "backups").glob("*.bin"))
         self.assertEqual(len(backups), 1)
         with self.assertRaisesRegex(rs.GateError, "the target is unknown"):
-            gate.recover("backup", "alice (test)", gate.sha256_file(backups[0])[:6], backups[0].name)
+            console.recover("backup", backups[0].name, gate.sha256_file(backups[0])[:6], "alice (test)")
         out = subprocess.run([sys.executable, str(BENCH / "lib" / "gate.py"), "state"], capture_output=True,
                              text=True, timeout=30)
         self.assertEqual(out.returncode, 0)
@@ -172,7 +257,7 @@ class Flash(fx.GateCase):
         digest = gate.sha256_file(backups[0])
         self.assertEqual(digest, mf.sha256(before))
         with self.assertRaisesRegex(rs.GateError, "first 6 characters"):
-            gate.recover("backup", "alice (test)", "00000000", backups[0].name)
+            console.recover("backup", backups[0].name, "00000000", "alice (test)")
         out = subprocess.run([sys.executable, str(BENCH / "console.py"), "recover", "backup", "--backup",
                               backups[0].name, "--digest", digest[:6]], capture_output=True, text=True, timeout=90)
         self.assertEqual(out.returncode, 0, out.stderr)
@@ -190,7 +275,7 @@ class Flash(fx.GateCase):
         factory = fx.signed("baseline", 1, confirm=True)
         self.assertEqual(mf.sha256(data[:info["end"]]), mf.sha256(factory[:info["end"]]))
         self.assertEqual(data[-16:], board.TRAILER_MAGIC)
-        entry = gate.recover("previous", "alice (test)", info["build_digest"][:6])
+        entry = console.recover("previous", None, info["build_digest"][:6], "alice (test)")
         self.assertEqual((entry["result"], entry["swap"]), ("confirmed", ["test"]))
         self.assertEqual(entry["kept"]["sequence"], 1)
         self.assertEqual(self.events("recover")[-1]["kind"], "previous")
@@ -217,7 +302,16 @@ class Flash(fx.GateCase):
         threading.Timer(0.8, lambda: rs.set_robot("alice (test)", motion_switch=False)).start()
         t0 = time.time()
         entry = gate.move(self.token, seconds=20)
-        self.assertEqual(entry["stopped"], "the motion switch was turned off")
+        self.assertIn("motion switch", entry["stopped"])
+        self.assertLess(time.time() - t0, 10)
+        self.assertTrue(entry["answer"]["motion_disabled_after"])
+        # A person leaving stops it too (review 🟢5).
+        rs.set_robot("alice (test)", motion_switch=True)
+        self.answer(action="move")
+        threading.Timer(0.8, lambda: rs.set_robot("alice (test)", person_present=False)).start()
+        t0 = time.time()
+        entry = gate.move(self.token, seconds=20)
+        self.assertEqual(entry["stopped"], "stopped: nobody is present at the robot")
         self.assertLess(time.time() - t0, 10)
         self.assertTrue(entry["answer"]["motion_disabled_after"])
         self.assertCalibration()

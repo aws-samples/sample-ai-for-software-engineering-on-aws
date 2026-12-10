@@ -139,13 +139,91 @@ def reconcile(yes=False, by=None):
 
 
 def recover(kind, backup=None, digest=None, by=None):
+    """Recovery (its own risk tier, scenario page section 4): mark the previous image for the next start, or restore a
+    backup of the whole flash. It lives here, not in the agents' module (lib/gate.py): a request of its own, approved
+    by the person at this console with the digest prefix, under the flash's physical gate before the decision and
+    again right before the write; backed up first and read back after."""
+    by = by or rs.who()
+    gate.ready_target("recover")
+    fl = gate.flash_path()
+    cal = gate.calibration(fl)
+    if kind == "previous":
+        info, data = gate.previous_image(fl)
+        shown = info["build_digest"]
+        detail = {"kind": kind, "sequence": info["sequence"], "build_digest": shown}
+    elif kind == "backup":
+        src = rs.state_dir() / "backups" / pathlib.Path(backup or "").name
+        if not backup or not src.is_file():
+            gate.refuse("recover", f"no backup {backup}")
+        data = src.read_bytes()
+        shown = gate.mf.sha256(data)
+        if len(data) != gate.board.FLASH_SIZE:
+            gate.refuse("recover", f"{src.name} is {len(data)} bytes, not a whole flash")
+        if gate.mf.sha256(data[gate.board.CAL_OFF:gate.board.CAL_OFF + gate.board.CAL_SIZE]) != cal:
+            gate.refuse("recover", f"{src.name} has another calibration area; calibration is written only by the "
+                                   "calibration procedure [RB1-NOTES p.6 §5.1]")
+        detail = {"kind": kind, "backup": src.name, "sha256": shown}
+    else:
+        raise rs.GateError("recovery is previous or backup")
+    why = gate.flash_conditions(rs.robot())
+    rs.record("gate", action="recover", digest=shown, stage="before the request", passed=not why, why=why)
+    if why:
+        gate.refuse("recover", "physical gate: " + "; ".join(why), digest=shown)
     if not digest:
-        if kind == "previous":
-            shown = gate.previous_image(gate.flash_path())[0]["build_digest"]
-        else:
-            shown = gate.mf.sha256((rs.state_dir() / "backups" / pathlib.Path(backup or "").name).read_bytes())
         digest = input(t("ask_prefix", kind=kind, digest=shown)).strip()
-    return gate.recover(kind, by or rs.who(), digest, backup)
+    req = rs.new_request("recover", shown, detail)
+    rid = req["id"]
+    try:
+        rs.decide(rid, "approved", by, digest_prefix=digest)
+    except rs.GateError as e:
+        rs.decide(rid, "refused", by, f"not approved: {e}")
+        raise
+    gate.begin("recover", rid, shown, None)
+    b = None
+    try:
+        gate.stop_qemu(fl)
+        bak, before = gate.backup(fl, rid)
+        gate.before_write("recover", rid, gate.flash_conditions)
+        if kind == "previous":
+            with open(fl, "r+b") as f:
+                f.seek(gate.board.SECONDARY_OFF)
+                f.write(data)
+            back = gate.mf.sha256(gate.slot_bytes(fl, gate.board.SECONDARY_OFF))
+            ok = back == gate.mf.sha256(data)
+        else:
+            tmp = fl.with_name(f".{fl.name}.{os.getpid()}.restore")
+            tmp.write_bytes(data)
+            os.replace(tmp, fl)
+            back = gate.sha256_file(fl)
+            ok = back == shown
+        rs.record("write", id=rid, stage="read back", sha256=back, matches=ok)
+        if not ok:
+            raise rs.GateError("the read-back does not match; not retried")
+        b = gate.start_board(fl, rid)
+        if kind == "previous":
+            out = gate.run_trial(b, fl, info["sequence"], info["build_digest"])
+        else:
+            out = {"swap": [gate.swap_type(b.wait_boots(1, gate.BOOT_WAIT_S))], "kept": gate.running(b, fl)}
+            out["result"] = "restored"
+        if gate.calibration(fl) != cal:
+            raise rs.GateError("the calibration area changed")
+        rs.motion_off("after a recovery")
+        rs.set_image(out["kept"])
+        entry = {"id": rid, "kind": kind, "result": out["result"], "swap": out["swap"], "kept": out["kept"],
+                 "digests": {"approved": shown, "read_back": back, "flash_before": before, "calibration": cal},
+                 "backup": bak.name, "by": by}
+        rs.record("recover", **entry)
+        rs.end(rid, "known", f"recovery ({kind}) {out['result']}: the board runs sequence {out['kept']['sequence']}")
+        return entry
+    except gate.NotWritten as e:
+        gate.not_written("recover", rid, fl, e)
+    except BaseException as e:
+        rs.record("recover", id=rid, result="failed", why=str(e))
+        rs.end(rid, "unknown", f"recovery failed: {e}")
+        raise
+    finally:
+        if b:
+            b.detach()
 
 
 def onoff(v):
