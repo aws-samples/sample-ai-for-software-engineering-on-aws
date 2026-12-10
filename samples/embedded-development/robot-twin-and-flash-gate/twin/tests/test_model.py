@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+import mujoco
 import numpy as np
 
 import support  # noqa: F401  (puts the harness on the path)
@@ -105,6 +106,40 @@ class ModelMatchesFacts(unittest.TestCase):
         # The reaction on the body tilts it backwards, and the gyroscope's y axis says so.
         self.assertLess(p.tilt_deg(), p.balance_angle_deg)
         self.assertLess(p.imu_true()[1][1], 0)
+
+
+class ImuSeesThePush(unittest.TestCase):
+    """While a push acts, the accelerometer reads it, as a real IMU does. In the air (no floor, so gravity gives no
+    specific force), a horizontal force F at PUSH-POINT gives the IMU the specific force of a rigid body: F / M along
+    x for the translation, plus alpha * (z_imu - z_com) from the pitch the lever arm (z_push - z_com) causes, with
+    alpha = F (z_push - z_com) / I_pitch about the robot's centre of mass. The wheels turn freely on their hinges, so
+    for the pitch they count as point masses at the axle. In the push tests' first 5 ms the body turns by about
+    0.1 degree, so the upright formula holds to well under the tolerance."""
+
+    def test_the_accelerometer_reads_the_push_while_it_acts(self):
+        p = plant.Plant(F)
+        p.set_pose(0.0)
+        p.d.qpos[2] += 0.1  # lifted clear of the floor
+        mujoco.mj_forward(p.m, p.d)
+        self.assertEqual(p.d.ncon, 0)
+        m, d = p.m, p.d
+        masses = [m.body_mass[b] for b in (p.body, *p.wheels)]
+        heights = [d.xipos[b][2] for b in (p.body, *p.wheels)]
+        total = sum(masses)
+        z_com = sum(mm * z for mm, z in zip(masses, heights)) / total
+        i_pitch = m.body_inertia[p.body][1] + sum(mm * (z - z_com) ** 2 for mm, z in zip(masses, heights))
+        lever = d.site_xpos[p.push_site][2] - z_com
+        z_imu = d.site_xpos[m.site("imu").id][2]
+        force = 0.45 / 0.050  # a 0.45 N*s push over 50 ms (PUSH-POINT)
+        expected = force / total + force * lever / i_pitch * (z_imu - z_com)
+        p.step((0, 0), False, F["BATTERY-VOLTAGE"]["nominal_v"], force)
+        accel_x = p.imu_true()[0][0]
+        print(f"\n  accelerometer x during a {force:.1f} N push: {accel_x:.3f} m/s^2 (F/M {force / total:.3f}, "
+              f"rigid body {expected:.3f})")
+        self.assertAlmostEqual(accel_x, expected, delta=0.02 * force / total)
+        # Once the push has ended, the accelerometer no longer reads it (free fall: nothing but rotation).
+        p.step((0, 0), False, F["BATTERY-VOLTAGE"]["nominal_v"], 0.0)
+        self.assertLess(abs(p.imu_true()[0][0]), 0.05 * force / total)
 
 
 class TwinVersion(unittest.TestCase):

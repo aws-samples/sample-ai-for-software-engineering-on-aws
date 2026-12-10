@@ -150,7 +150,8 @@ class Plant:
         """One 5 ms loop cycle: the duty held for the whole cycle, the torque updated every physics step with the
         wheel's speed (its back-EMF), and a horizontal force force_x (N, +x forward) at the push point. Returns
         the mean motor torque per wheel over the cycle. Afterwards the state, the sensors included, is the one at
-        the end of the cycle."""
+        the end of the cycle, evaluated with this cycle's force still acting: the accelerometer sampled at the end
+        of a cycle of the push reads the push, as a real IMU does (tests/test_model.py, ImuSeesThePush)."""
         d, m = self.d, self.m
         sums = [0.0, 0.0]
         for _ in range(self.substeps):
@@ -165,8 +166,8 @@ class Plant:
                 d.xfrc_applied[self.body, :3] = f
                 d.xfrc_applied[self.body, 3:] = np.cross(d.site_xpos[self.push_site] - d.xipos[self.body], f)
             mujoco.mj_step2(m, d)
-        d.xfrc_applied[self.body] = 0.0
         mujoco.mj_forward(m, d)
+        d.xfrc_applied[self.body] = 0.0
         self.torque = [s / self.substeps for s in sums]
         return self.torque
 
