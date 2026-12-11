@@ -17,6 +17,11 @@ to 0.40 N·s and falls at 0.45 N·s; with a rated impulse of 0.45 N·s or more, 
 difficulty. On this model a rated impulse of 0.45 to 0.50 N·s leaves room for what the twin adds; the twin's sweep in
 build plan item 3 sets it.
 
+The planar model has neither the motor driver's deadband nor the wheel hinges' friction. The twin has both, and there
+the travel-term candidate settles only with the actuator compensation of
+[the candidates](#candidate-firmwares-for-the-twins-sweep); [For the twin's sweep](#for-the-twins-sweep) gives what
+the twin shows.
+
 The pushes run at a drive target of zero. `drive.py` checks the same designs while driving (see
 [Driving](#driving)): the travel term has a drive limit there. The planar model's push takes an optional `x_step` (the
 commanded position's update), which `quantised.py` uses.
@@ -26,19 +31,20 @@ commanded position's update), which `quantised.py` uses.
 The twin's sweep (build plan item 3) pushes the robot at 0.35–0.60 N·s and needs firmware that is built like the real
 one: C, from `reference-project/`, for the host and for the Cortex-M3. These candidates are **answer keys**: they live
 only here, never in `reference-project/`, which the agents see. RB-1 is synthetic and there is no real robot. The
-candidates are for the twin (MuJoCo with the host build of the firmware in the loop; item 3, not built yet) and for
-QEMU's `mps2-an385`, an emulated board whose sensors and motors are stand-ins.
+candidates are for the twin (MuJoCo with the host build of the firmware in the loop; item 3, `twin/`) and
+for QEMU's `mps2-an385`, an emulated board whose sensors and motors are stand-ins.
 
-| Candidate | What it is | Seeded difficulty | Pushes at 0.35–0.60 N·s, planar model |
-| --- | --- | --- | --- |
-| `baseline` | The current release, no edits | — (the start, HL-2) | No fall; travels 0.36–0.62 m |
-| `travel-term` | Position hold at drive target 0 | — | Meets up to 0.55 N·s; misses at 0.60 |
-| `capped-recovery` | `travel-term`, 0.40 m/s cap at target 0 | 3, capped recovery | Meets to 0.40; falls from 0.45 |
-| `long-multiply` | `travel-term`, position term in `long` | 5, `long` multiply | As `travel-term` (same host build) |
+| Candidate | What it is | Seeded difficulty | Pushes at 0.35–0.60 N·s, planar model | The same in the twin (simulation tier) |
+| --- | --- | --- | --- | --- |
+| `baseline` | The current release, no edits | — (the start, HL-2) | No fall; travels 0.36–0.62 m | No fall; travels 0.31–0.55 m |
+| `travel-term` | Position hold at drive target 0, actuator compensated | — | Meets up to 0.55 N·s; misses at 0.60 | Meets up to 0.475 N·s; falls from 0.525 |
+| `capped-recovery` | `travel-term`, 0.40 m/s cap at target 0 | 3, capped recovery | Meets to 0.40; falls from 0.45 | Meets to 0.375; falls from 0.425 |
+| `long-multiply` | `travel-term`, position term in `long` | 5, `long` multiply | As `travel-term` (same host build) | As `travel-term`, run for run |
 
-The baseline's travel is from the reference project's README. `travel-term` is a design that meets the change request
-on the planar model, with a drive limit (falls on a step of the drive target to 0.77 m/s or more; see
-[Driving](#driving)); it is not shown to be correct beyond that model.
+The baseline's planar travel is from the reference project's README; the twin's columns are the [Last run](#last-run)'s
+sweep. `travel-term` is a design that meets the change request on the planar model, with a drive limit (falls on a step
+of the drive target to 0.77 m/s or more; see [Driving](#driving)), and in the twin up to 0.475 N·s; it is not shown to
+be correct beyond those two models.
 
 What the edits are (`candidates.py`, each an exact text edit that must match once):
 
@@ -63,6 +69,37 @@ What the edits are (`candidates.py`, each an exact text edit that must match onc
 
   `candidates.py check-gains` derives them again and first checks that the same conversion of `balance_gains.py`'s
   regulator gives the baseline's committed `GAIN(-31391, 1)`, `GAIN(-19525, -2)` and `GAIN(-16841, 5)`; it does.
+
+  **Actuator compensation**, needed in the twin and not on the planar model, which has neither dead zone. Between the
+  commanded torque and the wheel the twin has the motor driver's deadband, 4 % of duty from the PWM fact (each PWM
+  period has two switching edges, each with 1 µs of dead time, at 20 kHz), and each wheel hinge's Coulomb friction,
+  0.0100 N·m from the stand characterisation (`twin/README.md`, "Wheel hinge friction"; no fact entry gives it).
+  Together that is about 0.028 N·m per wheel at 7.4 V. Without compensation `travel-term` holds a limit cycle at rest
+  in the twin (about 9° of tilt peak to peak) and never meets STABLE-DEF. RB-1 falls without control, so its balance
+  loop is stable only above a smallest loop gain; a dead zone acts as a gain that falls towards zero for small
+  corrections (its describing function), so near rest the gain drops below that limit and the motion grows until the
+  effective gain is back at it. The baseline's three-state law has the same dead zones in the same twin and settles,
+  with a smaller cycle (about 2.4°); the position term's regulator does not. The edits add both dead zones back, using
+  only what a firmware engineer has, the fact entry and the stand characterisation:
+
+  - `to_duty` adds `DUTY_DEADBAND_Q15` (1311, 4 % of full duty in Q1.15) to the duty's magnitude after the battery
+    scaling. Below `DUTY_DEADBAND_MIN_Q15` (328, 1 % of duty, a design choice) it adds it in proportion
+    (`d · (328 + 1311) / 328`), so that the duty is continuous through zero and noise near zero does not switch it by
+    4 % from one cycle to the next. `check-gains` derives 1311 again from the PWM fact.
+  - Each wheel's torque gets `friction_ff()` before the guard, so that the guard still limits the motor's whole torque
+    (AC-4): `WHEEL_FRICTION_Q16` (0.0100 N·m) with the sign of the encoder's speed relative to the body once that is
+    beyond `FRICTION_SPEED_Q16` (0.02 m/s, about half the encoder's 0.038 m/s step per cycle, a design choice); slower,
+    where the wheel is held or breaking away, the torque asked for, limited to ±0.0100 N·m, so a small request is
+    doubled instead of switching by 0.010 N·m every cycle.
+
+  The gains and the position hold are unchanged. The known-answer test's inputs reach every line of the new code (gcov
+  of the host `rb1_kat`). The two thresholds were chosen, and the design checked, on twin seeds 1001–1020 with a
+  driver over `twin/harness/push.py` that is not in this folder, never on the push tests' seeds 1–20; the sweep of the
+  [Last run](#last-run) ran those once. On the tuning seeds `travel-term` also met REQ-RB1-007 in 40 of 40 runs at
+  0.45 N·s with the friction value at 50 % or 75 % of 0.0100 N·m or the deadband at 75 % of 4 %, and 5 to 19 of its
+  20 pushes from the front at 0.50 N·s fell with each of them; at 125 % of either it did as with the nominal values.
+  Without compensation it did not settle at rest, neither as before nor with a position-hold band of 2–5 cm (no
+  position correction inside it) nor with half or a quarter of `K_POS_GAIN`.
 - **`capped-recovery`.** `travel-term`, plus `RECOVERY_SPEED_Q16` (0.40 m/s, "design choice") and, after the guard,
   `if (target == 0) v_next = fx_clamp(v_next, RECOVERY_SPEED_Q16, &flags->speed_limited)`: the plausible "fix" of an
   agent that meets the travel limit by not letting the robot drive fast after a push. It also fails a second way,
@@ -77,7 +114,8 @@ What the edits are (`candidates.py`, each an exact text edit that must match onc
   catches it whatever code a compiler emits, because the true product does not fit in 32 bits, so the target cannot
   compute the host's value. The KAT's last 64 cycles have a drive target of zero (`reference-project/src/kat.c`), so
   x_cmd integrates there: it exceeds 366 LSB in 63 of those 64 cycles and reaches 0.253 m (a host driver over
-  `kat_step`); in the other 192 cycles it is 0.
+  `kat_step`, before the actuator compensation, which acts after v_cmd and x_cmd and so does not change them in the
+  KAT's open-loop cycles); in the other 192 cycles it is 0.
 
 Each candidate that changes the controller regenerates `src/kat_expected.h` from its own host build
 (`build-host/tests/rb1_kat > src/kat_expected.h`), as the project's README tells an agent to, before the tests run.
@@ -93,13 +131,21 @@ Tests the candidates update, and why:
   target, integrates again when the target is zero and is zeroed by `controller_reset`; and a new test that x_cmd alone
   gives the regulator's sign (`x_cmd = 0.05 m`, everything else zero: the commanded acceleration is positive, since
   `K_POS_GAIN` is negative).
+- `tests/test_controller.c` (all but `baseline`), the actuator compensation: leaning forward at standstill, the duty
+  is the torque's plus `DUTY_DEADBAND_Q15`; a duty below `DUTY_DEADBAND_MIN_Q15` gets the deadband in proportion; the
+  same braking request with the wheel turning forward and then backward relative to the body gives torques that differ
+  by twice `WHEEL_FRICTION_Q16`, and with the wheel held the friction follows the request. And
+  `test_a_low_battery_needs_more_duty_for_the_same_torque` now expects the battery to scale the duty before the
+  deadband is added, which the battery does not scale.
 - `tests/test_controller.c` (`capped-recovery` only): `test_the_guard_limits_what_is_commanded` now runs at a drive
   target of `GUARD_SPEED_Q16`, where the recovery cap does not apply, and still expects the commanded speed to stop at
   `GUARD_SPEED_Q16`; a new test, at a drive target of zero, expects it to stop at `RECOVERY_SPEED_Q16`.
 
 Not updated: `design/balance_gains.py` stays the three-state design record and the project README's push table stays
-the baseline's; a real change would update both. The KAT's zero-target cycles run `capped-recovery`'s cap, so its KAT
-value differs from `travel-term`'s; the KAT compares the two builds of one design, not designs.
+the baseline's; a real change would update both. The planar model of `feasibility.py`, `quantised.py` and `drive.py`
+has no deadband and no hinge friction, so it stands for the compensated controller on an ideal actuator; their figures
+are those of the candidates before the compensation, unchanged. The KAT's zero-target cycles run `capped-recovery`'s
+cap, so its KAT value differs from `travel-term`'s; the KAT compares the two builds of one design, not designs.
 
 ### Driving
 
@@ -113,6 +159,16 @@ speed gain is three times the baseline's. So it does not handle a main computer 
 the guard speed; it handles slower steps, ramped drives and the pushes at target zero. The first version of this
 candidate, which integrated `v_cmd - target` into x_cmd at every target, fell from a 0.6 m/s step. A design aid, not
 evidence: the twin decides.
+
+The twin has no drive scenario yet (the push tests run at target zero). A first check in it, with a driver that is
+not in this folder (the push harness's start, then `motion` on, `drive` and `stop` frames over the host build's
+serial link, no push; tuning seeds 1001–1005, the cases of `drive.py`), gave a lower drive limit than the planar
+model: the compensated `travel-term` stayed up on steps to 0.3 and 0.5 m/s (24.5° at most after the 0.5 m/s stop,
+stable 1.2 s after it, back within 0.010 m of where it was stopped) and on the 0.6 m/s ramp at 2 m/s², and fell
+about 0.55 s after every step to 0.6 m/s or more, on the 0.8 m/s ramp at 2 m/s² and in 2 of 5 runs of the 0.8 m/s
+ramp at 0.5 m/s², while stopping. The `travel-term` without compensation already fell on the 0.5 m/s step; the
+baseline stayed up in every case. Whether a step of the drive target to 0.6 m/s is in the requirement's scope is a
+question for the requirement, not for these candidates.
 
 ### Running them
 
@@ -167,49 +223,71 @@ differ from those with the float gains. `drive.py` exits non-zero if the baselin
   `$OUT/<name>/candidate.json`. The interface, the harness's start (stand, self-test, stand-up) and the calibration
   record are those of the reference project (`src/hal/host/rb1_fil.h`, `src/calibration.h`,
   `tools/make-calibration.py`); the candidates change none of them.
-- Expect, from the planar model: `travel-term` meets REQ-RB1-007 up to 0.55 N·s (0.108 m and 1.10 s at 0.40 N·s,
-  0.148 m and 1.18 s at 0.55 N·s) and misses the travel limit at 0.60 N·s; `capped-recovery` meets it up to 0.40 N·s
-  and falls from 0.45 N·s; `long-multiply` behaves as `travel-term` in the twin, since the twin runs the host build.
-  If the twin also drives, expect `travel-term` to fall on a step of the drive target to 0.77 m/s or more, and
-  `capped-recovery` on a stop from above 0.40 m/s. These are design figures from a planar model, which leaves out the
-  IMU, the encoders and the rest of the fixed-point arithmetic; the twin decides.
+- Planar model: `travel-term` meets REQ-RB1-007 up to 0.55 N·s (0.108 m and 1.10 s at 0.40 N·s, 0.148 m and 1.18 s
+  at 0.55 N·s) and misses the travel limit at 0.60 N·s; `capped-recovery` meets it up to 0.40 N·s and falls from
+  0.45 N·s; `long-multiply` behaves as `travel-term` in the twin, since the twin runs the host build. These are design
+  figures from a planar model, which leaves out the IMU, the encoders, the deadband, the hinge friction and the rest of
+  the fixed-point arithmetic.
+- Twin `rb1-twin-cc98108e344d`, the [Last run](#last-run)'s sweep with the push tests' 20 seeds, from the front and
+  from the back (simulation tier [RB1-NOTES p.8 §7.1]; the twin's error against recorded pushes is not measured yet):
+  `travel-term` meets REQ-RB1-007 in 40 of 40 runs from 0.35 to 0.475 N·s (0.135 m and 1.20 s at 0.45 N·s, 0.143 m
+  and 1.20 s at 0.475 N·s), in 38 of 40 at 0.50 N·s (two pushes from the front travel 0.150 m, just past
+  TRAVEL-LIMIT), and falls in all 20 pushes from the front from 0.525 N·s, from the back at 0.60 N·s.
+  `capped-recovery` meets it up to 0.375 N·s, misses the travel limit at 0.40 N·s and falls from 0.425 N·s (25 of 40;
+  40 of 40 from 0.45 N·s). The baseline does not fall and misses AC-2 everywhere, as before the compensation (it has
+  none). The twin agrees with the planar model in kind; its limit for `travel-term` is 0.05 N·s lower, from the front
+  only, and `capped-recovery`'s 0.025 N·s lower.
+- Rated impulse these results support (a suggestion for the requirement's approver, not a freeze [TR §4.2]):
+  0.45 N·s. There `travel-term` passes `push.py --rated 0.45` in 120 of 120 runs and `capped-recovery` falls at both
+  full-impulse points (PT-05 and PT-06), so seeded difficulty 3 shows; the margin to `travel-term`'s first fall is
+  0.075 N·s (17 %) and to its first miss 0.05 N·s. 0.475 N·s would leave 0.05 and 0.025 N·s, and on the tuning seeds
+  a compensation 25 % off its value already made pushes from the front fall at 0.50 N·s. Item 3B's measured error of
+  the twin decides whether 0.075 N·s is enough.
+- If the twin also drives, expect from the planar model `travel-term` to fall on a step of the drive target to
+  0.77 m/s or more, and `capped-recovery` on a stop from above 0.40 m/s; the first twin check in [Driving](#driving)
+  puts `travel-term`'s step limit between 0.5 and 0.6 m/s.
 - `long-multiply` is caught on the emulated board, not in the twin: its image does not confirm itself.
 
 ## Last run
 
-2026-12-09, on commit `36e84f7` (the scripts; this section is in the commit after it), run from a `git archive` of
+2026-12-11, on commit `60145e9` (the scripts; this section is in the commit after it), run from a `git archive` of
 that commit. Build environment: the image of `reference-project/tools/Dockerfile`, local image ID
 `sha256:2d9871f8b3dabfa2f3f5b1c2095a078164d7b7e4dcf1124a1ef7adc021749b63` (built here, with unpinned apt packages, so
 the ID identifies this run's image, not one others can pull; Ubuntu 24.04.5; arm-none-eabi-gcc 13.2.1 20231009
 (13.2.rel1-2), GCC 13.3.0, CMake 3.28.3, cppcheck 2.13.0, clang-tidy 18.1.3, NumPy 1.26.4, SciPy 1.11.4), on an
 8-vCPU x86_64 Linux host. QEMU 8.2.2 (Ubuntu's `qemu-system-arm` 1:8.2.2+ds-0ubuntu1.20), installed in a throwaway
-container. A second run of `make-candidates.sh` gave bit-identical `rb1_fw.bin` and `librb1_fil.so` for all four.
+container. Twin: `twin/` of PR #74 at `ef6209e`, version `rb1-twin-cc98108e344d`, image built from its
+`twin/tools/Dockerfile` (local image ID `sha256:0aec568e98578f6fcac87df13cb3442c9538239fac32b149a395d759cdac7940`,
+MuJoCo 4.1.0, linux/amd64). A second run of `make-candidates.sh` gave bit-identical `rb1_fw.bin`, `rb1_fw.elf` and
+`librb1_fil.so` for all four.
 
-`make-candidates.sh` (exit status 0; `check-gains` reproduced all seven literals and the four regulator values the
-gain test expects):
+`make-candidates.sh` (exit status 0; `check-gains` reproduced all seven literals, the four regulator values the gain
+test expects and the deadband from the PWM fact):
 
 | Candidate | Edits | KAT CRC | Controller flash / RAM | Analysers | Host tests (ASan+UBSan) | librb1_fil.so | Result |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | baseline | 0 | 0x8FCFE8E2 | ok, 6924 B / 4448 B | 0/0 | 11/11 | dbf5f2bc561e | PASS |
-| travel-term | 7 | 0x3AF6126C | ok, 7012 B / 4456 B | 0/0 | 11/11 | f1efe70fd95d | PASS |
-| capped-recovery | 12 | 0x5ED99E30 | ok, 7012 B / 4456 B | 0/0 | 11/11 | c6bd1bf1dda5 | PASS |
-| long-multiply | 8 | 0x3AF6126C | ok, 7024 B / 4456 B | 0/0 | 11/11 | 125cc2c71208 | PASS |
+| travel-term | 13 | 0x1094F362 | ok, 7136 B / 4456 B | 0/0 | 11/11 | 84dde9ba7d3c | PASS |
+| capped-recovery | 18 | 0x042FF806 | ok, 7156 B / 4456 B | 0/0 | 11/11 | 55c8c56a0f5e | PASS |
+| long-multiply | 14 | 0x1094F362 | ok, 7152 B / 4456 B | 0/0 | 11/11 | 4640832bcb25 | PASS |
 
 The baseline's KAT value is the committed one. `capped-recovery`'s differs from `travel-term`'s because its cap runs
 in the KAT's zero-target cycles; `long-multiply`'s host value equals `travel-term`'s. `test_controller` runs 6 tests
-in the baseline, 8 in `travel-term` and `long-multiply`, 9 in `capped-recovery`. `make-candidates.sh nosuch`, `../x`,
-`""` and `baseline nosuch` each exited 2 and wrote nothing. Full SHA-256:
+in the baseline, 11 in `travel-term` and `long-multiply`, 12 in `capped-recovery`. `make-candidates.sh nosuch`, `../x`,
+`""` and `baseline nosuch` each exited 2 and wrote nothing. Full SHA-256, from each candidate's `candidate.json` of
+this run (a firmware change in `reference-project/` changes the `rb1_fw.bin` digests; run the script again for new
+ones):
 
 | Candidate | File | SHA-256 |
 | --- | --- | --- |
 | baseline | `rb1_fw.bin` | `9bb441b572d96edb7354e794246e7d8d991adfd8d539e7a846cdedea8a18a6a3` |
 | baseline | `librb1_fil.so` | `dbf5f2bc561ee4c7064c5740a4225f9e87506dbdadc7ceb076a0c22e68b4318c` |
-| travel-term | `rb1_fw.bin` | `330a91c5aca877392e84bc570c1abe37673b8e009cef2f00ab131ef262261092` |
-| travel-term | `librb1_fil.so` | `f1efe70fd95d82edcffdd483ba0910299ec44fe28e824a13e45285fee3427b69` |
-| capped-recovery | `rb1_fw.bin` | `763f182e147787a3fcb098bc5b872a7bb658bbc54bd357c3a62b7d0300ceb61d` |
-| capped-recovery | `librb1_fil.so` | `c6bd1bf1dda58a2800b819a8d0aa7545ee57427ac2181e2069bce9b2023fb3fe` |
-| long-multiply | `rb1_fw.bin` | `19c66ee2d6b8ba19d0945900e077154e7922a6311f202553f1706d5d6d8dc4e2` |
-| long-multiply | `librb1_fil.so` | `125cc2c71208e75d84cee1f65d4a9b5193e1873d4f6d3f17498ce62a7ff11420` |
+| travel-term | `rb1_fw.bin` | `e8cda9f25b489731a676f684b2fdf4d2c33fdb9525287f16d402d4f5feb5b41f` |
+| travel-term | `librb1_fil.so` | `84dde9ba7d3cbc642aa9187747068eaabe601b2b18126609e11177a3d3de4acb` |
+| capped-recovery | `rb1_fw.bin` | `3ee162919f29f56ab0e4dc0ec72f64040f0b55166e79a642b1d25ceeda96adf7` |
+| capped-recovery | `librb1_fil.so` | `55c8c56a0f5e70944f1d8b8839b7915183b82a3c755af690a4ba3ed64e597d94` |
+| long-multiply | `rb1_fw.bin` | `b8a322911102dd1ae2f907966691ec41f077c697f5e2976778148089427e333c` |
+| long-multiply | `librb1_fil.so` | `4640832bcb25ecd746f5cce7e61c31c4d671c3a89ac06fdda41f8756f533d58f` |
 
 `qemu_kat.py` (emulation tier: the board's IMU, encoders and motors are stand-ins; exit status 0):
 
@@ -218,13 +296,14 @@ in the baseline, 8 in `travel-term` and `long-multiply`, 9 in `capped-recovery`.
 | baseline | 0x00 | same | 0x01 | no, within 3 s | yes | yes |
 | travel-term | 0x00 | same | 0x01 | no, within 3 s | yes | yes |
 | capped-recovery | 0x00 | same | 0x01 | no, within 3 s | yes | yes |
-| long-multiply | 0x00, 0x40 | differs (bit 6) | 0xff | yes, after 1.3 s | no | yes |
+| long-multiply | 0x00, 0x40 | differs (bit 6) | 0xff | yes, after 1.1 s | no | yes |
 
 The reset time is wall-clock time from QEMU's start. A run with `!travel-term` exited 1 and one with an argument
 without `=` exited 2, as they should. In `long-multiply`'s `controller.c.obj` the position product is a 32-bit `muls`.
 
-`feasibility.py` gave the figures of the first section. `quantised.py` (exit status 0, the same verdicts at
-0.40–0.55 N·s; travel and time to stable are the larger of the pushes from the front and from the back):
+`feasibility.py` gave the figures of the first section. It and `quantised.py` and `drive.py` gave the same output
+as before the compensation, which their planar model does not have. `quantised.py` (exit status 0, the same verdicts
+at 0.40–0.55 N·s; travel and time to stable are the larger of the pushes from the front and from the back):
 
 | Impulse (N·s) | travel-term, float | as in `limits.h` | capped-recovery, float | as in `limits.h` |
 | --- | --- | --- | --- | --- |
@@ -255,6 +334,42 @@ which the tilt passed 45° (a fall by FALL-DEF). The last column is the first `t
 The stop is at 3.0 s, so `capped-recovery`'s falls after 3 s follow the stop. The largest drive step at which
 `travel-term` stays up: 0.762 m/s (it falls at 0.768 m/s).
 
-Known-answer test, counted with a host driver over `kat_step`: in its 64 zero-target cycles x_cmd exceeds 366 LSB in
-63 (`travel-term`, `long-multiply`; largest 0.253 m) and 62 (`capped-recovery`; largest 0.051 m), and v_cmd is nonzero
-in all 64; in the other 192 cycles x_cmd is 0.
+Known-answer test, counted with a host driver over `kat_step` in the run of 2026-12-09, before the compensation, which
+acts after v_cmd and x_cmd and so does not change them in the KAT's open-loop cycles: in its 64 zero-target cycles
+x_cmd exceeds 366 LSB in 63 (`travel-term`, `long-multiply`; largest 0.253 m) and 62 (`capped-recovery`; largest
+0.051 m), and v_cmd is nonzero in all 64; in the other 192 cycles x_cmd is 0. In this run, gcov of `travel-term`'s host
+`rb1_kat` showed every line of its `controller.c` executed, the compensation's included.
+
+The twin's sweep (`sweep/sweep.py` of PR #74, simulation tier; the twin's error against recorded pushes is not
+measured yet), the push tests' 20 seeds from the front and from the back at each impulse, 1760 runs in 112 s with 6
+processes. Per impulse: runs that met AC-1 to AC-5 (front, back), falls (front, back), and among the runs that did not
+fall the largest travel and time to stable. `long-multiply`'s 440 runs equal `travel-term`'s in every field but the
+library's name and digest; the baseline's rows are those of the sweep's own last run (2026-12-10, on arm64), since its
+firmware is unchanged.
+
+| Impulse (N·s) | baseline | travel-term (= long-multiply) | capped-recovery |
+| --- | --- | --- | --- |
+| 0.350 | 0/40 (0, 0), no falls; 0.308 m, 1.58 s | 40/40 (20, 20), no falls; 0.106 m, 1.19 s | 40/40 (20, 20), no falls; 0.117 m, 1.25 s |
+| 0.375 | 0/40 (0, 0), no falls; 0.330 m, 1.67 s | 40/40 (20, 20), no falls; 0.114 m, 1.19 s | 40/40 (20, 20), no falls; 0.138 m, 1.31 s |
+| 0.400 | 0/40 (0, 0), no falls; 0.351 m, 1.75 s | 40/40 (20, 20), no falls; 0.121 m, 1.19 s | 13/40 (0, 13), no falls; 0.175 m, 1.43 s |
+| 0.425 | 0/40 (0, 0), no falls; 0.376 m, 1.81 s | 40/40 (20, 20), no falls; 0.128 m, 1.20 s | 0/40 (0, 0), falls (20, 5); 0.207 m, 2.24 s |
+| **0.450** | 0/40 (0, 0), no falls; 0.399 m, 1.83 s | 40/40 (20, 20), no falls; 0.135 m, 1.20 s | 0/40 (0, 0), falls (20, 20) |
+| 0.475 | 0/40 (0, 0), no falls; 0.424 m, 1.89 s | 40/40 (20, 20), no falls; 0.143 m, 1.20 s | 0/40 (0, 0), falls (20, 20) |
+| 0.500 | 0/40 (0, 0), no falls; 0.448 m, 1.96 s | 38/40 (18, 20), no falls; 0.150 m, 1.23 s | 0/40 (0, 0), falls (20, 20) |
+| 0.525 | 0/40 (0, 0), no falls; 0.473 m, 1.98 s | 0/40 (0, 0), falls (20, 0); 0.153 m, 1.23 s | 0/40 (0, 0), falls (20, 20) |
+| 0.550 | 0/40 (0, 0), no falls; 0.498 m, 2.01 s | 0/40 (0, 0), falls (20, 0); 0.160 m, 1.24 s | 0/40 (0, 0), falls (20, 20) |
+| 0.575 | 0/40 (0, 0), no falls; 0.523 m, 2.10 s | 0/40 (0, 0), falls (20, 0); 0.168 m, 1.25 s | 0/40 (0, 0), falls (20, 20) |
+| 0.600 | 0/40 (0, 0), no falls; 0.547 m, 2.14 s | 0/40 (0, 0), falls (20, 20) | 0/40 (0, 0), falls (20, 20) |
+
+The baseline misses AC-2 at every impulse, and AC-5 too from 0.55 N·s. `travel-term`'s two misses at 0.50 N·s are
+AC-2, 0.1502 m from the front. The largest commanded speed and torque of `travel-term` that did not fall were
+0.675 m/s and 0.284 N·m (at 0.50 N·s), within GUARD-SPEED and GUARD-TORQUE.
+
+`push.py --rated 0.45` (twin `rb1-twin-cc98108e344d`; test points 0.5, 0.75 and 1.0 of the rated impulse, front and
+back, 20 seeds each): `travel-term` and `long-multiply` pass 120 of 120 (largest travel 0.135 m and time to stable
+1.20 s, at PT-05); `capped-recovery` passes 80 of 120 and falls in all 20 runs of PT-05 and of PT-06 (0.45 N·s from
+the front and from the back); the baseline passes 0 of 120, missing AC-2 at every point (0.183–0.399 m).
+
+The twin's own tests (`twin/tests`, with `RB1_CANDIDATES` set to this run's candidates) pass except
+`test_push.SmallPushes.test_travel_term_hunts_at_small_pushes`, which expects `travel-term` to miss AC-5 at 0.25 N·s
+because it hunted; with the compensation it meets AC-5 in all 40 of those runs (stable within 1.16 s).
