@@ -53,9 +53,11 @@ X_CMD_LIMIT_M = 0.30
 RECOVERY_SPEED_M_S = 0.40
 # The actuator compensation of travel-term (and so of the candidates derived from it). The deadband is the PWM fact's:
 # at each of a PWM period's two switching edges the bridge drives nothing for the dead time, 2 x 1 us x 20 kHz = 4 % of
-# duty (check-gains derives it again from knowledge/facts/). The hinge friction is the stand characterisation's,
-# 0.0100 N*m per wheel (twin/README.md, "Wheel hinge friction"; no fact entry gives it). The two thresholds are design
-# choices: 1 % of duty, and 0.02 m/s, about half the encoder's 0.038 m/s step per cycle.
+# duty (check-gains derives it again from knowledge/facts/). The hinge friction, 0.0100 N*m per wheel, is the twin's
+# stand characterisation's (twin/README.md, "Wheel hinge friction"), synthetic data from item 3B's reference model; no
+# fact entry in knowledge/ gives it, so the agents cannot reach this design from knowledge/ alone. The two thresholds
+# are design choices: 1 % of duty, below which the deadband is added in proportion, and 0.02 m/s, about half the
+# encoder's 0.038 m/s step per cycle, below which the friction is added in proportion to the wheel's speed.
 DEADBAND_FRACTION = 0.04
 DEADBAND_MIN_FRACTION = 0.01
 WHEEL_FRICTION_N_M = 0.0100
@@ -195,9 +197,9 @@ COMP_LIMITS_TEXT = (
     f"#define DUTY_DEADBAND_MIN_Q15 {q15(DEADBAND_MIN_FRACTION)}    "
     "/* design choice: below 1 % of duty the deadband is added back in proportion */\n"
     f"#define WHEEL_FRICTION_Q16 {q16(WHEEL_FRICTION_N_M)}       "
-    "/* measured on the stand: 0.0100 N*m of Coulomb friction per wheel hinge */\n"
+    "/* from the stand characterisation (synthetic): 0.0100 N*m of Coulomb friction per wheel hinge */\n"
     f"#define FRICTION_SPEED_Q16 {q16(FRICTION_SPEED_M_S)}      "
-    "/* design choice: 0.02 m/s relative wheel speed, half an encoder step per cycle */\n"
+    "/* design choice: below 0.02 m/s relative wheel speed the friction is added in proportion */\n"
 )
 TO_DUTY = "static int16_t to_duty("
 FRICTION_FN = (
@@ -210,37 +212,40 @@ FRICTION_FN = (
     " * describing function), so near rest the loop gain drops below that limit, the motion grows until the effective\n"
     " * gain is back at the limit, and the robot holds a limit cycle of that amplitude: with the position term's "
     "gains,\n"
-    " * about 9 deg of tilt peak to peak, which never meets STABLE-DEF. Adding both back, the friction before the "
-    "guard\n"
-    " * and the deadband in to_duty, makes the actuator's gain close to 1 at every amplitude, as the regulator was\n"
-    " * designed for, so no amplitude is left at which a cycle can hold; what remains is the error of the two values.\n"
+    " * about 9 deg of tilt peak to peak, which never meets STABLE-DEF. The friction added before the guard and the\n"
+    " * deadband added in to_duty make most of both dead zones up. What is left: a duty below 0.8 % (0.0036 N*m at\n"
+    " * 7.4 V) still drives nothing, since to_duty adds the deadband only in proportion near zero; and the friction\n"
+    " * of a wheel that is held, or turns slower than FRICTION_SPEED_Q16, is made up only in proportion to its speed.\n"
+    " * So a smaller cycle remains. Both inverses are of the actuator model of the twin they were checked in (a fixed\n"
+    " * duty offset with the duty's sign, a Coulomb friction): an actuator that differs in kind (stiction above the\n"
+    " * Coulomb value, viscous friction, a deadband that follows the current's sign) is not tested; only the two\n"
+    " * values were varied.\n"
     " */\n"
     "\n"
-    "/* The friction torque to add for one wheel. The friction opposes the wheel's turning relative to the body "
-    "(v_rel,\n"
-    " * from the encoder), so it takes that sign once the wheel turns faster than FRICTION_SPEED_Q16. Slower, where "
-    "the\n"
-    " * encoder's 0.038 m/s steps give no reliable sign, the wheel is held or breaking away: it follows the torque "
-    "asked\n"
-    " * for, limited to that torque, so a small request is doubled instead of switching by 0.010 N*m every cycle. */\n"
-    "static q16_t friction_ff(q16_t torque, q16_t v_rel)\n"
+    "/* The friction torque to add for one wheel. The friction opposes the wheel's turning relative to the body\n"
+    " * (v_rel, the encoder's filtered speed): the whole WHEEL_FRICTION_Q16 with that sign from FRICTION_SPEED_Q16\n"
+    " * up, and in proportion to v_rel below it, so that the feed-forward is continuous through zero and adds nothing\n"
+    " * to a held wheel. It depends on the measured speed only, never on the torque asked for, so it does not feed\n"
+    " * the controller's own request back to itself (which, in the twin, reversed the duty almost every cycle at\n"
+    " * rest). */\n"
+    "static q16_t friction_ff(q16_t v_rel)\n"
     "{\n"
-    "    if (v_rel > FRICTION_SPEED_Q16) {\n"
+    "    if (v_rel >= FRICTION_SPEED_Q16) {\n"
     "        return WHEEL_FRICTION_Q16;\n"
     "    }\n"
-    "    if (v_rel < -FRICTION_SPEED_Q16) {\n"
+    "    if (v_rel <= -FRICTION_SPEED_Q16) {\n"
     "        return -WHEEL_FRICTION_Q16;\n"
     "    }\n"
-    "    uint8_t unused = 0;\n"
-    "    return fx_clamp(torque, WHEEL_FRICTION_Q16, &unused);\n"
+    "    return (q16_t)((int64_t)WHEEL_FRICTION_Q16 * v_rel / FRICTION_SPEED_Q16);\n"
     "}\n"
     "\n" + TO_DUTY
 )
 DUTY_Q15 = "    /* Q16.16 to Q1.15. */\n    d /= 2;\n"
 DEADBAND_INVERSE = DUTY_Q15 + (
-    "    /* The bridge's deadband added back (see above); in proportion below DUTY_DEADBAND_MIN_Q15, so that the "
-    "duty is\n"
-    "     * continuous through zero and noise near zero does not switch it by 4 % from one cycle to the next. */\n"
+    "    /* The bridge's deadband added back (see above); in proportion below DUTY_DEADBAND_MIN_Q15, so that the duty\n"
+    "     * is continuous through zero and noise near zero does not switch it by 4 % from one cycle to the next. The\n"
+    "     * offset takes the duty's sign, as the twin's bridge does; in a real bridge the sign of the motor's current\n"
+    "     * decides, and it differs from the duty's when the wheel brakes against its back-EMF. */\n"
     "    if (d > DUTY_DEADBAND_MIN_Q15) {\n"
     "        d += DUTY_DEADBAND_Q15;\n"
     "    } else if (d < -DUTY_DEADBAND_MIN_Q15) {\n"
@@ -256,7 +261,7 @@ WHEEL_TORQUE = (
 WHEEL_TORQUE_FRICTION = (
     "        const q16_t tq = fx_sat32((int64_t)ff + fx_mul_gain(c->wheel_cmd[w] - est->v_wheel[w], K_WHEEL_GAIN));\n"
     "        /* The hinge friction is added before the guard, so that the guard limits the motor's whole torque. */\n"
-    "        c->torque[w] = guard_torque(guard, fx_sat32((int64_t)tq + friction_ff(tq, est->v_enc[w])), flags);\n"
+    "        c->torque[w] = guard_torque(guard, fx_sat32((int64_t)tq + friction_ff(est->v_enc[w])), flags);\n"
 )
 HEADER_DUTY = " *      scaled by the battery voltage, from the motor's torque-speed line [RB1-NOTES p.3 §2.2].\n"
 HEADER_COMP = HEADER_DUTY + (
@@ -308,11 +313,17 @@ COMP_TESTS = (
     "    controller_step(&c, &e, &in, &g, &f);\n"
     "    const q16_t backward = c.torque[0];\n"
     "    TEST_ASSERT_EQUAL_INT32(2 * WHEEL_FRICTION_Q16, forward - backward);\n"
-    "    /* Held (no relative speed), the friction follows the request: braking, as when turning forward. */\n"
+    "    /* Held (no relative speed), the feed-forward adds nothing: the request alone, midway between the two. */\n"
     "    controller_reset(&c);\n"
     "    e.v_enc[0] = 0;\n"
     "    controller_step(&c, &e, &in, &g, &f);\n"
-    "    TEST_ASSERT_EQUAL_INT32(backward, c.torque[0]);\n"
+    "    const q16_t held = c.torque[0];\n"
+    "    TEST_ASSERT_EQUAL_INT32(backward + WHEEL_FRICTION_Q16, held);\n"
+    "    /* Turning forward at half FRICTION_SPEED_Q16: half the friction. */\n"
+    "    controller_reset(&c);\n"
+    "    e.v_enc[0] = FRICTION_SPEED_Q16 / 2;\n"
+    "    controller_step(&c, &e, &in, &g, &f);\n"
+    "    TEST_ASSERT_INT_WITHIN(1, held + WHEEL_FRICTION_Q16 / 2, c.torque[0]);\n"
     "}\n"
     "\n"
 )
@@ -324,9 +335,9 @@ RUN_COMP_TESTS = (
 COMPENSATION = [
     (LIMITS, MOTOR_GAIN_TEXT, MOTOR_GAIN_TEXT + COMP_LIMITS_TEXT,
      "actuator compensation constants: the PWM deadband (4 % of duty), its linear zone, the hinge friction "
-     "(0.0100 N*m) and the speed beyond which the friction takes the wheel's sign"),
+     "(0.0100 N*m) and the speed below which the friction is added in proportion to the wheel's speed"),
     (CTL_H, HEADER_DUTY, HEADER_COMP, "header comment: the actuator compensation"),
-    (CTL_C, TO_DUTY, FRICTION_FN, "friction_ff() and the describing-function reasoning for the compensation"),
+    (CTL_C, TO_DUTY, FRICTION_FN, "friction_ff(), from the wheel's speed only, and the reasoning for the compensation"),
     (CTL_C, DUTY_Q15, DEADBAND_INVERSE, "to_duty adds the bridge's deadband back, in proportion near zero"),
     (CTL_C, WHEEL_TORQUE, WHEEL_TORQUE_FRICTION,
      "each wheel's torque gets the friction feed-forward, before the guard"),
