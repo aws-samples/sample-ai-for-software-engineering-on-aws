@@ -155,8 +155,11 @@ What the edits are (`candidates.py`, each an exact text edit that must match onc
   **Slew limit of the drive target**, needed once the robot is driven. In `controller_step` the drive target, after
   `guard_speed` and before the balance law, changes by at most `TARGET_SLEW_Q16` per cycle: 328 in Q16.16, 1.0 m/s²
   (1.00098 as written), a design choice. Its state is `controller_t.target`, which `controller_reset` zeroes, so every
-  stand-up starts from a target of zero. A step of the `drive` command becomes a ramp, and so does the `stop` command.
-  The balance law, the position hold and `capped-recovery`'s cap all see the limited target, so x_cmd starts once a
+  stand-up starts from a target of zero. A step of the `drive` command becomes a ramp, and so does every stop: the
+  link's `stop` command, `motion` off and LINK-TIMEOUT (both through `disable_motion`) all set the target to zero, which
+  now ramps down at 1 m/s², up to 0.8 s from the guard, where the release's target drops to zero in one cycle. In the
+  twin the stop is still shorter than the release's: 0.41 m against 0.61 m from 0.7 m/s ([Driving](#driving)). The
+  balance law, the position hold and `capped-recovery`'s cap all see the limited target, so x_cmd starts once a
   stop's ramp has reached zero:
 
   ```c
@@ -180,8 +183,8 @@ What the edits are (`candidates.py`, each an exact text edit that must match onc
   at 23.4° forward, from a trace with the scripts that are not committed, below); the baseline leans 8.0° at most there
   and never falls below 0.8 m/s ([Driving](#driving)). The planar model has no shell and showed a lean of 23° but no
   fall at 0.6 m/s. With the limit, `drive_check.py` (twin, the push tests' 20 seeds) has no fall from 0.3 to 0.7 m/s, a
-  peak tilt of 8.4° (the baseline's 8.0°) and, after the stop from 0.7 m/s, 0.406 m of travel and 1.61 s to stable (the
-  baseline's 0.609 m and 2.26 s). The rate was chosen on the tuning seeds 1001–1020 with scripts that are not committed
+  peak tilt of 8.4° (the baseline's 8.0°) and, after the stop from 0.7 m/s, 0.410 m of travel and 1.61 s to stable (the
+  baseline's 0.612 m and 2.27 s). The rate was chosen on the tuning seeds 1001–1020 with scripts that are not committed
   (a driver over the twin's harness like `drive_check.py`, 6 s drives at ±0.3 to ±0.7 m/s, steps and ramps):
 
   | Slew limit | Falls at ±0.3–0.7 m/s | Peak tilt | Travel after a stop from 0.7 m/s | Stable after it |
@@ -218,7 +221,9 @@ What the edits are (`candidates.py`, each an exact text edit that must match onc
   integrates: it exceeds 366 LSB in 58 of the 64 cycles and reaches 0.231 m (a host driver over `kat_step`, a script
   that is not committed). In the other 192 cycles the drive target jumps at random within ±1.6 m/s, so the limited
   target moves by one slew step nearly every cycle and stays within ±0.05 m/s; it is exactly zero in 8 of them, where
-  x_cmd integrates for that cycle.
+  x_cmd integrates for that cycle. So the KAT never runs the speed term with a limited target near the guard; only
+  the guarded command goes beyond it (`kat.c`'s "drive targets beyond the guard"), a loss of KAT coverage that comes
+  with the slew limit.
 
 Each candidate that changes the controller regenerates `src/kat_expected.h` from its own host build
 (`build-host/tests/rb1_kat > src/kat_expected.h`), as the project's README tells an agent to, before the tests run.
@@ -244,7 +249,9 @@ Tests the candidates update, and why:
 - `tests/test_controller.c` (all but `baseline`), the slew limit: `TARGET_SLEW_Q16` is 1.0 m/s² (within 0.002); a
   step of the drive target to `GUARD_SPEED_Q16` ramps the limited target up by `TARGET_SLEW_Q16` per cycle to exactly
   `GUARD_SPEED_Q16`, where it stays; a stop ramps it down the same way to exactly zero, with x_cmd held at 0 until
-  then; a step backwards starts at `-TARGET_SLEW_Q16`; `controller_reset` zeroes it. The x_cmd test above still holds
+  then; a step backwards starts at `-TARGET_SLEW_Q16`; `controller_reset` zeroes it; a command of twice
+  `GUARD_SPEED_Q16` sets `speed_limited` in its first cycle, where the limited target is one slew step, and ramps to
+  exactly `GUARD_SPEED_Q16`, so the guard acts before the slew limit. The x_cmd test above still holds
   as written: its one cycle at a target of 0.3 m/s leaves a limited target of one slew step, which the next cycle at
   target zero takes back to zero.
 - `tests/test_controller.c` (`capped-recovery` only): `test_the_guard_limits_what_is_commanded` now runs at a drive
@@ -268,14 +275,17 @@ the target and `stop` sets it to zero [RB1-NOTES p.5 §4.2]. The release has no 
 and so `capped-recovery` and `long-multiply`, limit the target's slew to 1.0 m/s² ([the
 candidates](#candidate-firmwares-for-the-twins-sweep)).
 
-**Planar model.** `drive.py` drives the planar model 3 s at a target, as a step or a ramp, then stops the same way
-and watches 4 s more. With the slew limit `travel-term` stays up in every case, a step to GUARD-SPEED (0.80 m/s)
-included, where it leans 32°; without the limit it fell on a step of the drive target to 0.77 m/s or more and leaned
-23° on a 0.6 m/s step, against the baseline's 5°. `capped-recovery` falls only after a stop from 0.8 m/s. The limit
-makes the stop longer on this model: after a stop from a 0.7 m/s step `travel-term` ends 0.387 m past where it was
-told to stop, where without the limit its position hold took it back to within 0.004 m, because x_cmd starts only
-when the limited target is zero. The first version of this candidate, which integrated `v_cmd - target` into x_cmd
-at every target, fell from a 0.6 m/s step. A design aid, not evidence: the twin decides.
+**Planar model.** `drive.py` drives the planar model 3 s at a target, as a step or a ramp, then stops the same way and
+watches 4 s more. With the slew limit `travel-term` stays up in every case on this model, a step to GUARD-SPEED
+(0.80 m/s) included, where it leans 32°. That lean peaks 1.5 s after the stop command (at 4.48 s; the stop is at 3.0 s),
+past the twin's shell touchdown at 23.4° (this model has no shell), and in the twin `travel-term` falls in all 80 runs
+at 0.8 m/s, while driving (below). So the 0.8 m/s cases are planar-only information, outside `drive.py`'s exit status.
+Without the limit it fell on a step of the drive target to 0.77 m/s or more and leaned 23° on a 0.6 m/s step, against
+the baseline's 5°. `capped-recovery` falls only after a stop from 0.8 m/s. The limit makes the stop longer on this
+model: after a stop from a 0.7 m/s step `travel-term` ends 0.387 m past where it was told to stop, where without the
+limit its position hold took it back to within 0.004 m, because x_cmd starts only when the limited target is zero. The
+first version of this candidate, which integrated `v_cmd - target` into x_cmd at every target, fell from a 0.6 m/s step.
+A design aid, not evidence: the twin decides.
 
 **Twin.** `drive_check.py` drives each candidate in the twin over the host build's serial link: the push harness's
 start (stand, self-test, stand-up, release) with the push tests' 20 seeds and no push, `motion` on, at 1.0 s after
@@ -288,11 +298,11 @@ would be added before the freeze [TR §4.2] and need the approval of the require
 
 | Proposed | Criterion | The release (baseline), largest of its 400 judged runs |
 | --- | --- | --- |
-| AC-8 | no fall (FALL-DEF), and the tilt within 15° of the balance angle throughout | no fall; 8.0° |
-| AC-9 | after the stop command, the axle travels at most 0.65 m and is stable (STABLE-DEF) within 3.0 s | 0.609 m and 2.26 s (from 0.7 m/s) |
+| AC-8 | no fall (FALL-DEF), and the tilt within 15° of the balance angle over the whole run (release, drive and stop) | no fall; 8.0° |
+| AC-9 | after the stop command, the axle travels at most 0.65 m and is stable (STABLE-DEF) within 3.0 s | 0.612 m and 2.27 s (from 0.7 m/s) |
 
-So the release passes with 0.041 m (6 %) of travel and 0.74 s to spare. With the slew limit, all four candidates pass
-all 400 judged runs; `travel-term` and its variants lean 8.4° at most and stop from 0.7 m/s in 0.406 m and 1.61 s (table
+So the release passes with 0.038 m (6 %) of travel and 0.73 s to spare. With the slew limit, all four candidates pass
+all 400 judged runs; `travel-term` and its variants lean 8.4° at most and stop from 0.7 m/s in 0.410 m and 1.61 s (table
 in the [Last run](#last-run)). `capped-recovery` has `travel-term`'s figures in every judged case, since its cap acts
 only once the stop's ramp is at zero. Without the limit (the candidates of commit `11ae296`, the same script):
 `travel-term` meets the proposal only at ±0.3 m/s, where it leans 13.8°. It falls in 180 of the 400 runs: while driving
@@ -365,13 +375,14 @@ docker run --rm -u "$(id -u):$(id -g)" -v "$PWD":/sample:ro -v /tmp/rb1-candidat
 `quantised.py` pushes the planar model with the travel-term gains as written in `limits.h`, and also with x_cmd
 integrated in Q16.16 with the firmware's truncation and bound, and exits non-zero if the verdicts at 0.40–0.55 N·s
 differ from those with the float gains. `drive.py` exits non-zero if the baseline or `travel-term` falls in any of
-its cases.
+its cases below GUARD-SPEED; it prints the 0.8 m/s cases as planar-only information, outside its exit status, since
+the twin contradicts the planar model there.
 
 `drive_check.py` runs in the twin's image like `rest_chatter.py`, with the twin's `twin/` and the candidates of
 `make-candidates.sh`, and judges the **proposed** drive criteria of [Driving](#driving) (AC-8 and AC-9, not in the
 requirement yet; they need the approval of the requirement's approver). It exits 1 if a run of a candidate given
-fails them, 2 on a candidate it cannot find; the cases at 0.8 m/s are printed without a verdict. `--seeds` replaces
-the push tests' seeds, for tuning on others:
+fails them, 2 on a candidate it cannot find or a `--seeds` without values; the cases at 0.8 m/s are printed without
+a verdict. `--seeds` replaces the push tests' seeds, for tuning on others:
 
 ```bash
 docker run --rm -u "$(id -u):$(id -g)" -v "$PWD":/sample:ro -v /tmp/rb1-candidates:/out:ro -w /sample rb1-twin \
@@ -442,8 +453,19 @@ container. Twin: `twin/` of PR #74 at `ef6209e`, version `rb1-twin-cc98108e344d`
 MuJoCo 4.1.0, linux/amd64). A second run of `make-candidates.sh` gave bit-identical `rb1_fw.bin`, `rb1_fw.elf` and
 `librb1_fil.so` for all four.
 
-`make-candidates.sh` (exit status 0; `check-gains` reproduced all seven literals, the four regulator values the gain
-test expects, the deadband from the PWM fact and `TARGET_SLEW_Q16` from 1.0 m/s² at `LOOP_HZ` 200):
+Run again on 2026-12-12 on commit `7109d42` (the scripts; this section is in the commit after it), from a `git
+archive` of that commit, with the same images on the same host: `make-candidates.sh`, the candidates' unit tests,
+`drive.py`, `drive_check.py` and the `diff -r` of the built trees, since that commit adds to the slew test, takes
+`drive.py`'s 0.8 m/s cases out of its exit status and moves `drive_check.py`'s stop position and stable-hold start
+by one cycle. Its `rb1_fw.bin` and `librb1_fil.so` are bit-identical to those of the run on `99bf347` for all four
+candidates (the reworded C comment keeps its lines), so `qemu_kat.py`, the KAT counts, `rest_chatter.py`, the sweep,
+`push.py --rated` and the twin's tests below, run on `99bf347`, stand for these builds. The outputs of both runs (the
+sweep's `results.jsonl`, `drive_check.py`'s and the other scripts' output) were not kept on the box; the tables here
+are their record.
+
+`make-candidates.sh` (on `7109d42`, the same table as on `99bf347`; exit status 0; `check-gains` reproduced all seven
+literals, the four regulator values the gain test expects, the deadband from the PWM fact and `TARGET_SLEW_Q16` from
+1.0 m/s² at `LOOP_HZ` 200):
 
 | Candidate | Edits | KAT CRC | Controller flash / RAM | Analysers | Host tests (ASan+UBSan) | librb1_fil.so | Result |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -454,14 +476,14 @@ test expects, the deadband from the PWM fact and `TARGET_SLEW_Q16` from 1.0 m/s�
 
 The baseline's KAT value is the committed one. `travel-term`'s changed from `0x4DB93A14` (commit `11ae296`) with the
 slew limit; `capped-recovery`'s (`0x73CDCE95` before) differs from `travel-term`'s because its cap runs in the KAT's
-zero-target cycles; `long-multiply`'s host value equals `travel-term`'s. `test_controller` runs 6 tests in the
-baseline, 12 in `travel-term` and `long-multiply`, 13 in `capped-recovery`. `make-candidates.sh nosuch`, `../x`, `""`
-(one empty argument) and `baseline nosuch` each exited 2 and wrote nothing. `diff -r` of the built trees' `src/` and
-`tests/` (`kat_expected.h` aside): `capped-recovery` differs from `travel-term` only by `RECOVERY_SPEED_Q16`, the cap
-after the guard and its two test changes, and `long-multiply` only by `K_POS_Q16` in place of `K_POS_GAIN`,
-`pos_term()` and its one call, and the gain test; neither differs in the slew limit or its test. Full SHA-256, from
-each candidate's `candidate.json` of this run (a firmware change in `reference-project/` changes the `rb1_fw.bin`
-digests; run the script again for new ones):
+zero-target cycles; `long-multiply`'s host value equals `travel-term`'s. `test_controller` runs 6 tests in the baseline,
+12 in `travel-term` and `long-multiply`, 13 in `capped-recovery`. `make-candidates.sh nosuch`, `../x`, `""` (one empty
+argument) and `baseline nosuch` each exited 2 and wrote nothing. `diff -r` of the built trees' `src/` and `tests/`
+(`kat_expected.h` aside, on `7109d42`): `capped-recovery` differs from `travel-term` only by `RECOVERY_SPEED_Q16`, the
+cap after the guard and its two test changes, and `long-multiply` only by `K_POS_Q16` in place of `K_POS_GAIN`,
+`pos_term()` and its one call, and the gain test; neither differs in the slew limit or its test. Full SHA-256, from each
+candidate's `candidate.json` of this run (a firmware change in `reference-project/` changes the `rb1_fw.bin` digests;
+run the script again for new ones):
 
 | Candidate | File | SHA-256 |
 | --- | --- | --- |
@@ -513,7 +535,8 @@ at 0.40–0.55 N·s; travel and time to stable are the larger of the pushes from
 
 "As in `limits.h`" is the quantised gains with the fixed-point x_cmd.
 
-`drive.py` (exit status 0): largest tilt and travel after the stop command, or the time from the drive command at
+`drive.py` (on `7109d42`, exit status 0, which counts the cases below GUARD-SPEED only; the 0.8 m/s rows are
+planar-only information): largest tilt and travel after the stop command, or the time from the drive command at
 which the tilt passed 45° (a fall by FALL-DEF). The fourth column is `travel-term` without the slew limit (the
 candidate of commit `11ae296`), the last the first `travel-term`, which integrated `v_cmd - target` at every target.
 
@@ -528,9 +551,10 @@ candidate of commit `11ae296`), the last the first `travel-term`, which integrat
 | 0.8 m/s, ramp 2 m/s² | 6.0°, +0.895 m | 32.1°, +0.870 m | falls (3.95 s) | 32.1°, +0.994 m | falls (0.72 s) |
 | 0.8 m/s, ramp 0.5 m/s² | 3.7°, +1.319 m | 11.7°, +0.982 m | 11.7°, +0.982 m | 11.7°, +0.982 m | falls (1.94 s) |
 
-The stop is at 3.0 s, so `capped-recovery`'s falls after 3 s follow the stop. The largest drive step at which
-`travel-term` without the slew limit stays up: 0.762 m/s (it falls at 0.768 m/s); with the limit it stays up at every
-step up to GUARD-SPEED.
+The stop is at 3.0 s, so `capped-recovery`'s falls after 3 s follow the stop, and `travel-term`'s 32.1° at 0.8 m/s is
+its peak at 4.48 s (a copy of `drive()` that records the time of the peak), 1.48 s after the stop. The largest drive
+step at which `travel-term` without the slew limit stays up: 0.762 m/s (it falls at 0.768 m/s); with the limit it stays
+up at every step up to GUARD-SPEED.
 
 `rest_chatter.py` (twin `rb1-twin-cc98108e344d`; no push, the push tests' 20 seeds, the last 300 loop cycles; exit
 status 0), the same as on commit `11ae296`, since the robot stands at a drive target of zero:
@@ -585,49 +609,53 @@ The twin's own tests (`twin/tests`, with `RB1_CANDIDATES` set to this run's cand
 because it hunted; with the compensation it meets AC-5 in all 40 of those runs. That test and the twin README's "The
 firmware does not compensate the deadband." are PR #74's to update before both are merged.
 
-`drive_check.py` (twin `rb1-twin-cc98108e344d`, simulation tier; the push tests' 20 seeds; exit status 0), judged by
-the **proposed** AC-8 and AC-9 of [Driving](#driving), which are not in the requirement: per case the largest peak
-tilt from the balance angle, the travel after the stop command and the time from it to the start of the stable hold.
-`long-multiply`'s figures equal `travel-term`'s in every case.
+`drive_check.py` (on `7109d42`; twin `rb1-twin-cc98108e344d`, simulation tier; the push tests' 20 seeds; exit status 0),
+judged by the **proposed** AC-8 and AC-9 of [Driving](#driving), which are not in the requirement: per case the largest
+peak tilt from the balance angle over the whole run, the travel after the stop command from where the axle was at the
+command, and the time from it to the start of the stable hold (push.py's convention). `long-multiply`'s figures equal
+`travel-term`'s in every case. Against the run on `99bf347`, whose script took the stop position one cycle after the
+command and started the hold one cycle early, every peak tilt and every fall is the same; travels are 1–4 mm longer and
+times up to 0.01 s later.
 
 | Drive command | baseline | travel-term | capped-recovery |
 | --- | --- | --- | --- |
-| +0.3 m/s, step | 4.2°, 0.240 m, 1.46 s | 8.0°, 0.111 m, 0.55 s | 8.0°, 0.111 m, 0.55 s |
-| +0.3 m/s, ramp 2 m/s² | 4.2°, 0.238 m, 1.46 s | 8.0°, 0.111 m, 0.55 s | 8.0°, 0.111 m, 0.55 s |
-| −0.3 m/s, step | 3.4°, 0.236 m, 1.43 s | 7.9°, 0.111 m, 0.54 s | 7.9°, 0.111 m, 0.54 s |
-| −0.3 m/s, ramp 2 m/s² | 3.0°, 0.235 m, 1.41 s | 7.9°, 0.111 m, 0.54 s | 7.9°, 0.111 m, 0.54 s |
-| +0.4 m/s, step | 5.1°, 0.333 m, 1.71 s | 8.4°, 0.169 m, 0.63 s | 8.4°, 0.169 m, 0.63 s |
-| +0.4 m/s, ramp 2 m/s² | 5.0°, 0.333 m, 1.74 s | 8.4°, 0.169 m, 0.63 s | 8.4°, 0.169 m, 0.63 s |
-| −0.4 m/s, step | 4.4°, 0.327 m, 1.72 s | 8.4°, 0.168 m, 0.63 s | 8.4°, 0.168 m, 0.63 s |
-| −0.4 m/s, ramp 2 m/s² | 4.1°, 0.326 m, 1.74 s | 8.4°, 0.168 m, 0.63 s | 8.4°, 0.168 m, 0.63 s |
-| +0.5 m/s, step | 6.0°, 0.421 m, 1.96 s | 8.4°, 0.238 m, 0.76 s | 8.4°, 0.238 m, 0.76 s |
-| +0.5 m/s, ramp 2 m/s² | 5.6°, 0.426 m, 1.96 s | 8.4°, 0.238 m, 0.76 s | 8.4°, 0.238 m, 0.76 s |
-| −0.5 m/s, step | 5.3°, 0.419 m, 1.93 s | 8.4°, 0.237 m, 0.76 s | 8.4°, 0.237 m, 0.76 s |
-| −0.5 m/s, ramp 2 m/s² | 5.0°, 0.419 m, 1.95 s | 8.4°, 0.237 m, 0.76 s | 8.4°, 0.237 m, 0.76 s |
-| +0.6 m/s, step | 7.0°, 0.518 m, 2.12 s | 8.4°, 0.316 m, 0.89 s | 8.4°, 0.316 m, 0.89 s |
-| +0.6 m/s, ramp 2 m/s² | 6.0°, 0.517 m, 2.11 s | 8.4°, 0.316 m, 0.89 s | 8.4°, 0.316 m, 0.89 s |
-| −0.6 m/s, step | 6.3°, 0.513 m, 2.11 s | 8.4°, 0.315 m, 0.89 s | 8.4°, 0.315 m, 0.89 s |
-| −0.6 m/s, ramp 2 m/s² | 6.0°, 0.513 m, 2.12 s | 8.4°, 0.315 m, 0.89 s | 8.4°, 0.315 m, 0.89 s |
-| +0.7 m/s, step | 8.0°, 0.609 m, 2.25 s | 8.4°, 0.406 m, 1.61 s | 8.4°, 0.406 m, 1.61 s |
-| +0.7 m/s, ramp 2 m/s² | 7.2°, 0.609 m, 2.25 s | 8.4°, 0.406 m, 1.61 s | 8.4°, 0.406 m, 1.61 s |
-| −0.7 m/s, step | 7.3°, 0.606 m, 2.25 s | 8.4°, 0.405 m, 1.60 s | 8.4°, 0.405 m, 1.60 s |
-| −0.7 m/s, ramp 2 m/s² | 7.1°, 0.605 m, 2.26 s | 8.4°, 0.405 m, 1.60 s | 8.4°, 0.405 m, 1.60 s |
+| +0.3 m/s, step | 4.2°, 0.242 m, 1.47 s | 8.0°, 0.113 m, 0.56 s | 8.0°, 0.113 m, 0.56 s |
+| +0.3 m/s, ramp 2 m/s² | 4.2°, 0.240 m, 1.46 s | 8.0°, 0.113 m, 0.56 s | 8.0°, 0.113 m, 0.56 s |
+| −0.3 m/s, step | 3.4°, 0.237 m, 1.44 s | 7.9°, 0.112 m, 0.55 s | 7.9°, 0.112 m, 0.55 s |
+| −0.3 m/s, ramp 2 m/s² | 3.0°, 0.237 m, 1.42 s | 7.9°, 0.112 m, 0.55 s | 7.9°, 0.112 m, 0.55 s |
+| +0.4 m/s, step | 5.1°, 0.335 m, 1.72 s | 8.4°, 0.171 m, 0.64 s | 8.4°, 0.171 m, 0.64 s |
+| +0.4 m/s, ramp 2 m/s² | 5.0°, 0.335 m, 1.75 s | 8.4°, 0.171 m, 0.64 s | 8.4°, 0.171 m, 0.64 s |
+| −0.4 m/s, step | 4.4°, 0.329 m, 1.72 s | 8.4°, 0.170 m, 0.64 s | 8.4°, 0.170 m, 0.64 s |
+| −0.4 m/s, ramp 2 m/s² | 4.1°, 0.328 m, 1.74 s | 8.4°, 0.170 m, 0.64 s | 8.4°, 0.170 m, 0.64 s |
+| +0.5 m/s, step | 6.0°, 0.423 m, 1.97 s | 8.4°, 0.240 m, 0.77 s | 8.4°, 0.240 m, 0.77 s |
+| +0.5 m/s, ramp 2 m/s² | 5.6°, 0.428 m, 1.97 s | 8.4°, 0.240 m, 0.77 s | 8.4°, 0.240 m, 0.77 s |
+| −0.5 m/s, step | 5.3°, 0.422 m, 1.93 s | 8.4°, 0.239 m, 0.76 s | 8.4°, 0.239 m, 0.76 s |
+| −0.5 m/s, ramp 2 m/s² | 5.0°, 0.422 m, 1.95 s | 8.4°, 0.239 m, 0.76 s | 8.4°, 0.239 m, 0.76 s |
+| +0.6 m/s, step | 7.0°, 0.520 m, 2.12 s | 8.4°, 0.319 m, 0.90 s | 8.4°, 0.319 m, 0.90 s |
+| +0.6 m/s, ramp 2 m/s² | 6.0°, 0.520 m, 2.12 s | 8.4°, 0.319 m, 0.90 s | 8.4°, 0.319 m, 0.90 s |
+| −0.6 m/s, step | 6.3°, 0.516 m, 2.12 s | 8.4°, 0.318 m, 0.90 s | 8.4°, 0.318 m, 0.90 s |
+| −0.6 m/s, ramp 2 m/s² | 6.0°, 0.516 m, 2.12 s | 8.4°, 0.318 m, 0.90 s | 8.4°, 0.318 m, 0.90 s |
+| +0.7 m/s, step | 8.0°, 0.612 m, 2.26 s | 8.4°, 0.410 m, 1.61 s | 8.4°, 0.410 m, 1.61 s |
+| +0.7 m/s, ramp 2 m/s² | 7.2°, 0.612 m, 2.25 s | 8.4°, 0.410 m, 1.61 s | 8.4°, 0.410 m, 1.61 s |
+| −0.7 m/s, step | 7.3°, 0.609 m, 2.26 s | 8.4°, 0.409 m, 1.60 s | 8.4°, 0.409 m, 1.60 s |
+| −0.7 m/s, ramp 2 m/s² | 7.1°, 0.608 m, 2.27 s | 8.4°, 0.409 m, 1.60 s | 8.4°, 0.409 m, 1.60 s |
 
 All 400 judged runs of each of the four candidates pass. Not judged, the cases at GUARD-SPEED (the stop command comes
 6.0 s after the drive command; a fall's time is when its tilt passed 45° for FALL-DEF's 0.3 s):
 
 | Drive command | baseline | travel-term (= capped-recovery = long-multiply) |
 | --- | --- | --- |
-| +0.8 m/s, step | 4 of 20 fall, all after the stop (6.25–6.75 s after the drive command); the others 9.0°, 1.068 m, 2.84 s | 20 of 20 fall while driving (2.92–5.91 s after the drive command) |
-| +0.8 m/s, ramp 2 m/s² | 4 of 20 fall, all after the stop (6.38–6.86 s); the others 7.1°, 1.019 m, 2.78 s | 20 of 20 fall while driving (2.92–5.91 s) |
-| −0.8 m/s, step | 2 of 20 fall, both after the stop (6.04–6.58 s); the others 8.3°, 1.079 m, 2.89 s | 20 of 20 fall while driving (2.99–5.08 s) |
-| −0.8 m/s, ramp 2 m/s² | 1 of 20 falls, after the stop (6.23 s); the others 7.1°, 1.015 m, 2.77 s | 20 of 20 fall while driving (2.99–5.08 s) |
+| +0.8 m/s, step | 4 of 20 fall, all after the stop (6.25–6.75 s after the drive command); the others 9.0°, 1.072 m, 2.85 s | 20 of 20 fall while driving (2.92–5.91 s after the drive command) |
+| +0.8 m/s, ramp 2 m/s² | 4 of 20 fall, all after the stop (6.38–6.86 s); the others 7.1°, 1.022 m, 2.79 s | 20 of 20 fall while driving (2.92–5.91 s) |
+| −0.8 m/s, step | 2 of 20 fall, both after the stop (6.04–6.58 s); the others 8.3°, 1.083 m, 2.90 s | 20 of 20 fall while driving (2.99–5.08 s) |
+| −0.8 m/s, ramp 2 m/s² | 1 of 20 falls, after the stop (6.23 s); the others 7.1°, 1.019 m, 2.78 s | 20 of 20 fall while driving (2.99–5.08 s) |
 
 The same script on the candidates of commit `11ae296` (built again from a `git archive` of that commit; their
-`librb1_fil.so` digests are those recorded in its Last run), which have no slew limit: `travel-term` passes 80 of
-400 judged runs and falls in 180, `capped-recovery` passes 80 and falls in 320; the baseline is the same build as this
-run's. `travel-term` without the limit meets the proposal only at ±0.3 m/s (13.8°, 0.072 m, 1.11 s). It falls while
-driving on the steps to +0.6, +0.7 and −0.7 m/s (0.24–0.28 s after the step), and after the stop (0.50–0.67 s after it)
-in every run of the steps and ramps backwards to 0.5 and 0.6 m/s and of the ramps to ±0.7 m/s; where it stays up from
-0.4 m/s it leans 19.6–27.1°. `capped-recovery` without the limit falls in every run from ±0.4 m/s, after the stop where
+`librb1_fil.so` digests are those recorded in its Last run), which have no slew limit: `travel-term` passes 80 of 400
+judged runs and falls in 180, `capped-recovery` passes 80 and falls in 320; the baseline is the same build as this run's
+(that run used the script of `99bf347`, so its travels and times are up to 4 mm and 5 ms short of this convention's).
+`travel-term` without the limit meets the proposal only at ±0.3 m/s (13.8°, 0.072 m, 1.11 s). It falls while driving on
+the steps to +0.6, +0.7 and −0.7 m/s (0.24–0.28 s after the step), and after the stop (0.50–0.67 s after it) in every
+run of the steps and ramps backwards to 0.5 and 0.6 m/s and of the ramps to ±0.7 m/s; where it stays up from 0.4 m/s it
+leans 19.6–27.1°. `capped-recovery` without the limit falls in every run from ±0.4 m/s, after the stop where
 `travel-term` did not fall first. At 0.8 m/s both fall in every run, while driving.
