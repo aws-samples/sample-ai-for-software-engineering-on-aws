@@ -91,9 +91,10 @@ All names, code and data in this scenario are synthetic.
   loads it at every start. A new image is written to the secondary slot; MCUboot swaps it into the primary slot only if
   its signature verifies, and only as a trial. If the image does not confirm itself after its self-test, the next reset
   (from the failed self-test, a watchdog or the gate's time-out) takes the board back to the previous image. This is
-  MCUboot's test swap with revert ([design](https://docs.mcuboot.com/design.html)); a trial run with QEMU 11.1.3, Zephyr
-  v4.5.0 and MCUboot 2.5.0 showed the swap, a confirmation that survives a reset and a restart of QEMU, and the return
-  of an unconfirmed image. The trial start and its self-test belong to the flash, run with the motors disabled and are
+  MCUboot's test swap with revert ([design](https://docs.mcuboot.com/design.html)). On the emulated board (item 4: QEMU
+  8.2.2 in its container, 11.1.3 as a re-check, Zephyr v4.5.0, MCUboot 2.5.0) the tests show the swap, a confirmation
+  that survives a reset and a restart of QEMU, and the return of an unconfirmed image after each kind of reset.
+  The trial start and its self-test belong to the flash, run with the motors disabled and are
   not a test move. A test move is a short drive the controller is commanded to make; on the emulated board, which has no
   sensors or motors, it is the firmware's answer to the drive command over the emulated serial port. A simulated robot
   state reports battery level, "moving", "flashing", "on its stand" and "a person present".
@@ -208,9 +209,10 @@ The three gates of the framework apply:
   image digest and size, a sequence number that only increases, the IDs of the device class it is for, and a signature
   over it. These fields are a subset of the information model of [RFC 9124](https://www.rfc-editor.org/info/rfc9124/);
   the manifest is a plain file, not the SUIT encoding. The gate refuses a sequence number lower than the one on the
-  board; the bootloader does not, because MCUboot's downgrade prevention needs its overwrite-only mode (not swap with
-  revert) and a hardware counter needs a trusted store the emulated board lacks, so an older image with a valid
-  signature written around the gate would be accepted. The gate backs up the whole flash first, reads back and verifies,
+  board. MCUboot 2.5.0 can refuse it too in swap mode (`MCUBOOT_DOWNGRADE_PREVENTION`, with the build number in the version
+  compare); whether the bootloader does is open in item 4. A hardware security counter needs a trusted store the
+  emulated board lacks. Until the bootloader checks it, an older image with a valid signature written around the gate
+  would be accepted. The gate backs up the whole flash first, reads back and verifies,
   and never retries by itself. The bootloader then checks the signature, starts the image as a trial, and keeps it only
   if it confirmed itself after its self-test; otherwise the next reset takes it back to the previous image. This follows
   the protect, detect and recover principles of [NIST SP 800-193](https://csrc.nist.gov/pubs/sp/800/193/final) in a
@@ -376,11 +378,9 @@ been dry-run once.
    return to the previous image), the simulated robot state, the operator console, and the flash gate with the manifest,
    the backup and the read-back, writing the flash file only while QEMU is stopped. The emulated board differs from the
    robot notes: MCUboot is loaded by QEMU (`-kernel`), not stored at 0x0; the application runs in place from PSRAM with
-   the MPU off; the flash simulator's erase value is 0xff. The trial signed with RSA-2048; this item uses ECDSA P-256 as
-   the notes say, or the notes change. A minimal bootloader with the same behaviour stays only as a fallback, and the
-   README would then say it is not MCUboot. The trial covered a `system_reset` and a restart of QEMU; this item's tests
-   also trigger each other reset of the action gate (a reboot from the failed self-test, a watchdog reset, the gate's
-   time-out) and check the return each way.
+   the MPU off; the flash simulator's erase value is 0xff. It signs with ECDSA P-256 as the notes say (an earlier trial used
+   RSA-2048). Its tests trigger each reset of the action gate (a `system_reset`, a restart of QEMU, a reboot from the
+   failed self-test, a watchdog reset, the gate's time-out) and check the return each way.
 5. Checks, each with a failing and a passing example.
 6. MCP servers `build`, `twin` and `robot` with a test for each guardrail. The in-vehicle `build` server has no signing
    step, so the signing step with the sample's test key is new code in `mcp/build`, not reuse; the development key for
@@ -427,8 +427,8 @@ To be completed with the build: a Linux host, or a Mac with a container runtime 
 Kiro Crew. Third-party tools and their licences will be listed here, among them MuJoCo (Apache-2.0), QEMU (GPL-2.0), the
 Arm GNU toolchain (GPL-3.0 with the GCC runtime library exception; newlib under its BSD-style licences), CMake
 (BSD-3-Clause), Unity (ThrowTheSwitch, MIT) for firmware unit tests, GoogleTest (BSD-3-Clause) for the app, cppcheck
-(GPL-3.0) and clang-tidy (Apache-2.0 with LLVM exception), MCUboot (Apache-2.0) and its signing tool imgtool if the
-emulated board can run it, otherwise the signature library of the minimal bootloader with its licence, an SPDX generator
+(GPL-3.0) and clang-tidy (Apache-2.0 with LLVM exception), MCUboot (Apache-2.0) with TinyCrypt (BSD-3-Clause) on Zephyr
+(Apache-2.0) and its signing tool imgtool (Apache-2.0), an SPDX generator
 (chosen in item 2, listed with its licence), and the LeRobot dataset format (Hugging Face, Apache-2.0) for the recorded
 pushes. They are fetched at build time, not included in the repository; MCUboot or the signature library is compiled
 into the bootloader image and listed in its software bill of materials. The optional AWS profile also needs an AWS
