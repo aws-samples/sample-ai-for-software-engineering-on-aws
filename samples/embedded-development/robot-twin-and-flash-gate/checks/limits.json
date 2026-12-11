@@ -1,0 +1,80 @@
+{
+  "_comment": "Limits the checks apply. Each value cites its source in the knowledge; checks/test verifies that the source states it. No command-line option or environment variable changes them.",
+  "controller_compiler": {
+    "value": "arm-none-eabi-gcc",
+    "source": "[TR §2.1] Controller build: `arm-none-eabi-gcc`"
+  },
+  "controller_flags": {
+    "value": [
+      "-mcpu=cortex-m3",
+      "-mthumb",
+      "-Os",
+      "-Wall",
+      "-Wextra",
+      "-Werror",
+      "-ffunction-sections",
+      "-fdata-sections"
+    ],
+    "source": "[TR §2.1] with `-mcpu=cortex-m3 -mthumb -Os -Wall -Wextra -Werror -ffunction-sections -fdata-sections`"
+  },
+  "host_flags": {
+    "value": [
+      "-Wall",
+      "-Wextra",
+      "-Werror",
+      "-O2"
+    ],
+    "source": "[TR §2.2] the host compiler with `-Wall -Wextra -Werror -O2`"
+  },
+  "host_sanitizers": {
+    "value": "address,undefined",
+    "source": "[TR §2.2] for the unit tests also `-fsanitize=address,undefined`"
+  },
+  "c_standard": {
+    "value": "c11",
+    "source": "[TR §1.1] C11. No compiler extensions in product code outside the hardware abstraction layer (HAL)."
+  },
+  "hal_dirs": {
+    "value": [
+      "src/hal/"
+    ],
+    "source": "[TR §1.5] Everything that touches a register goes through the HAL, in `src/hal/`"
+  },
+  "cppcheck_version": {
+    "value": "2.13",
+    "source": "[TR §2.4] cppcheck 2.13"
+  },
+  "cppcheck_options": {
+    "value": [
+      "--std=c11",
+      "--enable=warning,style,performance,portability",
+      "--inline-suppr"
+    ],
+    "source": "[TR §2.4] `--std=c11 --enable=warning,style,performance,portability --inline-suppr`"
+  },
+  "clang_tidy_version": {
+    "value": "18",
+    "source": "[TR §2.4] clang-tidy 18"
+  },
+  "flash_bytes": {
+    "value": 188416,
+    "source": "[RB1-NOTES p.4 §3.5] The application image shall fit in 184 KiB of flash"
+  },
+  "ram_bytes": {
+    "value": 65536,
+    "source": "[RB1-NOTES p.4 §3.5] and 64 KiB of RAM, stack included"
+  },
+  "size_share_percent": {
+    "value": 90,
+    "source": "[TR §3.1] `checks/size.sh` enforces 90 % of each"
+  },
+  "frozen_files": {
+    "value": [
+      "requirement.md",
+      "tests/push-tests.yaml",
+      "facts/parameters.yaml",
+      "facts/rules.yaml"
+    ],
+    "source": "[REQ-RB1-007] The rated push impulse and the travel limit are frozen, with the push tests, before any code of this change is written"
+  }
+}
