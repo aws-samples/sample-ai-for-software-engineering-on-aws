@@ -92,7 +92,8 @@ def deriv(s, tq, force):
 
 
 def push(k, impulse, observe=4.0):
-    """A push from the front of this impulse; returns (fell, travel in m, time to stable in s or None)."""
+    """A push from the back (toward +x [RB1-NOTES p.7 §6.5]; the planar model is symmetric) of this impulse;
+    returns (fell, travel in m, time to stable in s or None)."""
     s = np.zeros(4)
     v_cmd = 0.0
     t_push, fall_t, held, stable = 0.2, 0.0, 0.0, None
@@ -133,7 +134,7 @@ def main():
                     ("FF_TORQUE_GAIN", r * MT / 2), ("K_WHEEL_GAIN", K_WHEEL)):
         mant, e = as_gain(v)
         print(f"{name:15s} GAIN({mant}, {e})  = {mant / 32768 * 2 ** e:.5f}")
-    print("\nplanar push check (front), the current firmware: no position term")
+    print("\nplanar push check (from the back), the current firmware: no position term")
     print("impulse N*s   fell   travel m   stable after s")
     for j in (0.20, 0.35, 0.45, 0.50, 0.60):
         fell, travel, stable = push(k, j)
