@@ -391,7 +391,8 @@ been dry-run once.
    app's flow is a findings batch (backlog triage, the work-item entry, the refactor plan, the log comparison after the
    bench) and its servers mode knows only `build` and `bench`. This scenario's flow (frozen requirement, twin, flash
    plan, trial start), the `twin` and `robot` servers, the motion switch and the tiered evidence page need changes to
-   the app. What both scenarios use is moved to one shared place when this item needs it, not before.
+   the app. This scenario gets its own app, started from a copy of the in-vehicle one; each scenario keeps its own
+   copy of what both use, and the in-vehicle app is not changed.
 8. The evidence page generator; rehearsal guide and scorecard; one dry run with the time and credits it used.
 9. Optional model-based profile: the Simulink model of the balance controller and actuator guard with the RB-1 plant
    model, the generated code, the recorded MIL inputs and outputs, the SIL and PIL runs (PIL on item 4's emulated
@@ -414,6 +415,8 @@ names, code, data or identifying details; no credentials or account identifiers;
 | `reference-project/` | Controller firmware with its hardware abstraction layer, the main computer's app and update client |
 | `twin/` | MuJoCo model, firmware-in-the-loop harness, the recorded pushes (LeRobot format), the simple simulator and the rewritten controller |
 | `bench/` | Emulated board setup, simulated robot state, operator console, flash gate |
+| `app/` | This scenario's Kiro Crew app: orchestrator, board and scorecard |
+| `setup.sh`, `cleanup.sh` | Build the containers and the emulated board and install the Kiro Crew app; remove what setup recorded |
 | `cloud/` | The optional AWS profile |
 | `evidence/` | Evidence page generator |
 | `rehearsal/` | One-day guide and scorecard; `seed-checks/`, answer keys for facilitators only |
