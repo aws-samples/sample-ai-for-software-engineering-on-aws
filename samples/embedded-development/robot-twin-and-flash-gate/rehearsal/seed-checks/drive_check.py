@@ -10,7 +10,8 @@ until then they are this script's design choices, set from the release (baseline
 
   AC-8 (driving): from standstill, driven at 0.3 to 0.7 m/s forwards and backwards, as a step of the drive target
        and as a ramp of 2 m/s^2, held DRIVE_S (6 s): no fall (FALL-DEF) and the tilt within MAX_TILT_DEG (15 deg)
-       of the balance angle throughout. The release leans at most about 8 deg.
+       of the balance angle over the whole run after the release (the release's transient, the drive and the
+       stop). The release leans at most about 8 deg.
   AC-9 (stopping): after the stop command, the axle travels at most MAX_STOP_TRAVEL_M (0.65 m) from where it was
        at the command, and is stable (STABLE-DEF: tilt within 3 deg, wheel speed below 0.05 m/s, held 0.5 s) with
        the hold starting within MAX_STABLE_S (3.0 s) of the command. The release stops from 0.7 m/s in about 0.6 m
@@ -152,9 +153,10 @@ def _run(job):
         # Twin.run gives the time FALL-DEF was met, at the last cycle of its hold; the fall began at the first.
         out["fall_after_drive_s"] = round(r["fall_t_s"] - (_twin.tests["fall"]["hold_s"] - dt) - T_DRIVE, 2)
         return out
+    # free[k] is the state at the end of free cycle k, (k + 1) cycles after the release, as in push.py.
     k_stop = round((T_DRIVE + DRIVE_S) / dt)  # the row of the cycle in which the stop command was sent
-    tilt = [abs(float(x[ti]) - beta) for x in free]
-    x_stop = float(free[k_stop][xi])
+    tilt = [abs(float(x[ti]) - beta) for x in free]  # the whole run after the release: release, drive and stop
+    x_stop = float(free[k_stop - 1][xi])  # where the axle was at the stop command, as push.py's x_push
     after = free[k_stop:]
     out["tilt_peak_deg"] = max(tilt)
     out["stop_travel_m"] = max(abs(float(x[xi]) - x_stop) for x in after)
@@ -163,7 +165,9 @@ def _run(job):
         if abs(float(x[ti]) - beta) < stable["deg"] and max(abs(float(x[vli])), abs(float(x[vri]))) < stable["m_s"]:
             held += 1
             if held == n_hold:
-                start = (i - n_hold + 1) * dt
+                # The hold's first row is after[i - n_hold + 1], (i - n_hold + 2) cycles after the stop command:
+                # push.py's (k + 1)-based convention.
+                start = (i - n_hold + 2) * dt
                 break
         else:
             held = 0
@@ -206,7 +210,7 @@ def main(argv=None):
     ap.add_argument("--candidates", required=True, help="the $OUT directory of make-candidates.sh")
     ap.add_argument("--names", nargs="*", default=NAMES)
     ap.add_argument("--sample", help="the sample directory with twin/ (default: the one this file is in)")
-    ap.add_argument("--seeds", type=int, nargs="*", help="these seeds instead of the push tests' own")
+    ap.add_argument("--seeds", type=int, nargs="+", help="these seeds instead of the push tests' own")
     ap.add_argument("--jobs", type=int, default=mp.cpu_count())
     a = ap.parse_args(argv)
     a.sample = a.sample or str(pathlib.Path(__file__).resolve().parents[2])
@@ -231,8 +235,9 @@ def main(argv=None):
             results[name] = pool.map(_run, jobs)
     at = lambda name, c: [r for r in results[name] if (r["speed"], r["ramp"]) == c]  # noqa: E731
     head = "| Drive command | " + " | ".join(a.names) + " |\n| --- |" + " --- |" * len(a.names)
-    print("\nJudged: largest peak tilt from the balance angle, travel after the stop command and time from it to the "
-          f"start of the stable hold, over {len(seeds)} seeds; a failing run is counted in brackets\n")
+    print("\nJudged: largest peak tilt from the balance angle over the whole run, travel after the stop command and "
+          f"time from it to the start of the stable hold, over {len(seeds)} seeds; a failing run is counted in "
+          "brackets\n")
     print(head)
     for c in judged:
         print(f"| {case_name(*c)} | " + " | ".join(cell(at(n, c)) for n in a.names) + " |")

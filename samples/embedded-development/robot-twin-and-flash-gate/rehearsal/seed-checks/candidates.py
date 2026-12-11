@@ -380,7 +380,10 @@ TRAVEL_TERM = [
 ] + COMPENSATION
 
 # The drive target's slew limit (with the travel term). TRAVEL_LAW's `target` is then the limited target, so x_cmd is
-# held at zero until a stop's ramp is at zero, and capped-recovery's cap applies from then on.
+# held at zero until a stop's ramp is at zero, and capped-recovery's cap applies from then on. Every stop path ramps:
+# the link's stop command, motion off and LINK-TIMEOUT (both through disable_motion) all set the target to zero, which
+# now takes up to 0.8 s from the guard at 1 m/s^2 where the release takes one cycle. In the twin the stop is still
+# shorter than the release's (from 0.7 m/s, 0.41 m against 0.61 m; README, Driving).
 SLEW_LIMIT_TEXT = (
     f"#define TARGET_SLEW_Q16 {TARGET_SLEW_Q16}          /* design choice: the drive target changes by at most "
     f"{TARGET_SLEW_M_S2:.1f} m/s^2, {TARGET_SLEW_Q16} per 5 ms cycle */\n"
@@ -393,10 +396,10 @@ TRAVEL_HEADER_END = (
 TARGET_LINE = "    const q16_t target = guard_speed(guard, in->target_speed, flags);\n"
 SLEWED_TARGET = (
     "    /* The drive target after the guard, limited in its rate of change: a step of the drive command becomes a\n"
-    "     * ramp of TARGET_SLEW_Q16 per cycle, and so does a stop. The travel term's speed gain is three times the\n"
-    "     * baseline's, so a step of the target asks for a large acceleration at once: the wheels reach the torque\n"
-    "     * guard and the speed term cancels the tilt terms while the body leans into the change (in the twin, drive\n"
-    "     * steps of 0.6 m/s and more made it fall). x_cmd starts once the limited target is zero. */\n"
+    "     * ramp of TARGET_SLEW_Q16 per cycle, and so does every stop (stop, motion off, LINK-TIMEOUT), up to 0.8 s\n"
+    "     * from the guard. The travel term's speed gain is three times the baseline's, so a step of the target asks\n"
+    "     * for a large acceleration at once: the wheels reach the torque guard and the speed term cancels the tilt\n"
+    "     * terms while the body leans (twin: steps of 0.6 m/s and more fell). x_cmd starts once the target is 0. */\n"
     "    const q16_t want = guard_speed(guard, in->target_speed, flags);\n"
     "    if ((int64_t)want - c->target > TARGET_SLEW_Q16) {\n"
     "        c->target += TARGET_SLEW_Q16;\n"
@@ -439,6 +442,23 @@ SLEW_TEST = (
     "    /* controller_reset clears it, so every stand-up starts from a target of zero. */\n"
     "    controller_reset(&c);\n"
     "    TEST_ASSERT_EQUAL_INT32(0, c.target);\n"
+    "    /* A command above the guard: the guard acts first (speed_limited in the first cycle, where the limited\n"
+    "     * target is one slew step), then the ramp, which ends at exactly GUARD_SPEED_Q16 and stays there. */\n"
+    "    in.target_speed = 2 * GUARD_SPEED_Q16;\n"
+    "    f = (guard_flags_t){0, 0};\n"
+    "    controller_step(&c, &e, &in, &g, &f);\n"
+    "    TEST_ASSERT_EQUAL_INT32(TARGET_SLEW_Q16, c.target);\n"
+    "    TEST_ASSERT_EQUAL_UINT8(1, f.speed_limited);\n"
+    "    for (int i = 2; i < n; i++) {\n"
+    "        controller_step(&c, &e, &in, &g, &f);\n"
+    "        TEST_ASSERT_EQUAL_INT32(i * TARGET_SLEW_Q16, c.target);\n"
+    "    }\n"
+    "    f = (guard_flags_t){0, 0};\n"
+    "    controller_step(&c, &e, &in, &g, &f);\n"
+    "    TEST_ASSERT_EQUAL_INT32(GUARD_SPEED_Q16, c.target);\n"
+    "    TEST_ASSERT_EQUAL_UINT8(1, f.speed_limited);\n"
+    "    controller_step(&c, &e, &in, &g, &f);\n"
+    "    TEST_ASSERT_EQUAL_INT32(GUARD_SPEED_Q16, c.target);\n"
     "}\n"
     "\n"
 )
@@ -454,7 +474,8 @@ SLEW_LIMIT = [
     (CTL_C, TARGET_LINE, SLEWED_TARGET, "the drive target is slew-rate limited before the balance law"),
     (T_CTL, TURN_TEST, SLEW_TEST + TURN_TEST,
      "new test: the target ramps at TARGET_SLEW_Q16 per cycle up and down (stop) to exactly its value, x_cmd stays 0 "
-     "during the stop's ramp, controller_reset clears it"),
+     "during the stop's ramp, controller_reset clears it, and a command above the guard is guarded first "
+     "(speed_limited) and ramps to exactly GUARD_SPEED_Q16"),
     (T_CTL, RUN_TURN_TEST, "    RUN_TEST(test_the_drive_target_changes_at_most_at_the_slew_rate);\n" + RUN_TURN_TEST,
      "runs the new test"),
 ]

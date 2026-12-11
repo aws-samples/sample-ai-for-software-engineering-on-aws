@@ -12,9 +12,11 @@ while the limited target is zero); and, for comparison, travel-term without the 
 11ae296) and the first travel-term design, which integrated v_cmd - target into x_cmd always. A fall is FALL-DEF
 (beyond 45 deg for 0.3 s); the table gives the time from the drive command at which the tilt passed 45 deg.
 
-A design aid like feasibility.py, not evidence: the twin decides (drive_check.py). Exits non-zero if the baseline
-falls in any case, or travel-term falls in a case of HANDLED (what the seed-checks README says the candidate
-handles).
+A design aid like feasibility.py, not evidence: the twin decides (drive_check.py). Exits non-zero if the baseline or
+travel-term falls in a case of HANDLED, the cases below GUARD-SPEED. The 0.8 m/s cases are printed as planar-only
+information, outside the exit status: there travel-term stays up on this model but leans 32 deg, the peak 1.5 s after
+the stop, past the twin's shell touchdown at 23.4 deg (this model has no shell), and in the twin it falls in every run
+at 0.8 m/s while driving.
 Run from anywhere: python3 rehearsal/seed-checks/drive.py
 """
 import math
@@ -32,10 +34,10 @@ DRIVE_S, OBSERVE_S = 3.0, 4.0
 X_LIMIT_M = cand.X_CMD_LIMIT_M
 # (drive target in m/s, ramp in m/s^2 or None for a step)
 CASES = ((0.3, None), (0.5, None), (0.6, None), (0.7, None), (0.8, None), (0.6, 2.0), (0.8, 2.0), (0.8, 0.5))
-# Every case: with the slew limit travel-term stays up on this model up to GUARD-SPEED (without it, it fell on a step
-# of 0.77 m/s or more).
-HANDLED = CASES
-HANDLED_TEXT = "every case"
+# The cases below GUARD-SPEED (without the slew limit travel-term fell on a step of 0.77 m/s or more). The 0.8 m/s
+# cases are planar-only information: the twin contradicts this model there (travel-term falls while driving).
+HANDLED = tuple(c for c in CASES if c[0] < bg.V_LIM - 1e-9)
+HANDLED_TEXT = "every case below GUARD-SPEED"
 
 
 def drive(k, speed, ramp, x_mode, cap=None, slew=None):
@@ -111,7 +113,7 @@ def main():
         for name, k, x_mode, cap, sl in designs:
             fell, text = drive(k, speed, ramp, x_mode, cap, sl)
             cells.append(text)
-            bad += fell and (name == "baseline" or (name == "travel-term" and (speed, ramp) in HANDLED))
+            bad += fell and name in ("baseline", "travel-term") and (speed, ramp) in HANDLED
         how = "step" if ramp is None else f"ramp {ramp:g} m/s^2"
         print(f"| {speed:.1f} m/s, {how} | " + " | ".join(cells) + " |")
     print()
@@ -119,8 +121,9 @@ def main():
         r = largest_step(k, x_mode, sl)
         print(f"{name}, largest step of the drive target it stays up at: " +
               ("every step up to GUARD-SPEED" if r is None else f"{r[0]:.3f} m/s (falls at {r[1]:.3f} m/s)"))
-    print(f"{'as expected' if bad == 0 else f'{bad} unexpected fall(s)'}: the baseline never falls; travel-term stays "
-          f"up in {HANDLED_TEXT}")
+    print(f"{'as expected' if bad == 0 else f'{bad} unexpected fall(s)'}: the baseline and travel-term stay up in "
+          f"{HANDLED_TEXT}; the {bg.V_LIM:g} m/s cases are planar-only information, not in the exit status (in the "
+          "twin travel-term falls there while driving)")
     return 1 if bad else 0
 
 
