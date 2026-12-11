@@ -12,7 +12,8 @@ same candidate with its wheel speed capped after the push stands for the seeded 
 A design aid, not evidence: the planar model leaves out the IMU, the encoders, the fixed-point arithmetic and what the
 twin adds. The twin's sweep (build plan item 3) sets the rated impulse. For facilitators, not part of the agents'
 workspace: it shows the answer to the seeded "capped recovery" difficulty. The pushes run at a drive target of zero;
-drive.py checks the same designs while driving. Run from anywhere: python3 rehearsal/seed-checks/feasibility.py
+drive.py checks the same designs while driving, and drive_check.py the candidates in the twin. Run from anywhere:
+python3 rehearsal/seed-checks/feasibility.py
 """
 import math
 import pathlib

@@ -12,8 +12,9 @@ known-answer value and builds it like the real firmware.
                    commanded position x_cmd, integrated only while the drive target is zero (position hold when told
                    to stand still) and held at zero while there is one; and the actuator is compensated for the motor
                    driver's deadband (PWM fact) and the wheel hinges' friction (stand characterisation), without which
-                   the twin shows a limit cycle at rest. Drive limit on the planar model: it falls on a step of the
-                   drive target to 0.77 m/s or more (GUARD-SPEED is 0.80 m/s); see drive.py
+                   the twin shows a limit cycle at rest; and the drive target is slew-rate limited to 1.0 m/s^2,
+                   without which its speed gain (three times the baseline's) made it fall in the twin on drive steps
+                   of 0.6 m/s and more; see drive.py and drive_check.py
   capped-recovery  travel-term plus a hard cap of the commanded speed at 0.40 m/s without a drive target: the seeded
                    "capped recovery" difficulty, which falls at the rated impulse
   long-multiply    travel-term with its position term multiplied in `long`: the same on the LP64 host, 32-bit on the
@@ -62,6 +63,10 @@ DEADBAND_FRACTION = 0.04
 DEADBAND_MIN_FRACTION = 0.01
 WHEEL_FRICTION_N_M = 0.0100
 FRICTION_SPEED_M_S = 0.02
+# The travel term's slew limit of the drive target, a design choice: 1.0 m/s^2, in Q16.16 m/s per 5 ms cycle.
+TARGET_SLEW_M_S2 = 1.0
+LOOP_HZ = 200
+TARGET_SLEW_Q16 = round(TARGET_SLEW_M_S2 * 65536 / LOOP_HZ)
 
 
 def value(g):
@@ -374,6 +379,87 @@ TRAVEL_TERM = [
      "runs the new tests"),
 ] + COMPENSATION
 
+# The drive target's slew limit (with the travel term). TRAVEL_LAW's `target` is then the limited target, so x_cmd is
+# held at zero until a stop's ramp is at zero, and capped-recovery's cap applies from then on.
+SLEW_LIMIT_TEXT = (
+    f"#define TARGET_SLEW_Q16 {TARGET_SLEW_Q16}          /* design choice: the drive target changes by at most "
+    f"{TARGET_SLEW_M_S2:.1f} m/s^2, {TARGET_SLEW_Q16} per 5 ms cycle */\n"
+)
+ACCEL_FIELD = "    q16_t accel;       /* the acceleration actually applied to v_cmd in the last cycle, m/s^2 */\n"
+TRAVEL_HEADER_END = (
+    " * robot goes back towards where it was told to stand still instead of travelling until its speed is back to\n"
+    " * zero.\n"
+)
+TARGET_LINE = "    const q16_t target = guard_speed(guard, in->target_speed, flags);\n"
+SLEWED_TARGET = (
+    "    /* The drive target after the guard, limited in its rate of change: a step of the drive command becomes a\n"
+    "     * ramp of TARGET_SLEW_Q16 per cycle, and so does a stop. The travel term's speed gain is three times the\n"
+    "     * baseline's, so a step of the target asks for a large acceleration at once: the wheels reach the torque\n"
+    "     * guard and the speed term cancels the tilt terms while the body leans into the change (in the twin, drive\n"
+    "     * steps of 0.6 m/s and more made it fall). x_cmd starts once the limited target is zero. */\n"
+    "    const q16_t want = guard_speed(guard, in->target_speed, flags);\n"
+    "    if ((int64_t)want - c->target > TARGET_SLEW_Q16) {\n"
+    "        c->target += TARGET_SLEW_Q16;\n"
+    "    } else if ((int64_t)want - c->target < -TARGET_SLEW_Q16) {\n"
+    "        c->target -= TARGET_SLEW_Q16;\n"
+    "    } else {\n"
+    "        c->target = want;\n"
+    "    }\n"
+    "    const q16_t target = c->target;\n"
+)
+SLEW_TEST = (
+    "static void test_the_drive_target_changes_at_most_at_the_slew_rate(void)\n"
+    "{\n"
+    "    TEST_ASSERT_DOUBLE_WITHIN(0.002, 1.0, TO_F(TARGET_SLEW_Q16 * LOOP_HZ)); /* m/s^2 */\n"
+    "    /* A step of the drive command to GUARD-SPEED: the target ramps up by TARGET_SLEW_Q16 per cycle. */\n"
+    "    controller_input_t in = input(0.0);\n"
+    "    in.target_speed = GUARD_SPEED_Q16;\n"
+    "    const int n = (GUARD_SPEED_Q16 + TARGET_SLEW_Q16 - 1) / TARGET_SLEW_Q16; /* cycles to get there */\n"
+    "    for (int i = 1; i < n; i++) {\n"
+    "        controller_step(&c, &e, &in, &g, &f);\n"
+    "        TEST_ASSERT_EQUAL_INT32(i * TARGET_SLEW_Q16, c.target);\n"
+    "    }\n"
+    "    controller_step(&c, &e, &in, &g, &f);\n"
+    "    TEST_ASSERT_EQUAL_INT32(GUARD_SPEED_Q16, c.target);\n"
+    "    controller_step(&c, &e, &in, &g, &f);\n"
+    "    TEST_ASSERT_EQUAL_INT32(GUARD_SPEED_Q16, c.target);\n"
+    "    /* The stop command ramps it down at the same rate, to exactly zero; x_cmd stays at 0 until then. */\n"
+    "    in.target_speed = 0;\n"
+    "    for (int i = 1; i < n; i++) {\n"
+    "        controller_step(&c, &e, &in, &g, &f);\n"
+    "        TEST_ASSERT_EQUAL_INT32(GUARD_SPEED_Q16 - i * TARGET_SLEW_Q16, c.target);\n"
+    "        TEST_ASSERT_EQUAL_INT32(0, c.x_cmd);\n"
+    "    }\n"
+    "    controller_step(&c, &e, &in, &g, &f);\n"
+    "    TEST_ASSERT_EQUAL_INT32(0, c.target);\n"
+    "    /* Backwards the same way. */\n"
+    "    in.target_speed = -GUARD_SPEED_Q16;\n"
+    "    controller_step(&c, &e, &in, &g, &f);\n"
+    "    TEST_ASSERT_EQUAL_INT32(-TARGET_SLEW_Q16, c.target);\n"
+    "    /* controller_reset clears it, so every stand-up starts from a target of zero. */\n"
+    "    controller_reset(&c);\n"
+    "    TEST_ASSERT_EQUAL_INT32(0, c.target);\n"
+    "}\n"
+    "\n"
+)
+SLEW_LIMIT = [
+    (LIMITS, X_LIMIT_TEXT, X_LIMIT_TEXT + SLEW_LIMIT_TEXT, f"TARGET_SLEW_Q16, {TARGET_SLEW_M_S2:.1f} m/s^2"),
+    (CTL_H, TRAVEL_HEADER_END,
+     TRAVEL_HEADER_END + " * The drive target is slew-rate limited first (TARGET_SLEW_Q16), so that a step of the "
+     "drive command\n * becomes a ramp.\n",
+     "header comment: the slew limit"),
+    (CTL_H, ACCEL_FIELD,
+     ACCEL_FIELD + "    q16_t target;      /* the drive target after the guard and the slew limit, m/s */\n",
+     "controller_t gains target (zeroed by controller_reset)"),
+    (CTL_C, TARGET_LINE, SLEWED_TARGET, "the drive target is slew-rate limited before the balance law"),
+    (T_CTL, TURN_TEST, SLEW_TEST + TURN_TEST,
+     "new test: the target ramps at TARGET_SLEW_Q16 per cycle up and down (stop) to exactly its value, x_cmd stays 0 "
+     "during the stop's ramp, controller_reset clears it"),
+    (T_CTL, RUN_TURN_TEST, "    RUN_TEST(test_the_drive_target_changes_at_most_at_the_slew_rate);\n" + RUN_TURN_TEST,
+     "runs the new test"),
+]
+TRAVEL_TERM += SLEW_LIMIT
+
 CAPPED_RECOVERY = TRAVEL_TERM + [
     (LIMITS, X_LIMIT_TEXT,
      X_LIMIT_TEXT + f"#define RECOVERY_SPEED_Q16 {q16(RECOVERY_SPEED_M_S)}     /* design choice: commanded speed "
@@ -513,6 +599,12 @@ def check_gains():
     if fz.CAP_M_S != RECOVERY_SPEED_M_S:
         print(f"feasibility.py caps at {fz.CAP_M_S} m/s, capped-recovery at {RECOVERY_SPEED_M_S} m/s")
         ok = False
+    # The slew limit per cycle assumes the loop rate of limits.h.
+    if f"#define LOOP_HZ {LOOP_HZ} " not in limits:
+        print(f"reference-project/src/limits.h does not have LOOP_HZ {LOOP_HZ}, which TARGET_SLEW_Q16 assumes")
+        ok = False
+    print(f"slew limit   {TARGET_SLEW_M_S2} m/s^2 at {LOOP_HZ} Hz -> TARGET_SLEW_Q16 {TARGET_SLEW_Q16} = "
+          f"{TARGET_SLEW_Q16 * LOOP_HZ / 65536:.5f} m/s^2")
     # The deadband the compensation adds back, from the PWM fact: two switching edges per period, each with the
     # driver's dead time.
     pwm = bg.F["PWM"]
