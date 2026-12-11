@@ -1,0 +1,5 @@
+# The twin's Python packages, pinned (checked on PyPI on 2026-12-09). mujoco-core is MuJoCo's headless distribution:
+# the simulation bindings without the viewer and renderers, depending only on numpy (MuJoCo 4.0.0 and later).
+mujoco-core==4.1.0
+numpy==2.5.5
+PyYAML==6.0.4
