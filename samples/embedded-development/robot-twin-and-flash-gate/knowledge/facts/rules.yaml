@@ -1,4 +1,4 @@
-# Rules and limits extracted from RB1-NOTES rev 1.0 and REQ-RB1-007. Synthetic, written for this sample.
+# Rules and limits extracted from RB1-NOTES rev 1.1 and REQ-RB1-007. Synthetic, written for this sample.
 # Every entry cites its page and section, or the requirement; tools/check_knowledge.py checks that its numbers are
 # there.
 facts:

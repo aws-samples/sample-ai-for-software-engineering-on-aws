@@ -5,12 +5,12 @@ RB-1 describes no real robot, supplier or product.
 
 | File | What it is | Cite as |
 | --- | --- | --- |
-| [`rb1-robot-notes.md`](rb1-robot-notes.md) and [`rb1-robot-notes.pdf`](rb1-robot-notes.pdf) | RB1-NOTES rev 1.0: mechanics, motors and IMU, the controller firmware, its serial interface, the flash layout and images, the safe operating conditions, the evidence tiers. 8 pages; the PDF has the same page breaks | `[RB1-NOTES p.4 §3.3]` |
+| [`rb1-robot-notes.md`](rb1-robot-notes.md) and [`rb1-robot-notes.pdf`](rb1-robot-notes.pdf) | RB1-NOTES rev 1.1: mechanics, motors and IMU, the controller firmware, its serial interface, the flash layout and images, the safe operating conditions, the evidence tiers. 8 pages; the PDF has the same page breaks | `[RB1-NOTES p.4 §3.3]` |
 | [`team-rules.md`](team-rules.md) | Firmware rules, both builds, resource limits, requirements and frozen tests, bounded repair, physical actions, definition of done | `[TR §4.2]` |
 | [`hazard-log.md`](hazard-log.md) | The hazards of a firmware change, each with its measure and the check or gate that verifies it | `HL-4` |
 | [`requirement.md`](requirement.md) | The change request REQ-RB1-007, a recovery limit in the actuator guard, with its acceptance criteria | `REQ-RB1-007 AC-2` |
 | [`tests/push-tests.yaml`](tests/push-tests.yaml) | The frozen push tests: points, seeds, pass thresholds, each pass threshold a fact entry | `PT-05` |
-| [`facts/`](facts/) | Fact entries extracted from RB1-NOTES and the requirement: 25 parameters (`parameters.yaml`) and 19 rules and limits (`rules.yaml`), each with its page and section | the entry's `source` |
+| [`facts/`](facts/) | Fact entries extracted from RB1-NOTES and the requirement: 26 parameters (`parameters.yaml`) and 19 rules and limits (`rules.yaml`), each with its page and section | the entry's `source` |
 
 Two values are *to be set*: the rated push impulse (`PUSH-RATED`) and the confirmation of the travel limit
 (`TRAVEL-LIMIT`). They are frozen, with the push tests, after the twin's sweep of build plan item 3 and before any

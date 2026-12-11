@@ -2,7 +2,7 @@
 
 | | |
 | --- | --- |
-| Document | RB1-NOTES, revision 1.0 |
+| Document | RB1-NOTES, revision 1.1 |
 | Product | RB-1, a two-wheeled self-balancing robot with a controller board and a main computer |
 | Status | Released; the rated push impulse (§6.5) is *to be set* after the twin's sweep |
 | Related | Team rules (TR), hazard log (HL), the change request REQ-RB1-007, the push tests `tests/push-tests.yaml` |
@@ -32,8 +32,9 @@ forward.
 | Revision | Change |
 | --- | --- |
 | 1.0 | First release |
+| 1.1 | §2.3: added the IMU’s output latency, 2 ms from its digital low-pass filter. Revision 1.0 gave none, so a twin built from these notes had no IMU delay. §6.5: defined which way a push from the front or the back acts |
 
-RB1-NOTES rev 1.0 · page 1 of 8
+RB1-NOTES rev 1.1 · page 1 of 8
 
 <!-- pagebreak -->
 
@@ -65,7 +66,7 @@ it.
 its wheels are off the floor. The controller reports `on_stand` (§4.3) from the tilt alone, which cannot tell the
 stand from a wall; whether the robot is on its stand for a flash (§6.1) is confirmed by a person.
 
-RB1-NOTES rev 1.0 · page 2 of 8
+RB1-NOTES rev 1.1 · page 2 of 8
 
 <!-- pagebreak -->
 
@@ -98,6 +99,7 @@ wheel turns in the direction that drives the robot forward.
 | Gyroscope range and scale | ±2000 °/s, 16.4 LSB per °/s |
 | Accelerometer range and scale | ±8 g, 4096 LSB per g |
 | Output data rate | 1,000 Hz |
+| Output latency | 2 ms: each output sample describes the motion about 2 ms before it is available (digital low-pass filter) |
 | Gyroscope noise density | 0.007 °/s/√Hz |
 | Gyroscope bias at power-on | within ±0.5 °/s |
 | Accelerometer noise density | 150 µg/√Hz |
@@ -105,7 +107,7 @@ wheel turns in the direction that drives the robot forward.
 **§2.4 Calibration.** The IMU's mounting offsets and the angle at which the body balances are measured for each robot
 and kept in its calibration data (§5.2). This document gives no values for them.
 
-RB1-NOTES rev 1.0 · page 3 of 8
+RB1-NOTES rev 1.1 · page 3 of 8
 
 <!-- pagebreak -->
 
@@ -135,7 +137,7 @@ It does not restart them until the robot has been on its stand and stood up agai
 **§3.5 Memory.** The application image shall fit in 184 KiB of flash and 64 KiB of RAM, stack included. The rest of
 its slot holds the image header, the TLV area and the image trailer (§5.3, §5.4).
 
-RB1-NOTES rev 1.0 · page 4 of 8
+RB1-NOTES rev 1.1 · page 4 of 8
 
 <!-- pagebreak -->
 
@@ -172,7 +174,7 @@ the target speed and turn rate to 0 and disables motion.
 | 0x05 | Last loop period | uint16 | µs |
 | 0x06 | Self-test result | uint8 | bit mask, 0 = all passed |
 
-RB1-NOTES rev 1.0 · page 5 of 8
+RB1-NOTES rev 1.1 · page 5 of 8
 
 <!-- pagebreak -->
 
@@ -214,7 +216,7 @@ disabled and checks their period against §3.1, checks that the guard limits of 
 disabled and that the calibration data is valid, and runs a known-answer test: the tilt estimate, the balance
 controller and the guard on fixed inputs must give the result their host build gives. It writes the result to register 0x06 and, if all pass, confirms the image.
 
-RB1-NOTES rev 1.0 · page 6 of 8
+RB1-NOTES rev 1.1 · page 6 of 8
 
 <!-- pagebreak -->
 
@@ -235,10 +237,11 @@ On a charger the reading stays at 100 %, so 100 % means "at the top of the scale
 
 **§6.5 Pushes.** RB-1 is meant to withstand a push on its body: an impulse up to the *rated push impulse* (*to be
 set*, between 0.35 and 0.60 N·s), applied horizontally 0.060 m above the body's centre of mass as a constant force
-over 50 ms, from the front or the back, without falling. "Falling" for this purpose is defined in the change request
-that uses it, not here.
+over 50 ms, from the front or the back, without falling. A push *from the front* is applied to the front of the body
+and acts toward the rear (−x, with x forward as in §2.3), so the top first leans back and the tilt goes negative; a push
+*from the back* acts toward +x. "Falling" for this purpose is defined in the change request that uses it, not here.
 
-RB1-NOTES rev 1.0 · page 7 of 8
+RB1-NOTES rev 1.1 · page 7 of 8
 
 <!-- pagebreak -->
 
@@ -256,4 +259,4 @@ RB1-NOTES rev 1.0 · page 7 of 8
 **§7.2 Reporting.** A result is never reported at a higher tier than the one it ran at. A twin result names the twin
 version and its measured error on the recorded pushes.
 
-RB1-NOTES rev 1.0 · page 8 of 8
+RB1-NOTES rev 1.1 · page 8 of 8
