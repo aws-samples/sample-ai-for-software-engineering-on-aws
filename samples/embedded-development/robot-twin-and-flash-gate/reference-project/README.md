@@ -112,8 +112,9 @@ adds [RB1-NOTES p.6 §5.1, §5.3]. On the emulated board flash offset 0 is the f
 
 ## What the current firmware does after a push
 
-`design/balance_gains.py` pushes a planar model of the same cascade from the front, with the guard and the motor
-line. It does not fall up to 0.60 N·s, but with no position term it travels until its speed is back to zero:
+`design/balance_gains.py` pushes a planar model of the same cascade from the back (the model is symmetric), with the
+guard and the motor line. It does not fall up to 0.60 N·s, but with no position term it travels until its speed is
+back to zero:
 
 | Impulse (N·s) | 0.20 | 0.35 | 0.45 | 0.50 | 0.60 |
 | --- | --- | --- | --- | --- | --- |
