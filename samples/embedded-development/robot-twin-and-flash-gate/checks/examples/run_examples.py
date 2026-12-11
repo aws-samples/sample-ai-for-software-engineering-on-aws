@@ -9,6 +9,8 @@ verdicts with the expected ones. Run in the build environment (reference-project
 Prints one line per run and exits 1 when a verdict differs from the expected one.
 """
 
+import hashlib
+import json
 import pathlib
 import re
 import shutil
@@ -17,6 +19,7 @@ import sys
 
 CHECKS = pathlib.Path(__file__).resolve().parent.parent
 PROJECT = CHECKS.parent / "reference-project"
+FIXTURES = pathlib.Path(__file__).resolve().parent / "fixtures"
 EXIT = {0: "PASS", 1: "FAIL", 2: "USAGE", 3: "BLOCKED"}
 
 
@@ -98,8 +101,44 @@ def a_big_ram_buffer(p):
     edit(startup, "    hal_init();", "    rb1_ram_pad[0] = 1u;\n    hal_init();")
 
 
-# (name, fault, {check: expected verdict}). The project as it is: trace is BLOCKED until the requirement is frozen,
-# sbom until build plan item 4 adds the bootloader's SBOM.
+def bootloader_listed(p, drop=None):
+    """The bootloader's components as build plan item 4 lists them (fixtures/bootloader/), less `drop`."""
+    import yaml
+
+    deps = yaml.safe_load((p / "dependencies.yaml").read_text())
+    frag = yaml.safe_load((FIXTURES / "bootloader" / "dependencies-bootloader.yaml").read_text())
+    deps["images"]["bootloader"] = frag["images"]["bootloader"]
+    deps["images"]["bootloader"]["components"] = [x for x in deps["images"]["bootloader"]["components"]
+                                                  if x["name"] != drop]
+    deps["licence_refs"].update(frag["licence_refs"])
+    (p / "dependencies.yaml").write_text(yaml.safe_dump(deps, sort_keys=False, width=118))
+
+
+def tinycrypt_not_listed(p):
+    bootloader_listed(p, drop="tinycrypt")
+
+
+def bootloader_artifacts(p, results):
+    """What build plan item 4 hands over, after checks/build.sh: an image (a stand-in: its bytes do not matter, only
+    its digest), the excerpts of its real link map and compile database, a record of their digests, and the SBOM the
+    project's tools/make-sbom.py writes from the dependency list."""
+    arts = results / "artifacts"
+    (arts / "bootloader.bin").write_bytes(b"rb1 example: stands in for bench/tools/build-mcuboot.sh's bootloader.bin\n")
+    for name in ("bootloader.map", "bootloader.compile_commands.json"):
+        shutil.copy(FIXTURES / "bootloader" / name, arts / name)
+    record = {"files": {n: hashlib.sha256((arts / n).read_bytes()).hexdigest()
+                        for n in ("bootloader.bin", "bootloader.map", "bootloader.compile_commands.json")}}
+    (arts / "bootloader-record.json").write_text(json.dumps(record, indent=2) + "\n")
+    commit = subprocess.run(["git", "-C", str(p), "rev-parse", "HEAD"], capture_output=True, text=True,
+                            check=True).stdout.strip()
+    subprocess.run([sys.executable, str(p / "tools" / "make-sbom.py"), "--image", "bootloader", "--file",
+                    str(arts / "bootloader.bin"), "--dependencies", str(p / "dependencies.yaml"), "--commit", commit,
+                    "--out", str(arts / "bootloader.spdx.json")], check=True, capture_output=True)
+
+
+# (name, fault, {check: expected verdict}[, step after build.sh]). The project as it is: trace is BLOCKED until the
+# requirement is frozen, sbom until build plan item 4 adds the bootloader's SBOM; the last two cases add it from the
+# fixtures.
 CASES = [
     ("as it is", None, {"build": "PASS", "static": "PASS", "unit": "PASS", "size": "PASS", "trace": "BLOCKED",
                         "sbom": "BLOCKED"}),
@@ -115,6 +154,9 @@ CASES = [
     ("a float literal in a header", float_in_a_header, {"build": "FAIL"}),
     ("tests linked to the firmware without sanitizers", tests_on_the_unsanitized_firmware, {"unit": "FAIL"}),
     ("a 56 kB buffer in RAM", a_big_ram_buffer, {"build": "PASS", "size": "FAIL"}),
+    ("the bootloader's SBOM complete", bootloader_listed, {"build": "PASS", "sbom": "PASS"}, bootloader_artifacts),
+    ("TinyCrypt linked, not in bootloader SBOM", tinycrypt_not_listed, {"build": "PASS", "sbom": "FAIL"},
+     bootloader_artifacts),
 ]
 
 
@@ -126,7 +168,7 @@ def main(scratch):
     scratch = pathlib.Path(scratch).resolve()
     shutil.rmtree(scratch, ignore_errors=True)
     bad = 0
-    for i, (name, fault, expected) in enumerate(CASES):
+    for i, (name, fault, expected, *after) in enumerate(CASES):
         proj = scratch / f"case{i}" / "project"
         shutil.copytree(PROJECT, proj, ignore=shutil.ignore_patterns("build*", "__pycache__"))
         if fault:
@@ -144,7 +186,9 @@ def main(scratch):
             bad += got != want
             why = re.sub(r"/\S+/", "", first)[:90]
             print(f"{mark} {name:42s} {check:7s} {got:8s} (expected {want}) {why}")
-    total = sum(len(e) for _, _, e in CASES)
+            if check == "build" and after:
+                after[0](proj, results)
+    total = sum(len(case[2]) for case in CASES)
     print(f"{total - bad} of {total} verdicts as expected")
     return 1 if bad else 0
 

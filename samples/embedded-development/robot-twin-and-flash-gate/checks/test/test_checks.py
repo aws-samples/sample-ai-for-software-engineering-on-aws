@@ -11,6 +11,7 @@ which needs the build environment of reference-project/tools/Dockerfile.
 """
 
 import hashlib
+import importlib.util
 import json
 import pathlib
 import shutil
@@ -398,6 +399,112 @@ class Sbom(Tmp):
                                    "/tc/libc_nano.a(libc_a-memcpy.o)": "newlib-nano"})
         self.assertEqual(sorted(unclaimed), ["/elsewhere/libc_nano.a(libc_a-memset.o)", "/tc/libm.a(s_sin.o)",
                                              "CMakeFiles/x.dir/extra/b.c.obj"])
+
+
+class BootloaderSbom(Tmp):
+    """The bootloader's half, on excerpts of build plan item 4's real link map and compile database."""
+    fixtures = CHECKS / "examples" / "fixtures" / "bootloader"
+    TINYCRYPT = ["zephyr/libzephyr.a(ecc.c.obj)", "zephyr/libzephyr.a(ecc_dsa.c.obj)",
+                 "zephyr/libzephyr.a(sha256.c.obj)", "zephyr/libzephyr.a(utils.c.obj)"]
+
+    def setUp(self):
+        import yaml
+
+        super().setUp()
+        frag = yaml.safe_load((self.fixtures / "dependencies-bootloader.yaml").read_text())
+        self.comps, self.refs = frag["images"]["bootloader"]["components"], frag["licence_refs"]
+        self.entries = json.loads((self.fixtures / "bootloader.compile_commands.json").read_text())
+        self.inputs = c.map_inputs((self.fixtures / "bootloader.map").read_text())
+        self.arts = self.tmp / "artifacts"
+        self.arts.mkdir()
+
+    def without(self, name):
+        return [x for x in self.comps if x["name"] != name]
+
+    def hand_over(self, comps=None, sbom_comps=None, record=True, skip=()):
+        """The artifacts of item 4: an image, the fixtures' map and database, their record, the SBOM."""
+        spec = importlib.util.spec_from_file_location("make_sbom", SAMPLE / "reference-project/tools/make-sbom.py")
+        make_sbom = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(make_sbom)
+        (self.arts / "bootloader.bin").write_bytes(b"\x01\x02\x03")
+        for name in ("bootloader.map", "bootloader.compile_commands.json"):
+            if name not in skip:
+                shutil.copy(self.fixtures / name, self.arts / name)
+        if record:
+            files = {n: hashlib.sha256((self.arts / n).read_bytes()).hexdigest() for n in
+                     ("bootloader.bin", "bootloader.map", "bootloader.compile_commands.json") if n not in skip}
+            (self.arts / "bootloader-record.json").write_text(json.dumps({"files": files}))
+        deps = {"images": {"bootloader": {"components": sbom_comps or comps or self.comps}}, "licence_refs": self.refs}
+        doc = make_sbom.document("bootloader", str(self.arts / "bootloader.bin"), deps, "c0ffee", "2026-12-11T00:00Z")
+        (self.arts / "bootloader.spdx.json").write_text(json.dumps(doc))
+
+    def judge(self, comps=None):
+        return check_sbom.judge_bootloader(self.arts, self.comps if comps is None else comps, self.refs,
+                                           c.Result("sbom", self.tmp / "results", "n/a"))
+
+    def test_every_input_of_the_real_map_is_claimed_once(self):
+        self.assertEqual(check_sbom.boot_link_problems(self.comps), [])
+        claimed, problems = check_sbom.boot_owners(self.inputs, self.comps, self.entries)
+        self.assertEqual(problems, [])  # init.c.obj and isr_tables.c.obj also come from arch/common: by target
+        self.assertEqual(sorted(claimed), sorted(self.inputs))
+        self.assertEqual({k for k, v in claimed.items() if v == "tinycrypt"}, set(self.TINYCRYPT))
+        self.assertEqual(claimed["app/libapp.a(autogen-pubkey.c.obj)"], "mcuboot")  # build:zephyr/autogen-pubkey.c
+        self.assertEqual(claimed["zephyr/CMakeFiles/offsets.dir/./arch/arm/core/offsets/offsets.c.obj"], "zephyr")
+        self.assertEqual([v for k, v in claimed.items() if k.endswith("libc.a(memcpy.c.o)")], ["picolibc"])
+
+    def test_tinycrypt_linked_but_not_listed_fails(self):
+        _, problems = check_sbom.boot_owners(self.inputs, self.without("tinycrypt"), self.entries)
+        self.assertEqual(len(problems), 4)
+        self.assertTrue(all("ext/tinycrypt/" in p and "no component" in p for p in problems))
+
+    def test_what_cannot_be_told_apart_is_refused(self):
+        e = [dict(x) for x in self.entries]
+        twin = next(x for x in e if x["file"].endswith("tinycrypt/lib/source/utils.c"))
+        e.append(dict(twin, file="/ws/zephyr/lib/utils/utils.c",
+                      output=twin["output"].replace("tinycrypt/lib/source", "zephyr/lib/utils")))
+        e.append(dict(twin, file="/home/me/extra.c", output="zephyr/CMakeFiles/zephyr.dir/home/me/extra.c.obj"))
+        inputs = {"zephyr/libzephyr.a(utils.c.obj)", "zephyr/libzephyr.a(extra.c.obj)", "/opt/other/libc.a(x.o)",
+                  "zephyr/libzephyr.a(missing.c.obj)"}
+        _, problems = check_sbom.boot_owners(inputs, self.comps, e)
+        text = "\n".join(problems)
+        self.assertEqual(len(problems), 4, text)
+        self.assertIn("gives 2 sources", text)
+        self.assertIn("gives 0 sources", text)
+        self.assertIn("in neither the west workspace", text)
+        self.assertIn("neither the toolchain's", text)
+        two_dirs = e + [dict(e[0], directory="/tmp/other")]
+        self.assertIn("2 build folders", check_sbom.boot_owners(self.inputs, self.comps, two_dirs)[1][0])
+        two_cc = e + [dict(e[0], command="/usr/bin/gcc -c x.c")]
+        self.assertIn("2 compilers", check_sbom.boot_owners(self.inputs, self.comps, two_cc)[1][0])
+        both = self.comps + [{"name": "x", "version": "1", "licence": "MIT", "links": ["bootloader/mcuboot/"]}]
+        self.assertTrue(any("claimed by mcuboot and x" in p for p in
+                            check_sbom.boot_owners(self.inputs, both, self.entries)[1]))
+
+    def test_the_links_notation(self):
+        good = [{"name": "a", "links": ["zephyr/", "build:zephyr/isr_tables.c", "build:zephyr/misc/", "libc.a"]}]
+        self.assertEqual(check_sbom.boot_link_problems(good), [])
+        for bad in ("/ws/zephyr/", "../zephyr/", "zephyr/kernel/init.c", "libc.so", "build:/tmp/x.c", "zephyr//x/",
+                    "build:"):
+            self.assertEqual(len(check_sbom.boot_link_problems([{"name": "a", "links": [bad]}])), 1, bad)
+
+    def test_verdicts(self):
+        self.assertEqual(self.judge()[0], c.BLOCKED)  # nothing handed over: as on main today
+        self.hand_over()
+        self.assertEqual(self.judge(comps=[])[0], c.BLOCKED)
+        self.assertEqual(self.judge(), (c.PASS, []))
+        self.hand_over(comps=self.without("tinycrypt"))  # left out of the list and so of the SBOM, still linked
+        verdict, problems = self.judge(comps=self.without("tinycrypt"))
+        self.assertEqual((verdict, len(problems)), (c.FAIL, 4))
+        self.hand_over(sbom_comps=self.without("tinycrypt"))  # listed, but not in the SBOM
+        self.assertEqual(self.judge(), (c.FAIL, ["component tinycrypt of the dependency list is missing"]))
+        self.hand_over(record=False)
+        (self.arts / "bootloader-record.json").unlink()
+        self.assertEqual(self.judge()[0], c.BLOCKED)
+        self.hand_over()
+        (self.arts / "bootloader.map").write_text((self.arts / "bootloader.map").read_text() + "\n")
+        verdict, problems = self.judge()
+        self.assertEqual((verdict, problems), (c.FAIL, ["bootloader.map is not the file bootloader-record.json "
+                                                        "recorded for this build"]))
 
 
 if __name__ == "__main__":

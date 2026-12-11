@@ -1,0 +1,86 @@
+[
+  {
+    "directory": "/tmp/mcuboot-build",
+    "command": "/opt/zephyr-sdk/gnu/arm-zephyr-eabi/bin/arm-zephyr-eabi-gcc -o CMakeFiles/app.dir/main.c.obj -c /ws/bootloader/mcuboot/boot/zephyr/main.c",
+    "file": "/ws/bootloader/mcuboot/boot/zephyr/main.c",
+    "output": "CMakeFiles/app.dir/main.c.obj"
+  },
+  {
+    "directory": "/tmp/mcuboot-build",
+    "command": "/opt/zephyr-sdk/gnu/arm-zephyr-eabi/bin/arm-zephyr-eabi-gcc -o CMakeFiles/app.dir/zephyr/autogen-pubkey.c.obj -c /tmp/mcuboot-build/zephyr/autogen-pubkey.c",
+    "file": "/tmp/mcuboot-build/zephyr/autogen-pubkey.c",
+    "output": "CMakeFiles/app.dir/zephyr/autogen-pubkey.c.obj"
+  },
+  {
+    "directory": "/tmp/mcuboot-build",
+    "command": "/opt/zephyr-sdk/gnu/arm-zephyr-eabi/bin/arm-zephyr-eabi-gcc -o zephyr/CMakeFiles/zephyr.dir/misc/generated/configs.c.obj -c /tmp/mcuboot-build/zephyr/misc/generated/configs.c",
+    "file": "/tmp/mcuboot-build/zephyr/misc/generated/configs.c",
+    "output": "zephyr/CMakeFiles/zephyr.dir/misc/generated/configs.c.obj"
+  },
+  {
+    "directory": "/tmp/mcuboot-build",
+    "command": "/opt/zephyr-sdk/gnu/arm-zephyr-eabi/bin/arm-zephyr-eabi-gcc -o zephyr/CMakeFiles/zephyr.dir/ws/bootloader/mcuboot/ext/mbedtls-asn1/src/asn1parse.c.obj -c /ws/bootloader/mcuboot/ext/mbedtls-asn1/src/asn1parse.c",
+    "file": "/ws/bootloader/mcuboot/ext/mbedtls-asn1/src/asn1parse.c",
+    "output": "zephyr/CMakeFiles/zephyr.dir/ws/bootloader/mcuboot/ext/mbedtls-asn1/src/asn1parse.c.obj"
+  },
+  {
+    "directory": "/tmp/mcuboot-build",
+    "command": "/opt/zephyr-sdk/gnu/arm-zephyr-eabi/bin/arm-zephyr-eabi-gcc -o zephyr/CMakeFiles/zephyr.dir/ws/bootloader/mcuboot/ext/tinycrypt/lib/source/ecc.c.obj -c /ws/bootloader/mcuboot/ext/tinycrypt/lib/source/ecc.c",
+    "file": "/ws/bootloader/mcuboot/ext/tinycrypt/lib/source/ecc.c",
+    "output": "zephyr/CMakeFiles/zephyr.dir/ws/bootloader/mcuboot/ext/tinycrypt/lib/source/ecc.c.obj"
+  },
+  {
+    "directory": "/tmp/mcuboot-build",
+    "command": "/opt/zephyr-sdk/gnu/arm-zephyr-eabi/bin/arm-zephyr-eabi-gcc -o zephyr/CMakeFiles/zephyr.dir/ws/bootloader/mcuboot/ext/tinycrypt/lib/source/ecc_dsa.c.obj -c /ws/bootloader/mcuboot/ext/tinycrypt/lib/source/ecc_dsa.c",
+    "file": "/ws/bootloader/mcuboot/ext/tinycrypt/lib/source/ecc_dsa.c",
+    "output": "zephyr/CMakeFiles/zephyr.dir/ws/bootloader/mcuboot/ext/tinycrypt/lib/source/ecc_dsa.c.obj"
+  },
+  {
+    "directory": "/tmp/mcuboot-build",
+    "command": "/opt/zephyr-sdk/gnu/arm-zephyr-eabi/bin/arm-zephyr-eabi-gcc -o zephyr/CMakeFiles/zephyr.dir/ws/bootloader/mcuboot/ext/tinycrypt/lib/source/sha256.c.obj -c /ws/bootloader/mcuboot/ext/tinycrypt/lib/source/sha256.c",
+    "file": "/ws/bootloader/mcuboot/ext/tinycrypt/lib/source/sha256.c",
+    "output": "zephyr/CMakeFiles/zephyr.dir/ws/bootloader/mcuboot/ext/tinycrypt/lib/source/sha256.c.obj"
+  },
+  {
+    "directory": "/tmp/mcuboot-build",
+    "command": "/opt/zephyr-sdk/gnu/arm-zephyr-eabi/bin/arm-zephyr-eabi-gcc -o zephyr/CMakeFiles/zephyr.dir/ws/bootloader/mcuboot/ext/tinycrypt/lib/source/utils.c.obj -c /ws/bootloader/mcuboot/ext/tinycrypt/lib/source/utils.c",
+    "file": "/ws/bootloader/mcuboot/ext/tinycrypt/lib/source/utils.c",
+    "output": "zephyr/CMakeFiles/zephyr.dir/ws/bootloader/mcuboot/ext/tinycrypt/lib/source/utils.c.obj"
+  },
+  {
+    "directory": "/tmp/mcuboot-build",
+    "command": "/opt/zephyr-sdk/gnu/arm-zephyr-eabi/bin/arm-zephyr-eabi-gcc -o zephyr/CMakeFiles/offsets.dir/arch/arm/core/offsets/offsets.c.obj -c /ws/zephyr/arch/arm/core/offsets/offsets.c",
+    "file": "/ws/zephyr/arch/arm/core/offsets/offsets.c",
+    "output": "zephyr/CMakeFiles/offsets.dir/arch/arm/core/offsets/offsets.c.obj"
+  },
+  {
+    "directory": "/tmp/mcuboot-build",
+    "command": "/opt/zephyr-sdk/gnu/arm-zephyr-eabi/bin/arm-zephyr-eabi-gcc -o zephyr/CMakeFiles/zephyr_final.dir/isr_tables.c.obj -c /tmp/mcuboot-build/zephyr/isr_tables.c",
+    "file": "/tmp/mcuboot-build/zephyr/isr_tables.c",
+    "output": "zephyr/CMakeFiles/zephyr_final.dir/isr_tables.c.obj"
+  },
+  {
+    "directory": "/tmp/mcuboot-build",
+    "command": "/opt/zephyr-sdk/gnu/arm-zephyr-eabi/bin/arm-zephyr-eabi-gcc -o zephyr/arch/common/CMakeFiles/arch__common.dir/init.c.obj -c /ws/zephyr/arch/common/init.c",
+    "file": "/ws/zephyr/arch/common/init.c",
+    "output": "zephyr/arch/common/CMakeFiles/arch__common.dir/init.c.obj"
+  },
+  {
+    "directory": "/tmp/mcuboot-build",
+    "command": "/opt/zephyr-sdk/gnu/arm-zephyr-eabi/bin/arm-zephyr-eabi-gcc -o zephyr/arch/common/CMakeFiles/isr_tables.dir/isr_tables.c.obj -c /ws/zephyr/arch/common/isr_tables.c",
+    "file": "/ws/zephyr/arch/common/isr_tables.c",
+    "output": "zephyr/arch/common/CMakeFiles/isr_tables.dir/isr_tables.c.obj"
+  },
+  {
+    "directory": "/tmp/mcuboot-build",
+    "command": "/opt/zephyr-sdk/gnu/arm-zephyr-eabi/bin/arm-zephyr-eabi-gcc -o modules/mcuboot/CMakeFiles/mcuboot_util.dir/ws/bootloader/mcuboot/boot/bootutil/src/bootutil_public.c.obj -c /ws/bootloader/mcuboot/boot/bootutil/src/bootutil_public.c",
+    "file": "/ws/bootloader/mcuboot/boot/bootutil/src/bootutil_public.c",
+    "output": "modules/mcuboot/CMakeFiles/mcuboot_util.dir/ws/bootloader/mcuboot/boot/bootutil/src/bootutil_public.c.obj"
+  },
+  {
+    "directory": "/tmp/mcuboot-build",
+    "command": "/opt/zephyr-sdk/gnu/arm-zephyr-eabi/bin/arm-zephyr-eabi-gcc -o zephyr/kernel/CMakeFiles/kernel.dir/init.c.obj -c /ws/zephyr/kernel/init.c",
+    "file": "/ws/zephyr/kernel/init.c",
+    "output": "zephyr/kernel/CMakeFiles/kernel.dir/init.c.obj"
+  }
+]
