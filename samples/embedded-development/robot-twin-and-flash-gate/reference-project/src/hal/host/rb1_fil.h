@@ -11,7 +11,7 @@
  * inputs set by rb1_fil_set_inputs(), runs the loop and then its background (serial link, telemetry, the self-test's
  * flash access), and the outputs can be read. The firmware starts with its self-test (about 0.2 s, motors disabled)
  * and starts balancing once the tilt has been within 5 deg of the calibrated balance angle for 0.2 s, as when a
- * person stands the robot up after it has been on its stand (tilt between -35 and -30 deg, at rest) for 0.5 s
+ * person stands the robot up after it has been on its stand (tilt between -37 and -28 deg, at rest) for 0.5 s
  * [RB1-NOTES p.2 §1.4]. A harness starts with the IMU readings of the robot on its stand, then stands it up and holds
  * the body until rb1_fil_outputs_t.mode is RB1_FIL_MODE_BALANCING.
  */

@@ -35,8 +35,10 @@
 #define FALL_STOP_TICKS 60           /* FALL-STOP: held 0.3 s, 60 cycles */
 
 /* --- Stand and start of balancing --- */
-#define STAND_MIN_Q16 (-2293760)     /* STAND-TILT: leans back 35 deg */
-#define STAND_MAX_Q16 (-1966080)     /* STAND-TILT: leans back 30 deg */
+/* STAND-TILT is 30 to 35 deg; the window adds a design margin of 2 deg on each side, since the tilt estimate
+ * carries the accelerometer's noise and a stand at an end of STAND-TILT would leave the window every few cycles. */
+#define STAND_MIN_Q16 (-2424832)     /* STAND-TILT 35 deg + 2 deg margin: leans back 37 deg */
+#define STAND_MAX_Q16 (-1835008)     /* STAND-TILT 30 deg - 2 deg margin: leans back 28 deg */
 #define STAND_HOLD_TICKS 100         /* design choice: 0.5 s within STAND-TILT counts as on the stand */
 #define UPRIGHT_Q16 327680           /* design choice: within 5 deg of the balance angle counts as stood up */
 #define UPRIGHT_HOLD_TICKS 40        /* design choice: held 0.2 s before the motors start balancing */

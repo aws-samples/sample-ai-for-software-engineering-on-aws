@@ -239,6 +239,27 @@ static void test_the_stand_and_the_upright_hold_times(void)
     TEST_ASSERT_TRUE(host_io.motors_enabled);
 }
 
+/* On the stand at either end of STAND-TILT, with the accelerometer's noise: the tilt estimate wanders across the
+ * stand's own limits, so the window needs a margin [RB1-NOTES p.2 §1.4]. */
+static void on_the_stand_at(double deg)
+{
+    setup_io(1.5, deg);
+    memcpy(host_io.flash + SLOT_END - 16, magic, sizeof magic);
+    fw_init(&fw);
+    pass_selftest(&fw);
+    for (int i = 0; i < 3 * STAND_HOLD_TICKS; i++) {
+        set_tilt(deg + ((i / 3) % 2 ? 0.3 : -0.3));
+        step(&fw, 1);
+    }
+    TEST_ASSERT_TRUE(fw.flags & FLAG_ON_STAND);
+}
+
+static void test_on_the_stand_at_30_and_35_deg_with_noise(void)
+{
+    on_the_stand_at(-30.0);
+    on_the_stand_at(-35.0);
+}
+
 static void test_upright_without_the_stand_does_not_start_the_motors(void)
 {
     /* Started upright, for example reset after a fall and stood up again without the stand. */
@@ -303,6 +324,7 @@ int main(void)
     RUN_TEST(test_registers);
     RUN_TEST(test_telemetry_every_20_ms_with_its_fields);
     RUN_TEST(test_the_stand_and_the_upright_hold_times);
+    RUN_TEST(test_on_the_stand_at_30_and_35_deg_with_noise);
     RUN_TEST(test_upright_without_the_stand_does_not_start_the_motors);
     RUN_TEST(test_the_fall_stop_waits_0_3_s_beyond_60_deg_and_needs_the_stand_again);
     RUN_TEST(test_the_watchdog_is_fed_only_while_the_background_runs);

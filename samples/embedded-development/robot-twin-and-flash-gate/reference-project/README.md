@@ -87,8 +87,9 @@ adds [RB1-NOTES p.6 §5.1, §5.3]. On the emulated board flash offset 0 is the f
   wheel) and the commanded turn rate (180 °/s), and sets the telemetry flags. REQ-RB1-007 adds its recovery limit
   here.
 - **Modes:** self-test, then idle with the motors disabled. Balancing starts only after the whole self-test has passed
-  and the robot has been on its stand (tilt between −35° and −30° for 0.5 s) and then within 5° of its balance angle for
-  0.2 s, as when a person stands it up; that holds after every start, so a reset after a fall does not start the motors.
+  and the robot has been on its stand (tilt between −37° and −28° for 0.5 s: STAND-TILT's 30° to 35° with a 2° margin
+  for the estimate's noise) and then within 5° of its balance angle for 0.2 s, as when a person stands it up; that holds
+  after every start, so a reset after a fall does not start the motors.
   The fall stop [RB1-NOTES p.4 §3.4] stops the motors after 0.3 s beyond ±60°. `on_stand` comes from the tilt alone: the
   board has no wheel-load signal, so the flag cannot tell the stand from a wall, and the flash gate takes "on its stand"
   from the robot state at the operator console, not from this flag.
