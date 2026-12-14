@@ -416,7 +416,7 @@ names, code, data or identifying details; no credentials or account identifiers;
 | `bench/` | Emulated board setup, simulated robot state, operator console, flash gate |
 | `cloud/` | The optional AWS profile |
 | `evidence/` | Evidence page generator |
-| `rehearsal/` | One-day guide and scorecard |
+| `rehearsal/` | One-day guide and scorecard; `seed-checks/`, answer keys for facilitators only |
 
 ## Prerequisites
 
