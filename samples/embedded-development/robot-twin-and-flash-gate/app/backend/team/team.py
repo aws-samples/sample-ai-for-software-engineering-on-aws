@@ -30,12 +30,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
-from . import bench as bench_mod
 from . import checks, gitwork, messages
 from . import commits as commits_mod
 from . import delivery as delivery_mod
 from . import servers as servers_mod
-from . import triage as triage_mod
+from . import freeze as freeze_mod
+from . import robot as robot_mod
 from .constants import APP_NAME, APP_ROOT, EVENTS_KEPT, TAG_PREFIX
 from .store import Store
 from .sessions import agent_fields, cancel, cancel_parent, find_agent, find_by_tag, first_line
@@ -59,189 +59,9 @@ ERRORS_TO_FAIL = 30  # this many failing ticks in a row (about a minute) end the
 REPLY_KEEP = 20_000  # characters of an agent's last reply kept for the 产出 view
 # also mid-line (KiroCrew joins messages with no break), but not `DONE:` quoted in backticks in the reply's prose
 _DONE_RE = re.compile(r"(?<![A-Za-z`])DONE\s*[:：]\s*(.*)$", re.M)
-TRACE_RULE = ("每个提交说明都写它对应的发现编号（`F-003`）；修的发现在分诊里 behaviour 为 true 时，再写它的事实条目之一（如 "
-              "`SUP-GRACE`）。只写分诊里定为修复或说明的发现。没提交的改动提交掉；要改已有提交的说明，"
-              "`git reset --soft $(git merge-base HEAD {branch})` 以后按发现重新提交。")
 REVIEW_KEEP = 12_000  # characters of a 要改 review a bounced role is given
 TALK_KEEP = 2_000  # characters of a role's answer in a 讨论 at its gate, kept for the gate card
 DECISIONS_FILE = "docs/aidlc/decisions.md"  # what people decided at the gates, written into the run branch by the app
-TRIAGE_FILE = "triage.json"  # the approved triage, beside the run's repository (runs/<run>/), out of the agents' worktrees
-# a project path in a reply. shortcut: a dot-directory (.github/…, .kiro/…) is never matched, a silent miss that is
-# safe (nothing there is a role's to be given); allow a leading dot here if a cause there must be proposed.
-PATH_SAID = re.compile(r"(?<![\w/.-])((?:[\w-]+/)+[\w.-]+\.[A-Za-z]\w*|CMakeLists\.txt)(?![\w/])")
-# a role saying where the cause is, or that a file is not its to change
-CAUSE_SAID = re.compile(r"根因|真正的原因|原因是|不归我|改不了|可写范围|可改范围|能改的|不在我|没有权限|分给")
-NOT_SAID = re.compile(r"(?:不在|不是)\s*[`*]*$")  # right before a path: 根因不在 X，在 Y names Y, not X
-FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,}).*?(?:^[ \t]*\1[ \t]*$|\Z)", re.M | re.S)  # a fenced code block, to its end
-# a reply's blocks: split at blank lines, headings and lines that are bold only (**F-032**)
-BLOCK_SPLIT = re.compile(r"\n[ \t]*\n|\n(?=[ \t]*(?:#{1,6}[ \t]|\*\*[^\n]*\*\*[ \t]*$))", re.M)
-FINDING_SAID = re.compile(r"F-\d{3}(?:\s*[~～–-]\s*F-\d{3})?")  # a finding, or a range of them, named in a reply
-# what a role is never given by a proposal or a person: what judges it, the servers, the bench, the gates' record
-FENCED = ("checks/**", "mcp/**", "bench/**", ".kiro/**", DECISIONS_FILE)
-PROPOSED_MAX = 10  # paths proposed for one finding or check at most
-
-
-def cause_paths(replies: list[str], mention: re.Pattern[str], mine: Callable[[str], bool],
-                usable: Any) -> tuple[list[str], str]:
-    """The files a role said the cause is in, or are not its to change, for one finding or check: in a block of its
-    replies (fenced code left out), each path of a sentence saying so that *usable* accepts (a file of the project
-    the role may be given), when the nearest *mention* (of a finding, or a check) before it in the block is one that
-    *mine* accepts. And the first of those sentences, in the role's words ('' for none).
-
-    shortcut: only the nearest mention counts, so in "F-032 和 F-040 的根因都在 X" X goes to F-040 alone; read lists
-    of mentions if a role's replies need it."""
-    paths: list[str] = []
-    said = ""
-    for block in (b for r in replies for b in BLOCK_SPLIT.split(FENCE.sub("", r))):
-        named = [(m.start(), mine(m.group())) for m in mention.finditer(block)]
-        for s in re.finditer(r"[^。\n；;]+", block):
-            if not CAUSE_SAID.search(s.group()):
-                continue
-            got: list[str] = []
-            for p in PATH_SAID.finditer(block, s.start(), s.end()):
-                near = [ok for at, ok in named if at < p.start()]
-                if (near and near[-1] and not NOT_SAID.search(block, 0, p.start()) and p.group(1) not in paths
-                        and p.group(1) not in got and usable(p.group(1))):
-                    got.append(p.group(1))
-            paths += got
-            said = said or (re.sub(r"\*\*|`", "", s.group()).strip(" -*") if got else "")
-    return paths[:PROPOSED_MAX], said[:300]
-
-
-def fenced(globs: list[str], root: Path | None = None) -> list[str]:
-    """The paths or globs a person asked for that could reach what a role is never given (FENCED): by what the glob
-    itself says and, with *root* (the work tree), by what a path of it resolves to, so a symlink committed at a path
-    outside FENCED cannot stand in for a file inside it, nor for one outside the work tree (the source repo's own
-    checks/, say). A link in the glob's own literal part counts too: ``src/lroot/**``, ``src/lroot -> ..``, reaches
-    checks/ though nothing of the work tree matches it.
-
-    It checks the work tree as it is when the finding is registered: ``src/**`` on a tree with no links is accepted,
-    and a link ``src/evil -> ../checks`` that appears afterwards is not seen here. Writes through links that appear
-    later are for the gates and the checks made at write time to catch. Blocking (it walks the work tree): call it
-    off the event loop."""
-    return [g for g in globs
-            if any(_globs_meet(g.split("/"), f.split("/")) for f in FENCED) or resolves_fenced(g, root)
-            or _prefix_reaches_fenced(g, root) or _matches_fenced(g, root)]
-
-
-def _prefix_reaches_fenced(g: str, root: Path | None) -> bool:
-    """Whether path or glob *g*, its literal part resolved through the links of the work tree *root*, may meet FENCED
-    (glob against glob, a trailing ``/`` kept as everything below): ``src/lmcp/`` with ``src/lmcp -> ../mcp`` is
-    ``mcp/**``. Out of the work tree, unreadable, or a loop the resolving sees is refused. False without a *root*."""
-    if root is None:
-        return False
-    try:
-        rel = (root / g).resolve().relative_to(root.resolve()).as_posix()
-    except (ValueError, OSError, RuntimeError):  # out of the tree, unreadable, or a loop (up to Python 3.12)
-        return True
-    parts = ([] if rel == "." else rel.split("/")) + (["**"] if g.endswith("/") else [])
-    return any(_globs_meet(parts, f.split("/")) for f in FENCED)
-
-
-def resolves_fenced(p: str, root: Path | None) -> bool:
-    """Whether a path of the work tree *root* resolves, through a symlink, to what a role is never given: FENCED, or
-    anything outside the work tree, or nothing at all (a symbolic link loop). False without a *root*."""
-    if root is None:
-        return False
-    try:  # strict: a loop in any part (src/a/x.cpp with src/a one) is ELOOP on every Python version
-        os.path.realpath(root / p, strict=True)
-    except OSError as exc:
-        if exc.errno == errno.ELOOP:  # it leads nowhere a role may be given
-            return True
-    try:
-        rel = (root / p).resolve().relative_to(root.resolve())
-    except ValueError:  # outside the work tree: no role's to be given
-        return True
-    except OSError:
-        return False
-    return gitwork.matches(str(rel), list(FENCED))
-
-
-def _proposable(root: Path, p: str) -> bool:
-    """Whether the app may propose path p to a person at all: a file of the work tree *root*, and not one a role is
-    never given (FENCED, by what the path says and by what it resolves to)."""
-    f = root / p
-    return (f.is_file() and f.resolve().is_relative_to(root.resolve()) and not gitwork.matches(p, list(FENCED))
-            and not resolves_fenced(p, root))
-
-
-def _globs_meet(a: list[str], b: list[str]) -> bool:
-    """Whether two globs, split at ``/``, may match one path: a ``**`` part (or a trailing ``/``) may match anything
-    from there on, and two parts that are both wild are taken to meet."""
-    a = [*a[:-1], "**"] if a and a[-1] == "" else a
-    b = [*b[:-1], "**"] if b and b[-1] == "" else b
-    if not a or not b:
-        return all(p == "**" for p in a + b)
-    x, y = a[0], b[0]
-    if "**" in (x, y):
-        return True
-    wild = lambda p: "*" in p or "?" in p  # noqa: E731
-    part = lambda p: "".join("[^/]*" if c == "*" else "." if c == "?" else re.escape(c) for c in p)  # noqa: E731
-    if wild(x) and wild(y):
-        meet = True
-    elif wild(x) or wild(y):
-        meet = bool(re.fullmatch(part(x), y) if wild(x) else re.fullmatch(part(y), x))
-    else:
-        meet = x == y
-    return meet and _globs_meet(a[1:], b[1:])
-
-
-def _matches_fenced(glob: str, root: Path | None) -> bool:
-    """Whether a path of the work tree *root* that *glob* matches resolves to what a role is never given
-    (resolves_fenced): ``src/*`` gives a role ``src/x``, a symlink to ``checks/``, by what it matches, which the
-    glob's own text does not show. False without a *root* or for a plain path (resolves_fenced judges that one).
-    A symlinked folder is judged itself and not walked into, also when the glob may reach below it (``s*/lroot/**``);
-    ``.git`` is not walked, no role is given it.
-
-    shortcut: a folder that cannot be listed is skipped; refuse instead if a work tree ever holds one a role can
-    write below."""
-    if root is None or not (any(c in glob for c in "*?") or glob.endswith("/")):
-        return False
-    todo, want = [root], glob.split("/")
-    # a folder is walked only when the glob may reach below it (build/ is not, for src/*); a part with ** in it
-    # (src/a**/x) crosses folders, so it is taken as ** here: never a folder skipped that the glob may reach
-    reach = ["**" if "**" in w else w for w in want]
-    while todo:
-        try:
-            entries = list(todo.pop().iterdir())
-        except OSError:
-            continue
-        for p in entries:
-            rel = p.relative_to(root).as_posix()
-            below = p.is_symlink() and _globs_meet(reach, [*rel.split("/"), "**"])  # s*/lroot/**: below a link
-            if (gitwork.matches(rel, [glob]) or below) and _reaches_fenced(p, rel, root):
-                return True
-            if (p.is_dir() and not p.is_symlink() and p.name != ".git"
-                    and _globs_meet(reach, [*rel.split("/"), "*", "**"])):  # may meet something inside it
-                todo.append(p)
-    return False
-
-
-def _reaches_fenced(p: Path, rel: str, root: Path) -> bool:
-    """Whether the work tree's path *p* (*rel*) leads to what a role is never given: it resolves there
-    (resolves_fenced), or it is a link to a folder in which FENCED may match (what is below a link is below its
-    target), or it is a link loop that resolve() raises on (Python up to 3.12; 3.13 resolves a loop without raising,
-    so it is not refused here)."""
-    try:
-        if resolves_fenced(rel, root):
-            return True
-        if not (p.is_symlink() and p.is_dir()):
-            return False
-        target = p.resolve().relative_to(root.resolve()).as_posix()
-    except (OSError, RuntimeError, ValueError):  # a loop (RuntimeError up to Python 3.12) or out of the tree
-        return True
-    parts = [] if target == "." else target.split("/")  # "." : a link to the work tree itself
-    return any(_globs_meet([*parts, "**"], f.split("/")) for f in FENCED)
-
-
-def _ids_in(text: str) -> set[str]:
-    """The finding IDs a sentence names, ranges (F-032~F-034) spelled out."""
-    ids = set(re.findall(r"F-\d{3}", text))
-    for a, b in re.findall(r"F-(\d{3})\s*[~～–-]\s*F-(\d{3})", text):
-        ids.update(f"F-{n:03d}" for n in range(int(a), min(int(b), int(a) + 50) + 1))
-    return ids
-# A review names who fixes what: its own `打回：` line (`Send back:` from the English board; role keys, titles or
-# English titles), else every 归X it writes.
 _BOUNCE_LINE_RE = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)、]\s*)?[*_`]*(?:打回|send back)[*_`]*\s*[:：]\s*(.+)$",
                              re.M | re.I)  # a list item too
 _OWNER_RE = re.compile(r"归([^）)，,；;。\n]{1,40})")
@@ -252,30 +72,13 @@ _ROLE_ALIASES = {"后端": "backend", "服务端": "backend", "前端": "fronten
                  "架构": "architect"}
 
 
-class FindingRequestError(ValueError):
-    """A finding the request cannot register; *detail*: what of the request it was about (a role, a check, a
-    finding's ID), passed on to the English board as the error's detail."""
-
-    def __init__(self, message: str, detail: str = "") -> None:
-        super().__init__(message)
-        self.detail = detail
-
-
-class FindingRefused(ValueError):
-    """The triage with a person's new finding would not pass the checks' rules: what is wrong."""
-
-    def __init__(self, problems: list[str]) -> None:
-        super().__init__("；".join(problems))
-        self.problems = problems
-
-
 @dataclass
 class Deps:
     """What a run needs from outside; tests pass fakes."""
 
     store: Store
     manager: Callable[[], Any]
-    run_tests: Callable[..., Awaitable[dict[str, Any]]]  # (run worktree, team[, head, results, triage]) → test wall
+    run_tests: Callable[..., Awaitable[dict[str, Any]]]  # (run worktree, team[, head, results, run, …]) → test wall
     template: Path | None  # the project a team without a source starts from
     scrub: Callable[[str], str] = lambda s: s
     # the members on Crew's 「代理」 page of a workspace (None: not read yet, or not readable: nothing is held then)
@@ -310,10 +113,6 @@ def check_team(team: Any) -> dict[str, Any]:
             raise ValueError(f"team.json：{r['key']} 的 gate 只能是 human")
         if r.get("gate_revise_risk") is not None and clean_risk(r["gate_revise_risk"]) is None:
             raise ValueError(f"team.json：{r['key']} 的 gate_revise_risk 要写成 {{what, amount}}（amount 以元计）")
-        tri = r.get("triage")
-        if tri is not None and not (r.get("gate") == "human" and isinstance(tri, dict) and _app_rel(str(tri.get("file") or ""))
-                                    and isinstance(tri.get("knowledge"), str) and tri["knowledge"]):
-            raise ValueError(f"team.json：{r['key']} 的 triage 要写成 {{file: 仓库里的相对路径, knowledge: 知识库目录}}，而且它要有人的关卡")
         if r.get("questions") is not None and not (r.get("gate") == "human" and isinstance(r["questions"], str) and _app_rel(r["questions"])):
             raise ValueError(f"team.json：{r['key']} 的 questions 要写成仓库里的相对路径，而且它要有人的关卡")
         if not isinstance(r.get("optional", False), bool):
@@ -335,7 +134,14 @@ def check_team(team: Any) -> dict[str, Any]:
         raise ValueError("team.json：有角色的目录由分工决定（writable_from），但没有 ownership")
     if team.get("source") is not None and not (isinstance(team["source"], str) and team["source"].strip()):
         raise ValueError("team.json：source 要写成要改的项目目录（可以用 ${sample}/…）")
+    fr = team.get("freeze")
+    if fr is not None and not (isinstance(fr, dict) and fr.get("role") in keys
+                               and roles[keys.index(fr["role"])].get("gate") == "human"
+                               and all(isinstance(fr.get(k), str) and fr[k] for k in ("knowledge", "record", "limits"))):
+        raise ValueError("team.json：freeze 要写成 {role: 有人的关卡的角色, knowledge: 知识库目录, record: checks/frozen.json, "
+                         "limits: checks/limits.json}")
     checks.check_config(team, keys)
+    robot_mod.check(team)
     servers_mod.check(team)
     delivery_mod.check(team)
     return team
@@ -740,6 +546,8 @@ class TeamRun:
         if self.s["needs_test"] and not self.ended:
             await self._test_and_bounce(mgr)
         if not self.ended:
+            await self._freeze_trace()
+        if not self.ended:
             await self._tests_first()
         if not self.ended:
             await self._bench_step(mgr)
@@ -798,6 +606,8 @@ class TeamRun:
         lane = self.lane(key)
         if (lane.get("first") or {}).get("status", "passed") != "passed":  # the tester's tests did not fail on the base yet
             return False
+        if self._freeze_spec(key) and (self.s.get("freeze") or {}).get("trace") != "PASS":
+            return False  # 需求冻结: approved, recorded, and trace.sh passed on the base (D4 step 3)
         if not self.roles[key]["writable"]:  # a reviewer: done, it let the work through, and a person did (its gate)
             return lane["status"] == "skipped" or (lane["status"] == "done" and bool(lane.get("passed")) and (
                 self.roles[key].get("gate") != "human" or lane.get("gate") == "approved"))
@@ -839,10 +649,9 @@ class TeamRun:
                                                 if self.roles[k]["writable"] and k in before)
 
     async def _start(self, key: str, kind: str, mgr: Any, *, failing: list[dict[str, Any]] | None = None,
-                     conflicts: list[str] | None = None, review: str = "", found: list[dict[str, Any]] | None = None) -> None:
-        """A new attempt: ``work`` (the role's first, or a retry of it), ``fix`` (failing tests; with *found*: the
-        findings a person registered for them), ``conflict`` (its merge) or ``review`` (what a 要改 review found in its
-        area)."""
+                     conflicts: list[str] | None = None, review: str = "") -> None:
+        """A new attempt: ``work`` (the role's first, or a retry of it), ``fix`` (failing checks), ``conflict`` (its
+        merge) or ``review`` (what a 要改 review found in its area)."""
         s, lane, role, now = self.s, self.lane(key), self.roles[key], self.d.now()
         again = kind == "work" and bool(lane["attempts"]) and bool(lane.get("worktree"))  # a retry: its worktree stays
         if again and not role["writable"]:  # read-only: it looks at what is merged now, in its own snapshot
@@ -874,10 +683,7 @@ class TeamRun:
                          data={"carry": "、".join(names) or "产出"})
         n = len(lane["attempts"]) + 1
         # a round's label is said by a label.* message (its Chinese words are kept; the board says them by code)
-        if kind == "fix" and found:
-            caught_up = await self._catch_up(key)
-            task, label = self._found_task(key, n, found, caught_up), self.msg("label.fix", {"items": [f["id"] for f in found]})
-        elif kind == "fix":
+        if kind == "fix":
             items = [c["ac"] or c["name"] for c in failing[:6]]
             caught_up = await self._catch_up(key)
             task = self._fix_task(key, n, failing, caught_up, said=review)
@@ -1130,7 +936,15 @@ class TeamRun:
                 self._settle()
                 await self.save()
                 return ["servers"]
-            if not keys and not failed and self.ended and bench.get("held"):  # a person dealt with the bench: carry on
+            fr = self.s.get("freeze") or {}
+            if not keys and not failed and self.ended and fr.get("trace") not in (None, "PASS", "pending"):
+                self._resume()  # the person set what was still to be set, or put the frozen files back: trace again
+                fr["trace"] = "pending"
+                self.say("run", "retry.freeze", {"by": by, "note": note}, data={"by": by, "note": note} if by else None)
+                self._settle()
+                await self.save()
+                return ["freeze"]
+            if not keys and not failed and self.ended and bench.get("held"):  # a person dealt with the robot: carry on
                 self._resume()
                 bench["held"] = None
                 self.say("run", "retry.bench", {"by": by, "step": bench["step"], "note": note},
@@ -1182,258 +996,13 @@ class TeamRun:
             await self.save()
             return picked
 
-    # --- a finding a check found, registered by a person (TR §4.4) ------------------------------------------- #
-
-    def _knowledge(self) -> Path | None:
-        return next((Path(r["triage"]["knowledge"]) for r in self.team["roles"] if r.get("triage")), None)
-
-    def next_finding_id(self) -> str:
-        """The next free ID: after the backlog's and every ID in the approved triage (added ones take them in turn)."""
-        k, t = self._knowledge(), self._approved_triage() or {}
-        ids = [int(i[2:]) for i in (triage_mod.backlog(k) if k else {})]
-        ids += [int(f["id"][2:]) for f in t.get("findings") or [] if isinstance(f, dict)
-                and re.fullmatch(r"F-\d{3}", str(f.get("id")))]
-        return f"F-{max(ids, default=0) + 1:03d}"
-
-    async def register_finding(self, body: dict[str, Any]) -> dict[str, Any]:
-        """A person registers a defect a check found and the backlog does not have (TR §4.4) while the run is held
-        for them after the checks: it gets the next free ID in the approved triage (``added``: the check, its tool and
-        where), *role* may write *paths* from now on, and with ``continue`` the hold ends and the role gets one more
-        round of that check, its session continued with the check's reasons and the findings registered since the
-        hold. Without ``continue`` the run stays held, so several can be registered first.
-
-        Raises LookupError (not held), ValueError (the request) or FindingRefused (the triage would not pass)."""
-        async with self._lock:
-            t = self.s["tests"]
-            held = t.get("held")
-            if not held:
-                raise LookupError("这个运行没有在检查之后停下来等人决定")
-            spec = {c["name"]: c for c in self.team.get("checks") or []}
-            role, ext = body["role"], body.get("extend")
-            # a finding added already may also go to a test writer: the test a unit-test finding lacks is its to write
-            if (role not in self.impl and not (ext and role in self.test_writers)) or not self.roles[role]["writable"]:
-                choices = "、".join(self.impl)
-                tw = "、".join(self.test_writers)
-                also = f"；写测试的角色（{tw}）只能在给已补登的发现加路径（extend）时选" if tw else ""
-                raise FindingRequestError(f"{role} 不是做实现的角色（可以选：{choices}{also}）", str(role))
-            wt = self.s.get("run_wt")
-            bad = await asyncio.to_thread(fenced, body["paths"], Path(wt) if wt else None)
-            if bad:  # what judges the role, the servers, the bench or the gates' record: never the role's to change
-                raise FindingRequestError(f"{'、'.join(bad)} 会碰到检查、服务器、台架或门禁决定的文件"
-                                          f"（{'、'.join(FENCED)}），不能交给角色改", ", ".join(bad))
-            k, path = self._knowledge(), Path(self.s["repo"]).parent / TRIAGE_FILE
-            data = self._approved_triage()
-            if k is None or data is None:
-                raise ValueError("这个运行还没有批准的分诊，没地方登记发现")
-            if ext:  # a finding added already: its role gets more paths, the triage stays as it is
-                entry = next((f for f in data.get("findings") or [] if isinstance(f, dict) and f.get("id") == ext
-                              and isinstance(f.get("added"), dict)), None)
-                if entry is None:
-                    raise FindingRequestError(f"批准的分诊里没有补登过的 {ext}", str(ext))
-                m = re.fullmatch(r"checks/([\w-]+)\.sh", str(entry["added"].get("found_by") or ""))
-                if not m:
-                    raise FindingRequestError(f"{ext} 不是检查发现的，没有检查可以再跑一轮", str(ext))
-                fid, check, location = ext, m.group(1), str(entry["added"].get("location") or "")
-                digest = str((self.s.get("triage") or {}).get("sha256") or "")
-            else:
-                check, location = body["check"], body["location"]
-            if check not in spec:
-                raise FindingRequestError(f"团队没有叫 {check} 的检查", str(check))
-            if not ext:
-                fid = self.next_finding_id()
-                entry = {"id": fid, "decision": body["decision"]}
-                for key in ("evidence", "behaviour", "facts", "cites", "reason", "pick_up_when", "note"):
-                    if body.get(key) not in (None, "", []):
-                        entry[key] = body[key]
-                entry["added"] = {"found_by": f"checks/{check}.sh", "tool": body["tool"], "location": location}
-                data = {**data, "findings": [*data.get("findings", []), entry]}
-                problems = triage_mod.problems(data, k)
-                if problems:
-                    raise FindingRefused(problems)
-                digest = await asyncio.to_thread(triage_mod.write, path, data)
-                if isinstance(self.s.get("triage"), dict):
-                    self.s["triage"]["sha256"] = digest
-            r = self.roles[role]
-            # a path its scope covers already is not added again (tests/test_a.cpp under tests/**): a glob is
-            # compared as written, since a narrower glob in the scope must not stand in for a wider one asked for
-            added = [g for g in body["paths"] if g not in r["writable"]
-                     and (any(c in g for c in "*?") or g.endswith("/") or not gitwork.matches(g, r["writable"]))]
-            r["writable"] = [*r["writable"], *added]
-            r["granted"] = [*(r.get("granted") or []), *added]
-            reg = {"id": fid, "check": check, "role": role, "paths": list(body["paths"]), "added_paths": added,
-                   "decision": entry["decision"], "evidence": entry.get("evidence"), "behaviour": entry.get("behaviour"),
-                   "facts": entry.get("facts") or [], "location": location, "note": body["note"], "by": body["by"],
-                   "extend": bool(ext)}
-            held["registered"] = [*(held.get("registered") or []), reg]
-            go_on = bool(body["continue"])
-            self.say("finding", "finding.extend" if ext else "finding.add",
-                     {"by": body["by"], "id": fid, "check": check, "location": location,
-                      "decision": None if ext else entry["decision"], "r_role": role, "paths": list(body["paths"]),
-                      "go_on": go_on, "note": body["note"]},
-                     role=role, frm="person", to=role,
-                      data={"by": body["by"], "id": fid, "check": check, "role": role, "paths": list(body["paths"]),
-                            "note": body["note"], "continue": go_on, "extend": bool(ext)})
-            if go_on:
-                await self._go_on_with_findings(held["registered"])
-            await self.save()
-            return {"id": fid, "triage_sha256": digest, "held": bool(t.get("held")), "status": self.s["status"]}
-
-    def path_suggestions(self) -> list[dict[str, Any]]:
-        """给已补登的发现加路径, proposed for a person to agree to: for each held check that has a finding added for it
-        already, the files its role cannot write that would let it fix it. From what the role said (a path in its
-        replies about the finding that is in the project and outside its scope) and, for a unit-test finding no test
-        names yet (TR §4.1), the test file of its location when the project has it already (a new one would not be
-        compiled: reference-project/tests/CMakeLists.txt names its test sources one by one), proposed on its own to
-        the role whose scope has it (the tester: the developer is never given tests/**), or to the finding's role
-        when no role's has it. [] when there is nothing to propose; nothing changes here."""
-        t, data = self.s["tests"], self._approved_triage()
-        held, wt = t.get("held"), self.s.get("run_wt")
-        if not held or not data or not wt:
-            return []
-        root = Path(wt)
-        added = [f for f in data.get("findings") or [] if isinstance(f, dict) and isinstance(f.get("added"), dict)]
-        rows = {r["name"]: r for r in t.get("checks") or []}
-        out: list[dict[str, Any]] = []
-        for c in held.get("checks") or []:
-            mine = [f for f in added if f["added"].get("found_by") == f"checks/{c}.sh"]
-            owners = [o for o in (rows.get(c) or {}).get("owners") or [] if o in self.impl]
-            role = owners[0] if owners else next(iter(self.impl), None)
-            if not mine or role is None:
-                continue
-            first, ids = mine[0], {f["id"] for f in mine}
-            loc = str(first["added"].get("location") or "")
-            same = [f["id"] for f in mine[1:] if f["added"].get("location") == loc]
-            said_paths, said = cause_paths(self._replies(role), FINDING_SAID, lambda m: bool(ids & _ids_in(m)),
-                                           self._free(root, role))
-            also = (f"。{'、'.join(same)} 和 {first['id']} 是同一个失败，提交说明一并写上 {first['id']}、{'、'.join(same)}"
-                    if same else "")
-            if said_paths:
-                out.append({"extend": first["id"], "check": c, "role": role, "paths": said_paths,
-                            "note": (f"{self.title(role)}说：{said}" + also)[:1000]})
-            reasons = " ".join(str(x) for x in (rows.get(c) or {}).get("reasons") or [])
-            for f in mine:
-                stem = Path(str(f["added"].get("location") or "").split(":")[0]).stem
-                test = f"tests/test_{stem}.cpp"
-                owner = self._owner_of(test, role)
-                if (f.get("evidence") == "unit-test" and f"{f['id']}: triaged as fix with evidence unit-test, but no test" in reasons
-                        and stem and _proposable(root, test) and test not in said_paths
-                        and (owner in self.test_writers + self.impl if owner
-                             else not gitwork.matches(test, self.roles[role]["writable"]))):
-                    note = (f"{f['id']} 的证据是单元测试，还没有测试写它的编号（TR §4.1）：在 {test} 里加"
-                            + (f"。这个文件本来就在{self.title(owner)}的可改范围里，交给它一轮来写" if owner else ""))
-                    out.append({"extend": f["id"], "check": c, "role": owner or role, "paths": [test],
-                                "note": (note + (also if f is first else ""))[:1000]})
-        return out
-
-    def _free(self, root: Path, role: str) -> Any:
-        """Whether a path a role named can be proposed to a person for it: a file of the project (_proposable),
-        outside the role's scope and not in another role's scope."""
-        others = [r["writable"] for k, r in self.roles.items() if k != role and r.get("writable")]
-
-        def free(p: str) -> bool:
-            return (_proposable(root, p) and not gitwork.matches(p, self.roles[role]["writable"])
-                    and not any(gitwork.matches(p, g) for g in others))
-        return free
-
-    def _owner_of(self, p: str, role: str) -> str | None:
-        """The other role whose scope has p (the first in the team file), to propose p to. None when no other role's
-        scope has it."""
-        for k, r in self.roles.items():
-            if k != role and r.get("writable") and gitwork.matches(p, r["writable"]):
-                return k
-        return None
-
-    def _replies(self, role: str) -> list[str]:
-        return [str(a.get("reply") or "") for a in self.lane(role)["attempts"]]
-
-    def finding_prefill(self) -> list[dict[str, Any]]:
-        """补登发现 (a new finding), filled in for a person to check: for each held check, the files its role said the
-        cause is in and it cannot change, in a paragraph of its replies that names the check, and why in its words.
-        [] when it named none; nothing changes here."""
-        t, wt = self.s["tests"], self.s.get("run_wt")
-        held = t.get("held")
-        if not held or not wt:
-            return []
-        rows = {r["name"]: r for r in t.get("checks") or []}
-        names = sorted({c["name"] for c in self.team.get("checks") or []} | set(held.get("checks") or []), key=len)
-        word = re.compile(rf"(?<![\w/.-])(?:{'|'.join(re.escape(n) for n in names[::-1])})(?![\w/.-])")
-        out: list[dict[str, Any]] = []
-        for c in held.get("checks") or []:
-            owners = [o for o in (rows.get(c) or {}).get("owners") or [] if o in self.impl]
-            role = owners[0] if owners else next(iter(self.impl), None)
-            if role is None:
-                continue
-            paths, said = cause_paths(self._replies(role), word, lambda m, c=c: m == c, self._free(Path(wt), role))
-            if paths:
-                out.append({"check": c, "role": role, "paths": paths, "note": f"{self.title(role)}说：{said}"})
-        return out
-
-    async def _go_on_with_findings(self, registered: list[dict[str, Any]]) -> None:
-        """The hold ends: each role named gets one more round of each check it was given a finding for (the check's
-        limit and the role's own), continuing its session with the findings."""
-        t = self.s["tests"]
-        t["held"] = None
-        if self.ended:
-            self._resume()
-        rounds, granted = t.setdefault("rounds", {}), t.setdefault("granted", {})
-        for c in dict.fromkeys(r["check"] for r in registered):
-            granted[c] = int(granted.get(c) or 0) + 1
-            rounds[c] = int(rounds.get(c) or 0) + 1
-        mgr = self.d.manager()
-        for key in [k for k in self.order if any(r["role"] == k for r in registered)]:
-            mine = [r for r in registered if r["role"] == key]
-            lane = self.lane(key)
-            lane["extra"] = int(lane.get("extra") or 0) + 1
-            lane["stuck"] = False
-            if lane.get("merged_sha"):
-                lane["status"] = "merged"
-            names = {r["check"] for r in mine}
-            failing = [c for c in t["cases"] if c["id"] in names] or [{"id": n, "ac": n, "name": n, "file": ""} for n in names]
-            self.say("bounce", "bounce.finding", {"ids": [r["id"] for r in mine], "cases": sorted(names), "r_role": key},
-                     role=key, frm="tests", to=key, data={"cases": sorted(names)})
-            await self._start(key, "fix", mgr, failing=failing, found=mine)
-        self._settle()
-
-    def _found_task(self, key: str, n: int, found: list[dict[str, Any]], caught_up: bool) -> str:
-        s, lane = self.s, self.lane(key)
-        rows = {r["name"]: r for r in s["tests"].get("checks") or []}
-        lines = [self._tag(key, n), "", f"你是开发团队里的「{self.title(key)}」。app 在运行分支 `{s['branch']}` 上跑的检查没过，"
-                 "停下来交给人决定。负责人按 TR §4.4 把检查发现的问题补登成分诊里的发现，交给你修："]
-        for f in found:
-            how = {"fix": "修复", "justify": "说明", "defer": "延后"}.get(f["decision"], f["decision"])
-            extra = f"，证据 {f['evidence']}" if f.get("evidence") else ""
-            lines.append(f"- {f['id']}（{f['check']} 发现，{how}{extra}）：{f['location']}" + (f"。负责人说：{f['note']}" if f.get("note") else ""))
-        lines += ["", "没过的检查和它们的原因："]
-        for c in dict.fromkeys(f["check"] for f in found):
-            row = rows.get(c) or {}
-            reasons = row.get("reasons") or [row.get("summary") or "没过"]
-            lines += [f"- {c}：{x}" for x in reasons[:8]]
-        added = sorted({g for f in found for g in f.get("added_paths") or []})
-        if added:
-            lines += ["", f"为了这些发现，你的可写范围加了：{'、'.join(f'`{g}`' for g in added)}。"]
-        if any(f.get("evidence") == "unit-test" for f in found):
-            ids = "、".join(f["id"] for f in found if f.get("evidence") == "unit-test")
-            lines.append(f"{ids} 的证据是单元测试：新加或改的测试要在名字或测试体里写它的编号（TR §4.1）。")
-        if caught_up:
-            lines += ["", "app 已经把你的分支快进到运行分支的最新提交：测试和别的角色的代码都在你的工作目录里了。"]
-        cite = "、".join(f["id"] + (f"（behaviour 为 true，再写事实条目 {'或'.join(f['facts'])}）" if f.get("behaviour") and f.get("facts") else "")
-                        for f in found)
-        lines += ["", f"在你的工作目录 {lane['worktree']}（分支 {lane['branch']}）里把它们修好。你只能改：{self._writable(key)}。",
-                  f"每个提交说明都写它修的发现编号：{cite}（TR §7.2）。",
-                  f"每个检查的完整结果在 `{s['tests'].get('results')}/<检查>.json` 和 `<检查>.log`；检查由 app 重跑，你不能改它们。"]
-        return "\n".join(lines + self._closing(key))
-
     async def _integrate(self, key: str) -> None:
         """Commit its leftovers, record what it changed, merge it into the run branch."""
         s, lane, role = self.s, self.lane(key), self.roles[key]
         wt = Path(lane["worktree"])
-        if self._traced():  # from the triage's base on, every commit cites its findings: the role commits its own work
-            left = await gitwork.uncommitted(wt, role["writable"])
-            if left:
-                await self._trace_back(key, f"这些改动没有提交：{'、'.join(left[:12])}。检查只看提交了的代码，app 也不替你提交"
-                                       "（app 的提交写不出它对应哪个发现）。")
-                return
-        paths, sha = await gitwork.commit_leftovers(wt, role["writable"], key) if not self._traced() else ([], None)
+        # commit subjects are `[role] REQ-RB1-007 …` and nothing checks them (open question 8): the app commits what a
+        # role left uncommitted
+        paths, sha = await gitwork.commit_leftovers(wt, role["writable"], key)
         if paths:
             lane.setdefault("seen_commits", []).append(sha)
             self.say("committed", "committed.app", {"r_role": key, "n": len(paths)}, role=key)
@@ -1473,29 +1042,7 @@ class TeamRun:
                 await self._start(key, "revise", self.d.manager(), review=f"你写的分工文件 `{own['file']}` 用不了：{err}。"
                                   "按任务说明里的格式改好它（只改这个文件也行），再提交。")
                 return
-        tri = role.get("triage")
-        if tri and lane.get("gate") != "approved":
-            err = self._triage_problems(key)
-            if err:  # a triage the checks would refuse goes back before it reaches the gate
-                if lane["attempt"] >= self.max_attempts(key):
-                    self._fail_lane(key, f"分诊文件 {tri['file']} 不合格式，修改的轮数用完了：{err[0]}")
-                    return
-                self.say("bounce", "bounce.triage_format", {"r_role": key, "error": err[0]}, role=key, frm="run", to=key)
-                await self._start(key, "revise", self.d.manager(), review=f"你写的 `{tri['file']}` 不合 checks/README.md 的格式，"
-                                  "检查会拒绝它：\n" + "\n".join(f"- {e}" for e in err[:20]) + "\n\n改好再提交。")
-                return
         message = f"[run] 合入{self.title(key)}（第 {lane['attempt']} 轮）"
-        if self._traced():
-            messages = await self._unmerged_messages(key)
-            bad = [f"{sha[:12]}「{msg.strip().splitlines()[0][:60] if msg.strip() else ''}」：{why}"
-                   for sha, msg in messages for why in [triage_mod.commit_problem(msg, self._approved_triage() or {})] if why]
-            if bad and self._hold_unregistered(key, [m for _, m in messages]):
-                return
-            if bad:
-                await self._trace_back(key, "这些提交的说明 checks/trace.sh 不会通过（TR §7.2）：\n" + "\n".join(f"- {b}" for b in bad[:12]))
-                return
-            tail = triage_mod.trailer([m for _, m in messages], self._approved_triage() or {})
-            message += f"\n\n{tail}" if tail else ""
         res = await gitwork.merge(Path(s["run_wt"]), lane["branch"], message)
         self._head = None
         now = self.d.now()
@@ -1507,7 +1054,7 @@ class TeamRun:
             if key in self.test_writers and att["kind"] == "fix":
                 for k in self.impl:  # the tests changed: an implementer that gave up on the old ones may be sent back
                     self.lane(k)["stuck"] = False
-            if (key in self.test_writers and self._approved_triage() is not None
+            if (key in self.test_writers and self.s.get("build_base")
                     and all(self.lane(k)["status"] in ("waiting", "skipped") for k in self.impl if k != key)):
                 lane["first"] = {"status": "pending"}  # tests first: the developers wait until they fail on the base
             self.say("merged", "merged", {"r_role": key}, role=key, frm=key, to="run")
@@ -1520,8 +1067,8 @@ class TeamRun:
                     self._read_delivery(key, role["delivery"])
                 if role.get("questions"):
                     self._read_questions(key, role["questions"])
-                if role.get("triage"):
-                    self._triage_questions(key)
+                if self._freeze_spec(key):
+                    self._freeze_proposal(key)
                 if att["kind"] == "discuss":  # it answered and changed its documents: the person looks again
                     self._discussed(key, att, changed=True)
                 else:
@@ -1601,12 +1148,13 @@ class TeamRun:
 
     def _run_tests(self, run_wt: Path, head: str) -> Awaitable[dict[str, Any]]:
         """One test run of *head*; the team file's checks get a results directory of their own per round, outside the
-        worktrees, and the approved triage (kept beside the repository)."""
+        worktrees, and the twin's staged build in ``<results>/twin-run`` (robot.py)."""
         if not self.team.get("checks"):
             return self.d.run_tests(run_wt, self._tested_team())
         t, root = self.s["tests"], Path(self.s["repo"]).parent
         t["round"] = int(t.get("round") or 0) + 1
-        return self._round(head=head, results=root / "results" / str(t["round"]), triage=root / TRIAGE_FILE)
+        results = root / "results" / str(t["round"])
+        return self._round(head=head, results=results, run=results / robot_mod.TWIN_RUN, prepare=self._prepare)
 
     def _round(self, **kw: Any) -> Awaitable[dict[str, Any]]:
         """A round of the team file's checks (kw as checks.run_checks); in servers mode (D17) one the servers held by
@@ -1660,25 +1208,17 @@ class TeamRun:
         if self._first is not None:
             self._first[1].cancel()
             self._first = None
-        if self._bench is not None:  # cc1.sh killed mid-action leaves the target unknown, for a person (bench/README.md)
+        if self._bench is not None:  # gate.py killed mid-action leaves the target unknown, for a person (bench/README.md)
             self._bench.cancel()
             self._bench = None
 
-    def _approved_triage(self) -> dict[str, Any] | None:
-        """The approved triage beside the run's repository (None: none yet, or the team has no triage)."""
-        try:
-            data = json.loads((Path(self.s["repo"]).parent / TRIAGE_FILE).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return None
-        return data if isinstance(data, dict) and isinstance(data.get("approved"), dict) else None
-
     async def _tests_first(self) -> None:
-        """Tests first (D6): once the tester is merged, its new tests run on the triage's base commit in the build
-        container, in the background; every test for a fix must fail there. One that does not goes back to the tester
+        """Tests first (D3, D4 step 6): once the tester is merged, its new tests run on the commit the run branch had
+        when the 开工 gate was approved, in the build container, in the background; every new test must fail there. One that does not goes back to the tester
         (a round of its own, as any send-back); the developers start only when they all fail."""
         key = next((k for k in self.test_writers if (self.lane(k).get("first") or {}).get("status") == "pending"), None)
-        triage = self._approved_triage()
-        if key is None or triage is None:
+        base = self.s.get("build_base")
+        if key is None or not base:
             return
         lane, head = self.lane(key), await self.run_head()
         if self._first is not None and self._first[0] != head:
@@ -1692,7 +1232,7 @@ class TeamRun:
                 return
             first = servers_mod.tests_first if servers_mod.on(self.team) else checks.tests_first
             self._first = (head, asyncio.create_task(first(
-                Path(self.s["run_wt"]), self.team, base=str(triage.get("base") or ""), head=head, triage=triage,
+                Path(self.s["run_wt"]), self.team, base=str(base), head=head,
                 results=root / "results" / "tests-first" / str(n))))
             await asyncio.sleep(0)
         if not self._first[1].done():
@@ -1775,49 +1315,39 @@ class TeamRun:
         await self.stop(status="failed", code="run.servers_held", params={"error": why[:300]})
 
     def _finale_due(self) -> bool:
-        """Every role is in, the reviewer let it through, and the latest round of the checks before the bench passed
-        on what is merged: the bench actions come next (D3), then the checks after them."""
+        """Every role is in, the reviewer let it through, and the latest round of the checks before the flash passed
+        on what is merged: the flash plan comes next (D4 step 11), then the console's steps."""
         t = self.s["tests"]
-        return (bool(self.team.get("bench")) and not self.ended and not self.s["needs_test"]
+        return (bool(self.team.get("robot")) and not self.ended and not self.s["needs_test"]
                 and all(self._settled(k) for k in self.order)
                 and not any(self.lane(k)["status"] in ACTIVE for k in self.order)
                 and t["total"] > 0 and not t["failed"] and not t.get("held"))
 
     async def _bench_step(self, mgr: Any) -> None:
-        """The bench, for the build the checks passed: doctor.sh and what the bench needs (D10), deploy, replay, then
-        the checks after the bench on the run directory and the baseline, each in the background. Each bench action
-        waits for a person at the operator console (D3); whatever stops one goes to a person (``held``)."""
+        """The robot, for the build the checks passed (D4 steps 11 to 15): the flash plan (the image signed, its
+        manifest), the flash and its trial start, the test move, then every check again on the final commit. The flash
+        and the test move each wait for a person at the operator console (D5): the app only asks. Whatever stops a step
+        goes to a person (``held``); a trial start that goes back to the previous image goes back to the developer."""
         if not self._finale_due():
             return
-        t, root = self.s["tests"], Path(self.s["repo"]).parent
+        t = self.s["tests"]
         b = self.s.get("bench")
-        if b is None or b["head"] != t["head"]:  # a new build: the bench starts over with it
+        if b is None or b["head"] != t["head"]:  # a new build: the robot starts over with it
             n = int((b or {}).get("n") or 0) + 1
-            artifact = Path(t["results"]) / bench_mod.ARTIFACT
-            run_dir: str | None = str(root / "bench" / f"run-{n}")
-            if servers_mod.on(self.team):  # the bench server deploys what the build server published (D17)
-                try:
-                    artifact = servers_mod.setup(self.team).build_state / "results" / bench_mod.ARTIFACT
-                except servers_mod.Unavailable:
-                    pass
-                run_dir = None  # the bench server's runs/run-<n>, known once the replay is done
-            b = self.s["bench"] = {"head": t["head"], "n": n, "step": "doctor", "running": None, "held": None,
-                                   "doctor": (b or {}).get("doctor"), "actions": list((b or {}).get("actions") or []),
-                                   "artifact": str(artifact), "run_dir": run_dir, "after": None}
+            b = self.s["bench"] = {"head": t["head"], "n": n, "step": "plan", "running": None, "held": None,
+                                   "actions": list((b or {}).get("actions") or []), "results": t.get("results"),
+                                   "plan": None, "flash": None, "move": None, "lease": (b or {}).get("lease")}
             self.say("bench", "bench.go", {"n": n})
         if b["held"] or b["step"] == "done":
             return
         if self._bench is None:
-            if b["running"]:  # it was going when the app stopped: what it did on the bench is a person's to check
+            if b["running"]:  # it was going when the app stopped: what it did on the robot is a person's to check
                 b["running"] = None
                 self._bench_hold("hold.restart", {"step": b["step"]})
                 return
-            busy = self._servers_busy() if b["step"] != "doctor" else ""
+            busy = self._servers_busy()
             if busy:
                 self._bench_hold("hold.servers", {"why": busy})
-                return
-            if b["step"] == "deploy" and not servers_mod.on(self.team) and not Path(b["artifact"]).is_file():
-                self._bench_hold("hold.no_artifact", {"artifact": b["artifact"]})
                 return
             b["running"] = b["step"]
             self._bench = asyncio.create_task(self._bench_task(b))
@@ -1835,126 +1365,149 @@ class TeamRun:
         await self._bench_done(b, res, mgr)
 
     def _bench_task(self, b: dict[str, Any]) -> Awaitable[Any]:
-        spec, root, step = self.team["bench"], Path(self.s["repo"]).parent, b["step"]
+        cfg, root, step = self.team["robot"], Path(self.s["repo"]).parent, b["step"]
         log = root / "bench" / f"{step}-{b['n']}.log"
-        if step == "doctor":
-            return bench_mod.doctor(spec["doctor"], log)
         if step == "rerun":
             return self._rerun(b)
-        if step == "after":
-            return self._round(head=b["head"], results=root / "results" / f"after-{b['n']}", phase="after_bench",
-                               triage=root / TRIAGE_FILE, run=Path(b["run_dir"]) if b["run_dir"] else None,
-                               baseline=Path(spec["baseline"]).expanduser())
-        if servers_mod.on(self.team):  # deploy and replay through the bench server (D17)
+        if servers_mod.on(self.team):  # the flash plan, the flash and the move through the build and robot servers
             return servers_mod.physical(self.team, root, step, f"{step} {b['n']}")
-        cmd = bench_mod.argv(spec[step], {"artifact": b["artifact"], "run": b["run_dir"]})
-        return bench_mod.run(cmd, log, bench_mod.ACTION_TIMEOUT_S, env={"CC1_REQUESTER": f"{APP_NAME} {self.rid}"})
+        if step == "plan":
+            return robot_mod.flash_plan(cfg, Path(b["results"]), root / "bench" / f"signed-{b['n']}",
+                                        robot_mod.next_sequence(cfg), log)
+        return self._robot_action(b, step, log)
+
+    async def _robot_action(self, b: dict[str, Any], step: str, log: Path) -> dict[str, Any]:
+        """``gate.py flash`` or ``gate.py move`` with this run's lease (acquired once, kept for the run's steps). Each
+        waits at the operator console for a person; → {kind: ok | refused | failed, why, entry}."""
+        cfg = self.team["robot"]
+        twin_version = str(cfg.get("twin_version") or "")
+        if not b.get("lease"):
+            rc, out, err = await robot_mod.gate(cfg, ["lease", "acquire", f"{APP_NAME} {self.rid}"], log, self.rid)
+            entry = robot_mod.parse_entry(out) if rc == 0 else None
+            if not entry or not entry.get("token"):
+                return {"kind": "refused", "why": f"租约没拿到：{err or out}"[:300], "entry": None}
+            b["lease"] = entry["token"]
+        if step == "flash":
+            plan = b["plan"] or {}
+            args = ["flash", plan["manifest"], plan["image"], "--results", str(b["results"]), "--lease", b["lease"]]
+        else:
+            mv = cfg.get("move") or {}
+            args = ["move", "--lease", b["lease"], "--speed", str(int(mv.get("speed_mm_s", 100))),
+                    "--turn", str(int(mv.get("turn_decideg_s", 0))), "--seconds", str(float(mv.get("seconds", 1.0)))]
+        rc, out, err = await robot_mod.gate(cfg, args, log, self.rid, timeout=robot_mod.ACTION_TIMEOUT_S,
+                                            twin_version=twin_version)
+        entry = robot_mod.parse_entry(out) if rc == 0 else None
+        if rc == 0 and entry:
+            return {"kind": "ok", "why": "", "entry": entry}
+        if rc == 1:
+            return {"kind": "refused", "why": (err or out).replace("refused: ", "", 1)[:400], "entry": None}
+        return {"kind": "failed", "why": (err or out or f"退出码 {rc}")[:400], "entry": None}
 
     async def _bench_done(self, b: dict[str, Any], res: Any, mgr: Any) -> None:
         step = b["step"]
-        if step == "doctor":
-            b["doctor"] = res
-            gaps = bench_mod.missing(self.team["bench"], res, bench_mod.read_state())
-            if gaps:
-                self._bench_hold("hold.not_ready", {"why": "；".join(g["why"] for g in gaps)}, [g["command"] for g in gaps if g["command"]])
+        cfg = self.team["robot"]
+        if step == "plan":
+            if res.get("error"):
+                self._bench_hold("hold.plan", {"why": res["error"]})
                 return
-            b["step"] = "deploy"
-            self.say("bench", "bench.deploy", {"artifact": Path(b["artifact"]).name})
-        elif step in ("deploy", "replay") and servers_mod.on(self.team):
-            kind, why, out = res["kind"], res["why"], res["out"]
-            if kind == "ok" and step == "deploy" and out.get("commit") != b["head"]:
-                kind, why = "failed", f"bench 服务器部署的是 {str(out.get('commit'))[:12]} 的构建，不是这一轮的 {b['head'][:12]}"
-            if kind == "ok" and step == "replay":
-                if not out.get("result") or not out.get("run"):
-                    kind, why = "failed", "回放结束了，但 bench 服务器的运行目录里没有 run-result.json"
-                else:
-                    with contextlib.suppress(servers_mod.Unavailable):
-                        b["run_dir"] = str(servers_mod.setup(self.team).bench_state / "runs" / str(out["run"]))
-            b["actions"].append({"action": step, "at": self.d.now(), "outcome": kind, "why": why, "rc": None,
-                                 **{k: out[k] for k in ("request", "digest") if out.get(k)}})
-            if kind != "ok":
-                self._bench_hold("hold.deploy" if step == "deploy" else "hold.replay", {"kind": kind, "why": why})
-                return
-            b["step"] = "replay" if step == "deploy" else "after"
-            self.say("bench", "bench.replay" if step == "deploy" else "bench.replayed",
-                     {"run_dir": b["run_dir"]} if step != "deploy" else None)
-        elif step in ("deploy", "replay"):
-            rc, tail = res
-            kind, why = bench_mod.outcome(rc, tail, bench_mod.read_state()["target"])
-            if kind == "ok" and step == "replay" and not (Path(b["run_dir"]) / "run-result.json").is_file():
-                kind, why = "failed", f"回放结束了，但运行目录 {b['run_dir']} 里没有 run-result.json"
-            b["actions"].append({"action": step, "at": self.d.now(), "outcome": kind, "why": why, "rc": rc})
-            if kind != "ok":
-                self._bench_hold("hold.deploy" if step == "deploy" else "hold.replay", {"kind": kind, "why": why})
-                return
-            b["step"] = "replay" if step == "deploy" else "after"
-            self.say("bench", "bench.replay" if step == "deploy" else "bench.replayed", {"run_dir": b["run_dir"]} if step != "deploy" else None)
-        elif step == "after":
-            b["after"] = {k: res[k] for k in ("at", "passed", "failed", "total", "checks", "results")}
-            self.say("tests", "tests.after", {"passed": res["passed"], "total": res["total"]}, data={"checks": [[r["name"], r["verdict"]] for r in res["checks"]],
-                                                                               "phase": "after_bench", "ms": _ms(res["checks"])})
-            if not res["failed"]:
-                if any(c["when"] == "release" for c in self.team["checks"]):
-                    b["step"] = "rerun"
-                    self.say("bench", "bench.rerun", data={"step": "rerun"})
-                else:
-                    b["step"] = "done"
-                return
-            res["cases"] = [{**c, "results": res["results"]} for c in res["cases"]]
-            await self._check_bounce(mgr, res)
-            if res.get("held"):
-                b["after"]["held"] = res["held"]
-                self._bench_hold("hold.after_bench", {"why": res["held"]["why"]})
-                return
-            for k in self.order:  # the fix changes what the reviewer let through: it looks again before the bench
-                if not self.roles[k]["writable"] and self.lane(k)["status"] == "done":
-                    self.lane(k).update(status="waiting", passed=False)
-
-        elif step == "rerun":
+            b["plan"] = res
+            b["step"] = "flash"
+            self.say("bench", "bench.plan", {"seq": res["sequence"], "digest": str(res["payload_digest"])[:12],
+                                             "signed": res["signed_with"]},
+                     data={"plan": {k: res[k] for k in ("sequence", "payload_digest", "build_digest", "signed_with")}})
+            return
+        if step == "rerun":
             rerun = self.s["rerun"] = res
             self.say("tests", "tests.rerun", {"verdict": rerun["release"]["verdict"], "differs": [d["name"] for d in rerun["differs"]]},
                      data={"checks": [[r["name"], r["verdict"]] for r in rerun["checks"]], "differs": rerun["differs"], "phase": "rerun"})
             if rerun["release"]["verdict"] != "PASS":
-                rel = rerun["release"]  # BLOCKED: release.sh, or the build server (D17), gave no verdict
+                rel = rerun["release"]
                 self._bench_hold("hold.release", {"why": "；".join(rel["reasons"][:3] or [rel["summary"]]),
                                                   "blocked": rel["verdict"] == "BLOCKED" or None})
                 return
             b["step"] = "done"
+            return
+        b["actions"].append({"action": step, "at": self.d.now(), "outcome": res["kind"], "why": res["why"],
+                             **({"request": res["entry"].get("id")} if res.get("entry") else {})})
+        if res["kind"] != "ok":
+            state = robot_mod.read_state(cfg)
+            cmds = [robot_mod.console_command(cfg)]
+            if (state.get("target") or {}).get("state") == "unknown":
+                cmds.append(robot_mod.console_command(cfg).replace(" --lang zh", " reconcile"))
+            self._bench_hold("hold.flash" if step == "flash" else "hold.move", {"kind": res["kind"], "why": res["why"]}, cmds)
+            return
+        entry = res["entry"]
+        if step == "flash":
+            b["flash"] = entry
+            if entry.get("result") == "reverted" or str(entry.get("result") or "").endswith("self-test failed"):
+                # TR §7.2: a trial start that goes back is a failure of the change: back to the developer (D4 step 13)
+                self.say("bench", "bench.reverted", {"how": entry.get("trial") or entry.get("result")})
+                dev = next((k for k in self.impl if self.lane(k).get("merged_sha")), None)
+                why = (f"刷写到仿真板上以后试运行没有确认（{entry.get('result')}，{entry.get('trial') or ''}），"
+                       f"MCUboot 退回了上一个镜像。自检结果：{(entry.get('kept') or {}).get('selftest')}。")
+                if dev is None or self.lane(dev)["attempt"] >= self.max_attempts(dev):
+                    self._bench_hold("hold.reverted", {"why": why})
+                    return
+                case = {"id": "flash", "ac": "flash", "name": "gate.py flash", "file": "", "status": "fail",
+                        "verdict": "FAIL", "tier": "emulation", "owner": dev, "ms": 0, "message": why}
+                self.s["needs_test"] = False
+                await self._start(dev, "fix", mgr, failing=[case])
+                self.s["bench"] = None
+                return
+            b["step"] = "move"
+            self.say("bench", "bench.flashed", {"seq": (entry.get("kept") or {}).get("sequence")})
+        elif step == "move":
+            b["move"] = entry
+            b["step"] = "rerun"
+            self.say("bench", "bench.rerun", data={"step": "rerun"})
 
     async def _rerun(self, b: dict[str, Any]) -> dict[str, Any]:
-        """D9: every check again on the final commit, in a new results directory (each check builds from ``git archive``
-        into ``<results>/work``, so nothing of an earlier round is used), on the run directory of the last replay
-        (release.sh asks that the after-bench checks judged the build it checked: a fresh replay would need another
-        deploy); then release.sh on it all and the evidence page. Which checks' verdict differs from the run's last."""
-        root, spec = Path(self.s["repo"]).parent, self.team["bench"]
+        """D7, step 15: every check again on the final commit, in a new results directory (each check builds from
+        ``git archive`` into ``<results>/work``, so nothing of an earlier round is used); then what the app checks of
+        the evidence before it enables sign-off. Which checks' verdict differs from the run's last."""
+        root = Path(self.s["repo"]).parent
         results = root / "results" / "rerun"
         await asyncio.to_thread(shutil.rmtree, results, True)
         results.mkdir(parents=True)
-        common = {"head": b["head"], "results": results, "triage": root / TRIAGE_FILE, "run": Path(b["run_dir"]),
-                  "baseline": Path(spec["baseline"]).expanduser()}
-        rows = []
-        for phase in ("before_bench", "after_bench"):
-            rows += (await self.d.run_tests(Path(self.s["run_wt"]), self._tested_team(), phase=phase, **common))["checks"]
+        wall = await self.d.run_tests(Path(self.s["run_wt"]), self._tested_team(), head=b["head"], results=results,
+                                      run=results / robot_mod.TWIN_RUN, prepare=self._prepare)
+        rows = wall["checks"]
         limits = {c["name"]: c["max_rounds"] for c in self.team["checks"]}
         (results / "repair-rounds.json").write_text(json.dumps(  # TR §5.2: the limits in use, with the run
-            {"rounds": self.s["tests"].get("rounds") or {}, "limits": limits,
-             "granted": self.s["tests"].get("granted") or {}}, ensure_ascii=False) + "\n", encoding="utf-8")
-        release = (await self.d.run_tests(Path(self.s["run_wt"]), self._tested_team(), phase="release", **common))["checks"]
-        page = None
-        if self.team.get("evidence_page"):
-            make_page = servers_mod.evidence_page if servers_mod.on(self.team) else checks.evidence_page
-            page = await make_page(self.team["evidence_page"], self.team, results, root / TRIAGE_FILE)
-        last = {r["name"]: r["verdict"] for r in (self.s["tests"].get("checks") or []) + ((b.get("after") or {}).get("checks") or [])}
+            {"rounds": self.s["tests"].get("rounds") or {}, "limits": limits}, ensure_ascii=False) + "\n", encoding="utf-8")
+        flashes = [b["flash"]] if b.get("flash") else []
+        problems = [f"{r['name']}：{r['verdict']}" for r in rows if r["verdict"] != "PASS"]
+        problems += robot_mod.evidence_problems(results, flashes, b.get("plan"))
+        page = results / "evidence.md"
+        if not page.is_file():
+            problems.append("证据页还没有：生成器是第 8 项，还没做")
+        last = {r["name"]: r["verdict"] for r in self.s["tests"].get("checks") or []}
         now = {r["name"]: r["verdict"] for r in rows}
-        rel = release[0] if release else {"verdict": "BLOCKED", "reasons": ["团队配置里没有 release 检查"], "summary": ""}
+        verdict = "PASS" if not problems else ("FAIL" if any(r["verdict"] == "FAIL" for r in rows) else "BLOCKED")
         return {"at": self.d.now(), "head": b["head"], "results": str(results),
                 "checks": [{k: r[k] for k in ("name", "verdict", "tier", "summary", "reasons")} for r in rows],
                 "differs": [{"name": n, "was": last.get(n), "now": now.get(n)} for n in dict.fromkeys([*last, *now])
                             if last.get(n) != now.get(n)],
-                "release": {k: rel[k] for k in ("verdict", "summary", "reasons")}, "evidence": str(page) if page else None}
+                "release": {"verdict": verdict, "summary": "签字前的独立重跑和证据核对", "reasons": problems[:20]},
+                "evidence": str(page) if page.is_file() else None}
+
+    async def _prepare(self, name: str, results: Path, project: Path, head: str, verdicts: dict[str, str]) -> str:
+        """Before a check of a round (checks.run_checks): what direct mode hands it (robot.py). "" when it can run."""
+        cfg = self.team.get("robot")
+        if name == "sbom" and cfg and verdicts.get("build") == "PASS":
+            return await robot_mod.hand_over_bootloader(cfg, self.team, results, project, head)
+        if name == "fidelity" and self.team.get("twin"):
+            why = robot_mod.stage_twin(results)
+            if why:
+                return why
+            summary = await robot_mod.push_tests(self.team, results)
+            self.say("tests", "tests.push", {"verdict": summary["verdict"], "passed": summary["passed"],
+                                             "total": summary["tests"], "rated": summary["rated_n_s"]},
+                     data={"push": summary})
+        return ""
 
     def _bench_hold(self, code: str, params: dict[str, Any], commands: list[str] | None = None) -> None:
-        """The bench waits for a person: the reason, and the commands they run for it (D10). No automatic retry."""
+        """The robot step waits for a person: the reason, and the commands they run for it. No automatic retry."""
         b = self.s["bench"]
         params = messages.clean(params) or {}
         b["held"] = {"step": b["step"], "why": " ".join(self.msg(code, params).split())[:400], "code": code, "params": params,
@@ -1962,11 +1515,11 @@ class TeamRun:
         self.say("failed", "failed.bench", {"why": {"code": code, "params": params}}, data={"commands": b["held"]["commands"]})
 
     def _first_review(self, res: dict[str, Any]) -> str:
-        return "\n".join([f"app 在需求提交 `{res['base'][:12]}` 的代码上跑了你的新测试（构建容器里、和 unit.sh 一样构建，"
-                          "不带消毒器）。TR §4.1 要求测试在修复之前失败，这些不满足：", ""]
+        return "\n".join([f"app 在开工提交 `{res['base'][:12]}` 的代码上跑了你的新测试（构建容器里、和 unit.sh 一样构建，"
+                          "不带消毒器）。TR §4.1 要求测试在改动之前失败，这些不满足：", ""]
                          + [f"- {r}" for r in res["reasons"][:15]]
-                         + ["", "改测试：断言 VSTATD-IF 规定的正确行为，让它在需求提交上失败、修好以后通过；测试名或测试体里写发现编号。"
-                            f"每次跑的结果在 `{res['results']}`。"])
+                         + ["", "改测试：断言 REQ-RB1-007 要的行为，让它在开工提交上失败、改好以后通过；只用已有的函数和宿主 HAL 的替身，"
+                            f"否则它在开工提交上编译不过、跑不起来。每次跑的结果在 `{res['results']}`。"])
 
     async def _check_bounce(self, mgr: Any, wall: dict[str, Any] | None = None) -> None:
         """A round of the team file's checks (the test wall, or *wall*: the checks after the bench): each failure back
@@ -2071,8 +1624,8 @@ class TeamRun:
             s["verdict"] = f"审查说{first[:30]}" if first else "审查没有给结论"
             if lane.get("gate") == "pending" or any(self.lane(k)["status"] not in ("merged", "done", "skipped") for k in self._after(key)):
                 return  # a person's gate, or a role after the review: _settle ends the run once they are done
-            if self.team.get("bench"):
-                return  # the bench actions and the checks after them come next (_bench_step); _settle ends the run
+            if self.team.get("robot"):
+                return  # the flash plan, the console's steps and the rerun come next (_bench_step); _settle ends the run
             red = int(s["tests"].get("failed") or 0)
             if red and self._hold_failing():  # the team's checks still fail: held for a person, not done
                 self._end("failed", "run.held", {"why": {"code": s["tests"]["held"]["code"],
@@ -2120,12 +1673,19 @@ class TeamRun:
         *answers*: the person's choice for each question the role put to them (``{id: {"choice": "A", "text": ""}}``;
         a question left out takes the role's recommendation). *risk*: with 退回, what the send-back kept from going live
         (``{what, amount}``, amount in yuan): kept on the run and on the 签字单. *by*: who approves (the approved
-        triage records it)."""
+        freeze record records it)."""
         async with self._lock:
             lane, role = self.lane(key), self.roles.get(key) or {}
             if self.ended or role.get("gate") != "human" or lane.get("gate") != "pending":
                 return False
             label = role.get("gate_label") or self.title(key)
+            if decision == "change" and self._freeze_spec(key):
+                # the person wants the requirement changed: the run cannot do it (the checks read the scenario's
+                # knowledge/), so it ends; the changed files are frozen again at the gate of a new run (D4)
+                lane["gate"] = None
+                self._end("stopped", "run.requirement_change", {"note": note, "by": by})
+                await self.save()
+                return True
             if decision == "discuss":
                 if not note.strip() or not self.discuss_allowed(key):
                     return False
@@ -2139,24 +1699,13 @@ class TeamRun:
             if decision == "approve":
                 if lane.get("overrule") and not note.strip():
                     return False  # overruling a review that still says 要改 takes a reason
-                if role.get("triage"):
-                    changed = await self._approve_triage(key, self._answers_for(key, answers), by.strip() or "负责人")
-                    if changed:  # not as proposed: the triage role writes the person's decisions in, the gate comes again
-                        lane["gate"] = None
-                        said = "\n".join(f"- {a['id']}「{a['q']}」：" + (f"其他：{a['text']}" if a["choice"] == "other" else
-                                         f"{a['choice']}. {a['option']}" + (f"（补充：{a['text']}）" if a["text"] else ""))
-                                         for a in changed)
-                        asked = {q["id"]: q for q in (self.s.get("questions") or {}).get(key) or []}
-                        self.say("bounce", "bounce.triage_changed", {"g_gate": key, "n": len(changed), "r_role": key}, role=key,
-                                 frm="person", to=key, data={"answers": [a["id"] for a in changed], "justified": [
-                                      a["id"] for a in changed if asked.get(a["id"], {}).get("decision") == "justify"]})
-                        await self._start(key, "revise", self.d.manager(), review=(
-                            f"人在{label}关卡上不同意这些建议，按人的决定改 `{role['triage']['file']}` 和分诊文档（改成修复的补 evidence、"
-                            "behaviour，涉及行为的补 cites 和 facts；不加入的删掉那一条），再提交：\n" + said
-                            + (f"\n\n人的意见：{note}" if note else "")))
-                        self._settle()
-                        await self.save()
-                        return True
+                if self._freeze_spec(key):  # 需求冻结: the app writes checks/frozen.json for the person (D4)
+                    if not by.strip():
+                        return False  # the record names who approved
+                    why = await self._approve_freeze(key, by.strip())
+                    if why:
+                        self.say("failed", "failed.freeze", {"why": why}, role=key)
+                        return False
                 lane.update(gate="approved", gate_note=note or None)
                 if note:
                     self.s.setdefault("gate_notes", {})[key] = note
@@ -2193,8 +1742,10 @@ class TeamRun:
                             self._sit_out(k, f"这次用不到：{why}", f"这次用不到（{self.title(key)}提议，人在{label}关卡批准）：{why}")
                 if self.s.get("gate_notes") or self.s.get("answers"):
                     await self._record_decisions()
-                if self.s.get("triage") and not self._traced() and key == self._build_start:
-                    await self._set_base()
+                if key == self._build_start and not self.s.get("build_base"):
+                    self._head = None  # D4 step 5: the commit the tests first are judged on
+                    self.s["build_base"] = await self.run_head()
+                    self.say("plan", "plan.build_base", {"base": self.s["build_base"][:12]})
             elif not role["writable"] and lane.get("overrule") and (review_targets(note, self.team["roles"])
                                                                      or review_targets(self.overrule_review(key), self.team["roles"])):
                 # the review still says 要改: one more round as it says, with what the person adds (the person's note wins)
@@ -2299,110 +1850,85 @@ class TeamRun:
         if out:
             self.say("plan", "plan.questions", {"r_role": key, "n": len(out)}, role=key, data={"questions": len(out)})
 
-    def _read_triage(self, key: str, where: Path) -> tuple[dict[str, Any] | None, list[str]]:
-        tri = self.roles[key]["triage"]
+    # --- the 需求冻结 gate (D4 step 3, D5) ----------------------------------------------------------------------- #
+
+    def _freeze_spec(self, key: str | None = None) -> dict[str, Any] | None:
+        """The team file's ``freeze`` (with its role), or None; with *key*, only when it is that role's gate."""
+        spec = self.team.get("freeze")
+        if not isinstance(spec, dict) or (key is not None and spec.get("role") != key):
+            return None
+        return spec
+
+    def _freeze_paths(self, spec: dict[str, Any]) -> tuple[Path, Path, Path]:
+        return Path(spec["knowledge"]), Path(spec["record"]), Path(spec["limits"])
+
+    def _freeze_proposal(self, key: str) -> None:
+        """What the 需求冻结 gate shows (freeze.py): each file to freeze with its SHA-256, the record already there,
+        and what is still *to be set*."""
+        spec = self._freeze_spec(key)
         try:
-            data = json.loads((where / tri["file"]).read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            return None, [f"没有 {tri['file']}"]
+            prop = freeze_mod.proposal(*self._freeze_paths(spec))
         except (OSError, ValueError) as exc:
-            return None, [f"{tri['file']} 读不了或不是 JSON：{exc}"[:200]]
-        return data, triage_mod.problems(data, Path(tri["knowledge"]))
+            prop = {"files": [], "record": None, "holds": False, "to_be_set": [], "error": str(exc)[:300]}
+        self.s["freeze_proposal"] = prop
+        self.say("plan", "plan.freeze", {"r_role": key, "n": len(prop["files"]), "to_be_set": len(prop["to_be_set"])},
+                 role=key, data={"files": [[f["name"], (f["sha256"] or "")[:12]] for f in prop["files"]]})
 
-    def _triage_problems(self, key: str) -> list[str]:
-        return self._read_triage(key, Path(self.lane(key)["worktree"]))[1]
+    async def _approve_freeze(self, key: str, by: str) -> str:
+        """The person approved the 需求冻结 gate: the app writes ``checks/frozen.json`` (freeze.py) with their name and
+        the time, then judges the base commit with ``trace.sh`` before the design starts. "" or why it could not."""
+        spec = self._freeze_spec(key)
+        knowledge, record, limits = self._freeze_paths(spec)
+        try:
+            data = await asyncio.to_thread(freeze_mod.write, knowledge, record, limits, by, self.d.now())
+        except (OSError, ValueError) as exc:
+            return str(exc)
+        self.s["freeze"] = {"record": str(record), "approved": data["approved"], "files": data["files"],
+                            "trace": "pending", "base": None}
+        self.say("plan", "plan.frozen", {"by": data["approved"]["by"], "n": len(data["files"])}, role=key,
+                 data={"files": {n: v[:12] for n, v in data["files"].items()}})
+        return ""
 
-    def _triage_questions(self, key: str) -> None:
-        """The triage gate's questions (D4), from the merged triage and the backlog; the rest is in its document."""
-        data, _ = self._read_triage(key, Path(self.s["run_wt"]))
-        rows = triage_mod.backlog(Path(self.roles[key]["triage"]["knowledge"]))
-        out = triage_mod.questions(data, rows)
-        self.s.setdefault("questions", {})[key] = out
-        self.s["triage_listed"] = triage_mod.listed(data, rows)
-        self.say("plan", "plan.triage", {"r_role": key, "n": len(out), "listed": len(self.s["triage_listed"])},
-                 role=key, data={"questions": len(out)})
-        # the gate warns about what a refactored function leaves stranded, while a person can still act on it
-        work_item = str(self.s.get("requirement") or self.team.get("work_item") or "")  # this run's, if edited
-        later = triage_mod.later_in_refactor(data, rows, work_item)
-        if later:  # only the backlog, before a run, can change these
-            self.say("plan", "plan.triage_refactor", {"items": later, "backlog": triage_mod.BACKLOG_FILE}, role=key,
-                     data={"later_in_refactor": [x["id"] for x in later]})
-        deferred = triage_mod.defer_in_refactor(data, rows, work_item)
-        if deferred:  # these the person can change here, at this gate, on each finding's own question
-            self.say("plan", "plan.triage_refactor_defer", {"items": deferred}, role=key,
-                     data={"defer_in_refactor": [x["id"] for x in deferred]})
-
-    async def _approve_triage(self, key: str, picked: list[dict[str, Any]], by: str) -> list[dict[str, Any]]:
-        """The person's answers at the triage gate: those that take a proposal as it is (A) leave it; the others
-        (another decision, or the person's own words) are the triage role's to write in, since a decision needs the
-        fields only the role can give (a fix's evidence and behaviour, a deferral's condition): returned, and the
-        triage goes back. All A: the triage is written with ``approved`` beside the repository, with its record."""
-        changed = [a for a in picked if a["choice"] != triage_mod.AGREE]
-        if changed:
-            return changed
-        data, _ = self._read_triage(key, Path(self.s["run_wt"]))
-        data = {k: v for k, v in data.items() if k != "approved"}
-        data["approved"] = {"by": by, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.d.now()))}
-        path = Path(self.s["repo"]).parent / TRIAGE_FILE
-        digest = await asyncio.to_thread(triage_mod.write, path, data)
-        self.s["triage"] = {"path": str(path), "sha256": digest, "base": data["base"], "base_set": False,
-                            "approved": data["approved"]}
-        self.say("plan", "plan.triage_approved", {"by": by, "file": TRIAGE_FILE, "sha": digest[:12]}, role=key)
-        return []
-
-    async def _set_base(self) -> None:
-        """D13: the triage's base is the run branch once the build-start gate is approved and its decisions committed:
-        every commit after it is a role's work or the app's merge of it, and cites a finding."""
-        tri = self.s.get("triage")
-        path = Path(tri["path"])
-        data = json.loads(path.read_text(encoding="utf-8"))
-        self._head = None
-        data["base"] = await self.run_head()
-        tri.update(base=data["base"], sha256=await asyncio.to_thread(triage_mod.write, path, data), base_set=True)
-        self.say("plan", "plan.triage_base", {"base": data["base"][:12]})
-
-    def _traced(self) -> bool:
-        return bool((self.s.get("triage") or {}).get("base_set"))
+    async def _freeze_trace(self) -> None:
+        """After the freeze: ``trace.sh`` on the run's head (the base: nothing of the firmware change is written yet),
+        in the background. PASS lets the design start; BLOCKED (a value still *to be set*, #72) or FAIL holds the run
+        for a person; 重试 runs it again."""
+        fr = self.s.get("freeze")
+        if not fr or fr.get("trace") != "pending":
+            return
+        trace = next((c for c in self.team.get("checks") or [] if c["name"] == "trace"), None)
+        if trace is None:
+            fr["trace"] = "PASS"
+            return
+        if self._first is None:
+            head = await self.run_head()
+            root = Path(self.s["repo"]).parent
+            self._first = (head, asyncio.create_task(self.d.run_tests(
+                Path(self.s["run_wt"]), self._tested_team(), head=head, results=root / "results" / "freeze-trace",
+                only=["trace"])))
+            await asyncio.sleep(0)
+        if not self._first[1].done():
+            return
+        task, self._first = self._first[1], None
+        try:
+            wall = task.result()
+        except checks.TestsUnavailable as exc:
+            await self.stop(status="failed", code="run.tests_failed", params={"error": str(exc)})
+            return
+        row = (wall.get("checks") or [{}])[0]
+        fr.update(trace=row.get("verdict") or "BLOCKED", base=wall.get("head"),
+                  reasons=(row.get("reasons") or [row.get("summary") or ""])[:6], results=wall.get("results"))
+        self.say("tests", "tests.freeze_trace", {"verdict": fr["trace"], "why": fr["reasons"][0] if fr["reasons"] else ""},
+                 data={"checks": [["trace", fr["trace"]]], "phase": "freeze"})
+        if fr["trace"] != "PASS":
+            await self.stop(status="failed", code="run.freeze_held",
+                            params={"verdict": fr["trace"], "why": (fr["reasons"] or [""])[0][:200]})
 
     async def _unmerged_messages(self, key: str) -> list[tuple[str, str]]:
         """(sha, message) of each commit of *key*'s branch not yet on the run branch, oldest first."""
         _, out, _ = await gitwork.git(Path(self.s["run_wt"]), "log", "--reverse", "--format=%H%x1f%B%x1e",
                                       f"HEAD..{self.lane(key)['branch']}", locks=False)
         return [tuple(rec.strip("\n").split("\x1f", 1)) for rec in out.split("\x1e") if "\x1f" in rec]
-
-    def _hold_unregistered(self, key: str, texts: list[str]) -> bool:
-        """A role sent back by the checks fixed what they found and cited finding IDs the triage does not have (a
-        defect the backlog lacks, TR §4.4): the run is held for a person to register them (D15), and the role spends
-        no round on rewriting its commit messages. True when held; False when the commits fail trace.sh otherwise."""
-        t, att = self.s["tests"], self.lane(key)["attempts"][-1] if self.lane(key)["attempts"] else {}
-        triage = self._approved_triage() or {}
-        known = set(triage_mod.decided(triage))
-        bad = [m for m in texts if triage_mod.commit_problem(m, triage)]
-        unknown = sorted({i for m in bad for i in triage_mod.FINDING_ID.findall(m) if i not in known})
-        failing = [c for c in t.get("cases") or [] if c.get("owner") == key and c["status"] == "fail"]
-        if att.get("kind") != "fix" or not failing or not unknown or not all(
-                set(triage_mod.FINDING_ID.findall(m)) - known for m in bad):
-            return False
-        rows = {r["name"]: r for r in t.get("checks") or []}
-        names = list(dict.fromkeys(c["ac"] for c in failing))
-        what = {"code": "held.unregistered", "params": {"r_role": key, "ids": unknown}}
-        first = {n: ((rows.get(n) or {}).get("reasons") or [""])[0] for n in names}
-        reason = messages.clean({"items": [{"check": n, "what": what, "reason": first[n]} for n in names]})
-        t["held"] = {"checks": names, "why": self.msg("checks.held", reason)[:300], "code": "checks.held",
-                     "params": reason, "unregistered": unknown}
-        self.lane(key).update(status="merged", stuck=False, done_at=self.d.now())
-        self.say("failed", "failed.checks", {"why": {"code": "checks.held", "params": reason}}, data={"checks": names})
-        return True
-
-    async def _trace_back(self, key: str, why: str) -> None:
-        """A role's work that checks/trace.sh would refuse goes back before it is merged (its worktree as it is)."""
-        lane = self.lane(key)
-        if lane["attempt"] >= self.max_attempts(key):
-            self._fail_lane(key, f"提交没写清对应的发现，修改的轮数用完了：{why}", keep_merged=bool(lane.get("merged_sha")))
-            return
-        self.say("bounce", "bounce.trace", {"r_role": key}, role=key, frm="run", to=key)
-        await self._start(key, "trace", self.d.manager(), review=why + "\n\n" + TRACE_RULE.format(
-            branch=self.s["branch"]))
 
     def _answers_for(self, key: str, answers: Any) -> list[dict[str, Any]]:
         """The person's choices for the questions *key* put to them; one left out (or not one of its options) takes the
@@ -2598,7 +2124,7 @@ class TeamRun:
             return {"code": "sign.failed", "params": None}
         if s["status"] == "stopped":
             return {"code": "sign.stopped", "params": None}
-        if any(c["when"] == "release" for c in self.team.get("checks") or []) and not release:
+        if self.team.get("robot") and not release:  # D7: no sign-off without the independent rerun
             return {"code": "sign.no_rerun", "params": None}
         return None
 
@@ -2660,7 +2186,7 @@ class TeamRun:
             if caught_up:
                 lines += ["", "app 已经把你的分支快进到运行分支的最新提交：别的角色的代码都在你的工作目录里了。"]
             lines += ["", f"在你的工作目录 {lane['worktree']}（分支 {lane['branch']}）里改，只改需要改的那一处。你只能改：{self._writable(key)}。"
-                      "改完自己跑 `node tests/enterprise/_run.cjs`，确认检查仍然全绿。"]
+                      "改完在构建容器里自己编译和跑单元测试，确认仍然全绿。"]
             return "\n".join(lines + self._closing(key))
         lines = [self._tag(key, n), "", f"你是开发团队里的「{title}」。所有检查都通过了，但独立评审读完全部改动后说「要改」"
                  f"（第 {s.get('review_rounds') or 1} 轮评审）。下面是评审意见原文：写明归你（{title}）的条目由你修；"
@@ -2670,7 +2196,7 @@ class TeamRun:
         if caught_up:
             lines += ["", "app 已经把你的分支快进到运行分支的最新提交：别的角色的代码都在你的工作目录里了。"]
         lines += ["", f"在你的工作目录 {lane['worktree']}（分支 {lane['branch']}）里改。你只能改：{self._writable(key)}；"
-                  "别的目录不归你，看可以，改不行。改完自己跑 `node tests/enterprise/_run.cjs`，确认检查仍然全绿。",
+                  "别的目录不归你，看可以，改不行。改完在构建容器里自己编译和跑单元测试，确认仍然全绿。",
                   "某一条你认为不该改或改不了，不要硬改，在总结里写清理由，交给人决定。"]
         return "\n".join(lines + self._closing(key))
 
@@ -2680,6 +2206,7 @@ class TeamRun:
         bench = self.s.get("bench") or {}
         busy = (self.s["needs_test"] or any(lane["status"] in ACTIVE for lane in lanes)
                 or any((lane.get("first") or {}).get("status") == "pending" for lane in lanes)
+                or (self.s.get("freeze") or {}).get("trace") == "pending"
                 or (self._finale_due() and bench.get("step") != "done" and not bench.get("held")))
         gating = any(lane.get("gate") == "pending" for lane in lanes)
         t = self.s["tests"]
@@ -2844,8 +2371,7 @@ class TeamRun:
 
     def _closing(self, key: str) -> list[str]:
         lane = self.lane(key)
-        cite = "，写上对应的发现编号（涉及行为的修复再写事实条目）" if any(r.get("triage") for r in self.team["roles"]) else ""
-        return ["", "做完以后：", f"1. 在 {lane['worktree']} 里 `git add` 你改过的文件，提交到 {lane['branch']}，提交说明以 `[{key}]` 开头{cite}。",
+        return ["", "做完以后：", f"1. 在 {lane['worktree']} 里 `git add` 你改过的文件，提交到 {lane['branch']}，提交说明写成 `[{key}] REQ-RB1-007 …`。",
                 "2. 最后一条回复的第一行写 `DONE: ` 加一句话总结。", "3. 不要 push，不要动别的分支，不要改 git 配置。"]
 
     def _fix_task(self, key: str, n: int, failing: list[dict[str, Any]], caught_up: bool = False, said: str = "") -> str:

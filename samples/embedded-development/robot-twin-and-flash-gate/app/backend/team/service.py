@@ -15,8 +15,8 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from . import bench as bench_mod
 from . import audit, board, checks, display, flow, library, messages, outputs, paths, readiness, roster, scorecard
+from . import robot as robot_mod
 from . import servers as servers_mod
 from . import settings as settings_mod
 from . import store as store_mod
@@ -77,7 +77,7 @@ class Service:
         # every CREW_REFRESH_S by the pulse; None while never read (or the app may not read them)
         self.crew: dict[str, Any] = {"at": float("-inf"), "members": None, "knowledge": None, "error": ""}
         self._live_runs: set[str] = set()  # the runs seen going last pulse: one that has ended since keeps its roster
-        self.probes = readiness.Probes(self.data_dir / "readiness")  # 准备情况: the image and doctor.sh, cached
+        self.probes = readiness.Probes(self.data_dir / "readiness")  # 准备情况: the images, cached
         self.agents_dir = Path.home() / ".kiro" / "agents"  # the Kiro agent templates the roles run (组队预览 stats them)
 
     def manager(self) -> Any:
@@ -98,19 +98,17 @@ class Service:
 
     def person_names(self) -> set[str]:
         """The people's names in the records, for presentation mode (display.py): who signed, registered, decided
-        or retried in each run, and who decided or set the supply at the bench. Read again only when a run's events
+        or retried in each run, and who decided or set the robot's inputs at the bench. Read again only when a run's events
         or the bench's files have changed since (a board poll in presentation mode reads two file times)."""
         def mtime(p: Path) -> int:
             try:
                 return p.stat().st_mtime_ns
             except OSError:
                 return 0
-        try:
-            bench_dir = bench_mod.state_dir()
-        except Exception:  # noqa: BLE001 - no bench on this Mac
-            bench_dir = None
+        cfg = self._robot_cfg()
+        bench_dir = robot_mod.path(cfg, "state") if cfg else None
         sig = (tuple((rid, len(r.events), (r.events[-1].get("seq") if r.events else None), str((r.s.get("signoff") or {}).get("by") or "")) for rid, r in list(self.runs.items())),
-               tuple(mtime(bench_dir / f) for f in ("actions.jsonl", "supply.json")) if bench_dir else ())
+               tuple(mtime(bench_dir / f) for f in ("actions.jsonl", "robot.json")) if bench_dir else ())
         cached = getattr(self, "_names_cache", None)
         if cached and cached[0] == sig:
             return set(cached[1])
@@ -122,19 +120,23 @@ class Service:
         for run in list(self.runs.values()):
             s = run.s
             by((s.get("signoff") or {}).get("by"))
-            by((s.get("triage") or {}).get("approved_by"))
+            by(((s.get("freeze") or {}).get("approved") or {}).get("by"))
             for e in run.events:
                 by((e.get("data") or {}).get("by"))
                 by((e.get("params") or {}).get("by"))
-        for r in scorecard.records():
+        for r in scorecard.records(cfg):
             for k in ("by", "requested_by", "set_by"):
                 by(r.get(k))
-        try:
-            by((bench_mod.read_state().get("supply") or {}).get("set_by"))
-        except Exception:  # noqa: BLE001 - no bench state on this Mac
-            pass
+        by((robot_mod.read_state(cfg).get("robot") or {}).get("set_by"))
         self._names_cache = (sig, frozenset(found))
         return found
+
+    def _robot_cfg(self) -> dict[str, Any] | None:
+        """The default team's ``robot`` (the bench this app reads), or None when the team file cannot be read."""
+        try:
+            return load_team(self.team_file).get("robot")
+        except (OSError, ValueError):
+            return None
 
     def scrub(self, text: str) -> str:
         """KiroCrew's own outbound redaction (``ctx.scrub``) when there is one, else a few obvious patterns."""
@@ -352,24 +354,6 @@ class Service:
             raise AppError("没有失败的角色可以重试", "nothing_to_retry", 409)
         return {"ok": True, "run": run.rid, "roles": picked, "status": run.s["status"]}
 
-    async def finding(self, rid: str, body: dict[str, Any]) -> dict[str, Any]:
-        """补登发现 (TR §4.4): a person registers what a check found on a run held for them after the checks, and hands
-        it to a role; with ``continue`` the run carries on (*body* as handlers.finding checked it)."""
-        run = self._run(rid)
-        self._not_imported(run, "补登发现")
-        async with self._creating:
-            active = [r.rid for r in self.runs.values() if not r.ended and r.rid != run.rid]
-            if body["continue"] and active:
-                raise AppError(f"已经有一个运行在跑（{active[0]}），一次只跑一个", "run_active", 409)
-            try:
-                return await run.register_finding(body)
-            except LookupError as exc:
-                raise AppError(str(exc), "not_held", 409)
-            except team_mod.FindingRefused as exc:
-                raise AppError(f"补登以后分诊过不了检查：{exc}", "triage_problems", 400, {"problems": exc.problems})
-            except ValueError as exc:
-                raise AppError(str(exc), "invalid_finding", detail=getattr(exc, "detail", None))
-
     async def gate(self, rid: str, role: str, decision: str, note: str = "", delivery: Any = None,
                    answers: Any = None, risk: Any = None, by: str = "") -> dict[str, Any]:
         """A person at a gate: approve, send the role back with what to change, or 讨论 (it answers; the gate stays).
@@ -382,6 +366,8 @@ class Service:
             raise AppError("讨论要写下你想问的或想商量的", "no_message")
         if decision == "discuss" and pending and not run.discuss_allowed(role):
             raise AppError("这个关卡不能讨论（团队没有打开，或讨论的轮数用完了）", "no_discuss", 409)
+        if decision == "approve" and pending and (run.team.get("freeze") or {}).get("role") == role and not by.strip():
+            raise AppError("需求冻结要写明是谁批准的（记在 checks/frozen.json 里）", "no_name")
         if decision == "approve" and pending and run.lane(role).get("overrule") and not note.strip():
             raise AppError("审查还说要改：推翻审查结论放行要写理由（会记在签字单上）", "no_reason")
         if (decision == "revise" and pending and not spec.get("writable")
@@ -420,7 +406,8 @@ class Service:
         evs = store_mod.all_events(self.data_dir / "runs" / run.rid / "events.jsonl")
         if lang != "zh":  # the Chinese trail is the events' own text (and the audit.md written at sign-off is that one)
             evs = messages.with_codes(evs, (run.s.get("team") or {}).get("roles") or [])
-        out = audit.build(run.s, evs, scorecard.records(), lang)
+        cfg = (run.s.get("team") or {}).get("robot") or self._robot_cfg()  # the bench this run used
+        out = audit.build(run.s, evs, scorecard.records(cfg), lang)
         out["entries"] = [{**x, "what": self.scrub(x["what"]), "evidence": self.scrub(x["evidence"])} for x in out["entries"]]
         return out
 
@@ -442,9 +429,10 @@ class Service:
         return await asyncio.to_thread(self._trail, run, lang)
 
     async def audit_bench(self, lang: str = "zh") -> dict[str, Any]:
-        """The bench's requests no run made (the baseline set up at the console or on the board), and their outcome."""
+        """The bench's requests no run made (a person at the console, the tests of bench/), and their outcome."""
         known = {r for run in list(self.runs.values()) for r in servers_mod.ours(run.rid, run.s.get("repo"))}
-        out = await asyncio.to_thread(lambda: audit.bench_only(scorecard.records(), lang, known))
+        cfg = self._robot_cfg()
+        out = await asyncio.to_thread(lambda: audit.bench_only(scorecard.records(cfg), lang, known))
         out["entries"] = [{**x, "what": self.scrub(x["what"]), "evidence": self.scrub(x["evidence"])} for x in out["entries"]]
         return out
 
@@ -578,7 +566,8 @@ class Service:
         """The rehearsal scorecard (D8), from the runs' records."""
         # each run's commit sizes measured (again only when its HEAD moved, D18) before the records are read
         await asyncio.gather(*(r.commit_sizes() for r in self.runs.values() if not r.s.get("hidden")))
-        return await asyncio.to_thread(scorecard.build, [r.s for r in self.runs.values()], self.data_dir / "runs")
+        return await asyncio.to_thread(scorecard.build, [r.s for r in self.runs.values()], self.data_dir / "runs",
+                                       self._robot_cfg())
 
     def _default_team(self) -> tuple[dict[str, Any], Path]:
         """The team a new run gets, with 设置 applied (settings.py) and the scenario's folder filled in (D12)."""
@@ -592,22 +581,13 @@ class Service:
         got, dropped = settings_mod.loaded(self.settings_file, team)
         return got, team, dropped
 
-    def _release_inputs(self) -> dict[str, Any]:
-        """Blocking: the release check's inputs, read from the settings that are loaded — the same source 设置
-        itself reads (_settings_view), so 准备情况 and the page can never say two different things."""
-        got, _, _ = self._settings()
-        return settings_mod.release_inputs(got)
-
     def _settings_view(self, got: dict[str, Any], team: dict[str, Any], dropped: list[str]) -> dict[str, Any]:
-        """Blocking: 设置 as the page shows it; ``release`` is read from the build server's own configuration in
-        servers mode only, and nothing of it is ever written. ``dropped``: what of the stored file no longer holds
-        up and is the team file's value now (settings_mod.loaded)."""
-        return {"settings": got, "defaults": settings_mod.defaults(team), "dropped": dropped,
-                "release": settings_mod.release_inputs(got) if got["mode"] == "servers" else None}
+        """Blocking: 设置 as the page shows it. ``dropped``: what of the stored file no longer holds up and is the
+        team file's value now (settings_mod.loaded)."""
+        return {"settings": got, "defaults": settings_mod.defaults(team), "dropped": dropped, "release": None}
 
     async def settings(self) -> dict[str, Any]:
-        """设置: the app's own settings, the team file's defaults beside them, and — in servers mode — what the build
-        server's configuration says about the three paths its release check needs."""
+        """设置: the app's own settings and the team file's defaults beside them."""
         try:
             got, team, dropped = await asyncio.to_thread(self._settings)
         except (OSError, ValueError) as exc:
@@ -631,48 +611,22 @@ class Service:
             raise AppError(f"设置写不进去：{exc}", "settings_write_failed", 500, detail=exc)
         return {"ok": True, **await asyncio.to_thread(self._settings_view, got, team, [])}
 
-    def _approving_team(self, default: dict[str, Any]) -> dict[str, Any]:
-        """The team whose rules say who approves a bench request now: the run in progress's own (one run uses the
-        bench at a time), else *default*, the team the next run gets."""
-        return next((r.team for r in self.runs.values() if not r.ended), default)
-
-    async def bench_decide(self, rid: Any, verdict: Any, digest: Any, reason: Any) -> dict[str, Any]:
-        """批准 / 拒绝 a bench request on the board (D3): the bench's own decide() does it, with its rules (the digest
-        prefix a person typed, once, not after the timeout), recording the dashboard owner as who decided. While a run
-        is in progress its own team says who approves (one run uses the bench at a time): 设置 saved since, or the
-        team file edited since, are for the next run. So a team file or 设置 that cannot be read is no reason to refuse
-        while a run is in progress: its own team is used."""
-        active = next((r for r in self.runs.values() if not r.ended), None)
-        try:
-            team, sample = await asyncio.to_thread(self._default_team)
-        except (OSError, ValueError) as exc:
-            if active is None:
-                raise AppError(f"读不了团队配置：{exc}", "bad_team", 500, detail=exc)
-            team, sample = active.team, await asyncio.to_thread(paths.sample_dir, self.data_dir)
-        # D17: in servers mode a person decides at the console by default
-        if not servers_mod.board_decides(self._approving_team(team)):
-            raise AppError("servers 模式下台架请求只在操作台 bench/console.py 上批", "decide_off", 409)
-        return await bench_mod.decide(sample / "bench" / "lib", rid, verdict, digest, reason)
-
     async def readiness(self, doctor: bool = False) -> dict[str, Any]:
         """准备情况 (D10): what the default team needs, from the cached probes; due probes start in the background
-        (*doctor*: doctor.sh again) and the answer never waits for them. The bench state is only read."""
+        (*doctor* is accepted and unused) and the answer never waits for them. The bench state is only read."""
         now = time.time()
         try:
             team, sample = await asyncio.to_thread(self._default_team)
         except AppError as exc:  # no scenario folder recorded: setup.sh has not run
-            return {"at": now, "team": "", "items": [], "pending": [], "board_decides": True, "error": str(exc)}
+            return {"at": now, "team": "", "items": [], "pending": [], "board_decides": False, "error": str(exc)}
         except (OSError, ValueError) as exc:
             raise AppError(f"读不了团队配置：{exc}", "bad_team", 500, detail=exc)
         self.probes.refresh(team, doctor=doctor)
-        state = await asyncio.to_thread(bench_mod.read_state)
+        state = await asyncio.to_thread(robot_mod.read_state, team.get("robot"))
         kb = self.knowledge_view(str((team.get("knowledge") or {}).get("source") or ""))
-        # in servers mode the build server's own configuration is read for the release check's inputs (read only)
-        release = await asyncio.to_thread(self._release_inputs) if servers_mod.on(team) else None
         return {"at": now, "team": str(team.get("name") or ""), "error": "",
-                "items": readiness.items(team, self.probes, kb, state, sample, now, release),
-                "pending": readiness.pending(team, state, now),
-                "board_decides": servers_mod.board_decides(self._approving_team(team))}
+                "items": readiness.items(team, self.probes, kb, state, sample, now),
+                "pending": readiness.pending(team, state, now), "board_decides": False}
 
     async def knowledge(self) -> dict[str, Any]:
         """知识库 (home page): the scenario's knowledge documents with figures counted now, and Crew's source state."""
@@ -702,18 +656,14 @@ class Service:
         return await asyncio.to_thread(library.read_text, sample / "knowledge", path)
 
     async def backlog(self) -> dict[str, Any]:
-        """需求清单 (home page): the default team's work item and the findings backlog."""
+        """需求清单 (home page): the default team's work item; this scenario has no findings backlog (D2)."""
         try:
             team, sample = await asyncio.to_thread(self._default_team)
         except AppError as exc:
             return {"work_item": "", "rows": [], "next_id": "", "error": str(exc)}
         except (OSError, ValueError) as exc:
             raise AppError(f"读不了团队配置：{exc}", "bad_team", 500, detail=exc)
-        try:
-            rows, next_id = await asyncio.to_thread(library.backlog_rows, sample / "knowledge")
-        except (OSError, IndexError) as exc:
-            raise AppError(f"读不了待办 findings-backlog.md：{exc}", "bad_backlog", 500, detail=exc)
-        return {"work_item": str(team.get("work_item") or ""), "rows": rows, "next_id": next_id, "error": ""}
+        return {"work_item": str(team.get("work_item") or ""), "rows": [], "next_id": "", "error": ""}
 
     def board(self, rid: str | None = None) -> dict[str, Any]:
         return board.build(self.runs, rid, mgr=self.manager(), scrub=self.scrub, now=time.time(), crew=self)

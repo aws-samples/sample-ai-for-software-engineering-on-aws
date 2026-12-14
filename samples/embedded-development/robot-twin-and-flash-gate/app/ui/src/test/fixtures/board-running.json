@@ -1620,6 +1620,7 @@
     "release": null,
     "gate_discuss": false,
     "backlog": null,
-    "commit_sizes": null
+    "commit_sizes": null,
+    "freeze": null
   }
 }

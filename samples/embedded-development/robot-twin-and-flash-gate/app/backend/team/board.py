@@ -3,17 +3,13 @@ about their agents right now (cheap attribute reads), so the live parts stay liv
 
 from __future__ import annotations
 
-import json
 import platform
 import re
-import shlex
-import time
-from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
-from . import bench as bench_mod
 from . import commits, gitwork, library, messages, roster
+from . import robot as robot_mod
 from . import servers as servers_mod
 from .constants import APP_NAME
 from .sessions import agent_fields, find_agent
@@ -80,16 +76,14 @@ def detail(run: TeamRun, *, mgr: Any, scrub: Callable[[str], str], now: float,
         "gate_discuss": bool(run.team.get("defaults", {}).get("gate_discuss")),
         "plan_skip": dict(s.get("plan_skip") or {}),
         "overruled": dict(s["overruled"]) if s.get("overruled") else None,
-        "sign_block": scrub(run.sign_block()),  # its why comes from release.sh
+        "sign_block": scrub(run.sign_block()),  # its why comes from the rerun's checks
         "sign_block_msg": messages.scrubbed(run.sign_block_msg(), scrub),
         "review_redo": run.review_redo(),
         "servers_held": run.servers_retry(),
         "tests": {"at": t["at"], "command": t.get("command", ""), "cases": [_case(c) for c in t["cases"]],
                   "passed": t["passed"], "failed": t["failed"], "total": t["total"],
                   "history": [{"at": h["at"], "passed": h["passed"], "failed": h["failed"]} for h in t["history"]],
-                  "held": ({**messages.scrubbed(t["held"], scrub),
-                            "suggest": messages.scrubbed(run.path_suggestions(), scrub),
-                            "prefill": messages.scrubbed(run.finding_prefill(), scrub)}
+                  "held": ({**messages.scrubbed(t["held"], scrub), "suggest": [], "prefill": []}
                            if t.get("held") else None), "round": int(t.get("round") or 0),
                   "running": bool(s.get("needs_test"))},
         "merges": [{k: m.get(k) for k in ("role", "sha", "at", "status", "files", "note")} for m in s["merges"]],
@@ -109,7 +103,8 @@ def detail(run: TeamRun, *, mgr: Any, scrub: Callable[[str], str], now: float,
         "pr": run.pr(),
         "bench": bench_view(run, scrub),
         "release": release_view(run, scrub),
-        "backlog": backlog_view(run),
+        "backlog": None,
+        "freeze": freeze_view(run, scrub),
         # D18: what the run measured (its tick when it ended, or the scorecard); read only here, the board polls often
         "commit_sizes": (commits.load(Path(s["repo"]).parent / "results")
                          if s.get("repo") and not s.get("imported") else None),
@@ -137,69 +132,20 @@ def release_view(run: TeamRun, scrub: Callable[[str], str] = lambda s: s) -> dic
             "evidence": scrub(evidence) if evidence else evidence}
 
 
-def _json(path: Path) -> Any:
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+
+def freeze_view(run: TeamRun, scrub: Callable[[str], str] = lambda s: s) -> dict[str, Any] | None:
+    """FreezeView: the 需求冻结 gate (D4 step 3): the files to freeze and their SHA-256 as the gate showed them, the
+    record the app wrote on approval (who, when), and trace.sh on the base. None for a team without a freeze."""
+    spec = run.team.get("freeze")
+    if not isinstance(spec, dict):
         return None
-
-
-def backlog_view(run: TeamRun) -> dict[str, Any] | None:
-    """BacklogView: the backlog, and once the triage exists (merged for the gate, or approved) one row per finding."""
-    kdir = knowledge_dir(run)
-    if kdir is None:
-        return None
-    try:
-        rows, next_id = library.backlog_rows(kdir)
-    except (OSError, IndexError):
-        rows, next_id = [], ""
-    return {"rows": rows, "next_id": next_id, "triage": triage_view(run)}
-
-
-def triage_view(run: TeamRun) -> dict[str, Any] | None:
-    """TriageView: the approved triage beside the repository, else the proposed one merged into the run branch; each
-    finding with the person's answer at the gate, and what the latest round's static and trace results say of it (None
-    where the app has no such record)."""
-    key = next(k for k in run.order if run.roles[k].get("triage"))
-    s = run.s
-    t = _json(Path(s["repo"]).parent / "triage.json") if s.get("repo") else None
-    state = "approved" if isinstance(t, dict) and isinstance(t.get("approved"), dict) else None
-    if state is None:
-        t = _json(Path(s["run_wt"]) / run.roles[key]["triage"]["file"]) if s.get("run_wt") else None
-        state = "proposed" if isinstance(t, dict) else None
-    if state is None or not isinstance(t.get("findings"), list):
-        return None
-    answers = {a.get("id"): a for a in (s.get("answers") or {}).get(key) or [] if isinstance(a, dict)}
-    results = Path(str(s["tests"].get("results") or "")) if s["tests"].get("results") else None
-    static = _json(results / "static.json") if results else None
-    trace = _json(results / "trace.json") if results else None
-    reported = {f.get("id"): str(f.get("status") or "") for f in ((static or {}).get("details") or {}).get("findings") or []
-                if isinstance(f, dict) and f.get("id")} if isinstance(static, dict) else None
-    traced = ((trace or {}).get("details") or {}).get("traced") if isinstance(trace, dict) else None
-    out = []
-    for f in t["findings"]:
-        if not isinstance(f, dict) or not isinstance(f.get("id"), str):
-            continue
-        fid, a = f["id"], answers.get(f["id"])
-        answer, answer_msg = None, None
-        if a is not None:
-            answer = f"其他：{a.get('text') or ''}" if a.get("choice") == "other" else f"{a.get('choice')} {a.get('option') or ''}".strip()
-            if a.get("choice") != "other":  # the option's words are the app's (triage.opt.*): said by code in English
-                m = messages.as_msg(a.get("option"), "triage.opt.")
-                answer_msg = m if isinstance(m, dict) else None
-        added = f.get("added") if isinstance(f.get("added"), dict) else {}
-        out.append({"id": fid, "decision": str(f.get("decision") or ""), "added": "added" in f,
-                    "found_by": str(added["found_by"]) if added.get("found_by") else None,
-                    "location": str(added["location"]) if added.get("location") else None,
-                    "cites": [str(c) for c in f.get("cites") or []], "facts": [str(x) for x in f.get("facts") or []],
-                    "evidence": f.get("evidence") if isinstance(f.get("evidence"), str) else None,
-                    "behaviour": f.get("behaviour") if isinstance(f.get("behaviour"), bool) else None, "answer": answer,
-                    "answer_key": str(a.get("choice")) if answer_msg else None, "answer_msg": answer_msg,
-                    "static": reported.get(fid) if reported is not None else None,
-                    "trace": [str(c) for c in traced.get(fid) or []] if isinstance(traced, dict) else None})
-    approved = t.get("approved") if state == "approved" else None
-    return {"state": state, "approved": {"by": str(approved.get("by") or ""), "at": str(approved.get("at") or "")} if approved else None,
-            "findings": out}
+    prop, fr = run.s.get("freeze_proposal") or {}, run.s.get("freeze") or {}
+    return {"role": spec.get("role"), "record": str(spec.get("record") or ""),
+            "files": [dict(f) for f in prop.get("files") or []], "to_be_set": [scrub(str(x)) for x in prop.get("to_be_set") or []],
+            "existing": prop.get("record"), "existing_holds": bool(prop.get("holds")), "error": prop.get("error"),
+            "approved": dict(fr["approved"]) if fr.get("approved") else None,
+            "frozen": {k: str(v) for k, v in (fr.get("files") or {}).items()},
+            "trace": fr.get("trace"), "trace_reasons": [scrub(str(x)) for x in fr.get("reasons") or []]}
 
 
 def english(run: TeamRun, key: str, field: str) -> str:
@@ -210,57 +156,35 @@ def english(run: TeamRun, key: str, field: str) -> str:
 
 
 def question(q: dict[str, Any]) -> dict[str, Any]:
-    """A gate question with its words by code (the triage's: triage.py), read from the text for an older run."""
-    msg = q.get("q_msg") or messages.as_msg(q.get("q"), "triage.q.")
-    opts = [{**o, "msg": o.get("msg") or messages.as_msg(o.get("text"), "triage.opt.")} for o in q.get("options") or []]
-    out = {**q, "q_msg": msg if isinstance(msg, dict) else None, "options": opts}
-    out["options"] = [{**o, "msg": o["msg"] if isinstance(o["msg"], dict) else None} for o in opts]
-    return out
+    """A gate question as a role proposed it (``questions`` of the team file); its words are the role's own."""
+    return {**q, "q_msg": None, "options": [{**o, "msg": None} for o in q.get("options") or []]}
 
 
 def bench_history(run: TeamRun) -> list[dict[str, Any]]:
-    """The bench's action record as it concerns this run, for its replay: the requests the run made, every record
-    that names one of them, and the target and supply records while it ran, with the last of each from before it
-    started (the state the bench was in then; at most 200, oldest first)."""
-    from .scorecard import records  # the whole record, read only
+    """The bench's action record as it concerns this run, for its replay: the requests the run made and every record
+    that names one of them (at most 200, oldest first)."""
     me = servers_mod.ours(run.rid, run.s.get("repo"))
-    t0, t1 = float(run.s.get("started_at") or 0), float(run.s.get("ended_at") or time.time())
-    recs = records()
+    recs = robot_mod.read_state(run.team.get("robot")).get("actions") or []
     mine = {str(r.get("id")) for r in recs if r.get("event") == "request" and r.get("requested_by") in me}
-    out: list[dict[str, Any]] = []
-    before: dict[str, dict[str, Any]] = {}  # the last target and supply record before the run started
-    for r in recs:
-        rid = str(r.get("id") or r.get("request") or r.get("last_request") or "")
-        at = _epoch(r.get("at"))
-        if r.get("event") in ("target", "supply") and at is not None and at < t0:
-            before[str(r["event"])] = r
-        elif rid in mine or (r.get("event") in ("target", "supply") and at is not None and t0 <= at <= t1 + 60):
-            out.append(r)
-    out = sorted(before.values(), key=lambda r: str(r.get("at"))) + out[-(200 - len(before)):]
-    return out
+    return [r for r in recs if str(r.get("id") or r.get("request") or "") in mine][-200:]
 
-
-def _epoch(text: Any) -> float | None:
-    try:
-        return datetime.fromisoformat(str(text).replace("Z", "+00:00")).timestamp()
-    except ValueError:
-        return None
 
 
 def bench_view(run: TeamRun, scrub: Callable[[str], str] = str) -> dict[str, Any] | None:
-    """BenchView: the run's bench step and the bench state, read now (read only); *console*: how a person opens the
-    operator console, when the bench beside the deploy command has one (bench/console.py)."""
-    spec = run.team.get("bench")
-    if not spec:
+    """BenchView: the run's robot steps (flash plan, flash and trial start, test move, rerun) and the bench state,
+    read now (read only). Each request waiting at the operator console comes with the console command that decides it:
+    the board has no 批准 or 拒绝 for flashes, test moves or recoveries (D5)."""
+    cfg = run.team.get("robot")
+    if not cfg:
         return None
     b = run.s.get("bench") or {}
-    console = Path(spec["deploy"][0]).with_name("console.py")
-    held = messages.scrubbed(b.get("held"), scrub) if b.get("held") else None  # its why and params: the bench's output
-    return {"step": b.get("step"), "running": b.get("running"), "held": held, "doctor": b.get("doctor"),
-            "artifact": b.get("artifact"), "run_dir": b.get("run_dir"), "baseline": str(spec["baseline"]),
-            "actions": list(b.get("actions") or []), "state": bench_mod.read_state(), "history": bench_history(run),
-            "console": shlex.join(["python3", str(console)]) if console.is_file() else None,
-            "board_decides": servers_mod.board_decides(run.team)}
+    held = messages.scrubbed(b.get("held"), scrub) if b.get("held") else None  # its why and params: the gate's output
+    plan = b.get("plan") or None
+    return {"step": b.get("step"), "running": b.get("running"), "held": held,
+            "plan": {k: plan.get(k) for k in ("sequence", "payload_digest", "build_digest", "signed_with", "commit")}
+            if plan else None, "flash": b.get("flash"), "move": b.get("move"),
+            "actions": list(b.get("actions") or []), "state": robot_mod.read_state(cfg), "history": bench_history(run),
+            "console": robot_mod.console_command(cfg), "board_decides": False}
 
 
 def crew_members(run: TeamRun, crew: Any) -> list[str] | None:
@@ -284,8 +208,9 @@ def source_row(name: str, row: dict[str, Any] | None) -> dict[str, Any]:
 
 
 def knowledge_dir(run: TeamRun) -> Path | None:
-    """The scenario's knowledge folder, as the team's triage role names it (None: a team without a triage)."""
-    return next((Path(r["triage"]["knowledge"]) for r in run.team["roles"] if r.get("triage")), None)
+    """The scenario's knowledge folder, as the team's freeze names it (None: a team without a freeze)."""
+    spec = run.team.get("freeze")
+    return Path(spec["knowledge"]) if isinstance(spec, dict) and spec.get("knowledge") else None
 
 
 def cited_docs(run: TeamRun) -> list[dict[str, Any]]:

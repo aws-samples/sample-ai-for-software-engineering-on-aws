@@ -6,7 +6,7 @@
   (settings.py release_inputs). In presentation mode the user's name is still taken out of them, by the rule
   below — so a line shown in a demo is not one to paste.
 - **Presentation mode** (``?present=zh|en``, set by the board's 演示模式 / Presentation mode switch): the people's
-  names are their role, 负责人 or Release owner: the signer, who registered a finding, who decided at a gate or the
+  names are their role, 负责人 or Release owner: the signer, who approved the freeze, who decided at a gate or the
   console, the audit trail's 谁 column, a name inside a text, and this Mac's user name; ``user@host (tty)`` and the
   host name go too.
 
@@ -32,10 +32,10 @@ from typing import Any, Callable, Iterable
 OWNER = {"zh": "负责人", "en": "Release owner"}
 # the keys whose strings keep the home folder as it is (a path another program reads, not a path a person reads)
 AS_WRITTEN = ("paste_lines",)
-PRESENT: contextvars.ContextVar[str] = contextvars.ContextVar("vstatd_present", default="")
+PRESENT: contextvars.ContextVar[str] = contextvars.ContextVar("rb1_present", default="")
 # Words a record's "by" holds that are no person's name
 _NOT_NAMES = {"负责人", "release", "owner", "bench", "tools", "app", "台架", "操作台", "kiro", "crew", "看板", "rb1-team",
-              "the", "console", "person", "人", "you", "bench tools"}
+              "the", "console", "person", "人", "you", "bench tools", "robot", "server", "agent", "robot server"}
 
 
 def home_prefixes() -> list[str]:

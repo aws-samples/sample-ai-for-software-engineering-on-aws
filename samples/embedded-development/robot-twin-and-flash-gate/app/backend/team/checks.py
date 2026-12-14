@@ -1,15 +1,18 @@
 """The check adapter (D7, D11): the app runs the team file's checks itself, in the build container, instead of
 trusting an agent's word.
 
-A check keeps the protocol of the scenario's checks/README.md: it is given ``--results <dir>`` and, as its ``args``
-say, ``--project``, ``--triage``, ``--run`` and ``--baseline``; its exit status is the verdict (0 PASS, 1 FAIL,
+A check keeps the protocol of the scenario's checks/README.md (#72): it is given ``--results <dir>`` and, as its
+``args`` say, ``--project`` and ``--run`` (the twin checks: the staged twin build, robot.py); its exit status is the verdict (0 PASS, 1 FAIL,
 2 usage or configuration error, 3 BLOCKED) and it writes ``<results>/<check>.json``. One results directory per round of
 checks, outside the worktrees. The project a round judges is a worktree of its own (``wt/_checks``), detached at the
 commit the round is for, so that merges into the run branch meanwhile change nothing it reads.
 
 The round becomes the test wall: one case per check and owner. A failure goes to the role whose write scope covers a
 file its reasons name, else to the check's default owner; a check that cannot judge (BLOCKED) or is misconfigured
-goes to a person (no owner).
+goes to a person (no owner). A check with no owner (``fidelity``: the twin is nobody's to change in a run, D4)
+holds the run for a person when it fails too. A check may name its own ``image`` (the twin checks run in the twin's
+container, as #81's twin server runs them) and a check it comes ``after``: it is BLOCKED without running until that
+one passed (``twin.sh`` after ``fidelity.sh``, scenario page section 3).
 """
 
 from __future__ import annotations
@@ -29,19 +32,16 @@ from pathlib import Path
 from typing import Any
 
 from . import gitwork
-from . import settings as settings_mod
 from .constants import DOCKER_BIN
 
 CHECK_NAME = re.compile(r"[a-z][a-z0-9-]{0,23}")
 CHECK_WHEN = ("before_bench", "after_bench", "release")  # before the bench actions, after the replay, before sign-off
-CHECK_ARGS = ("project", "triage", "run", "baseline")  # what a check is given besides --results (checks/README.md)
+CHECK_ARGS = ("project", "run")  # what a check is given besides --results (checks/README.md of #72)
 DEFAULT_ROUNDS = 2  # repair rounds per check when the team file gives none (TR §5.1 names build 3, logdiff 2)
 DEFAULT_TIMEOUT_S = 1800  # one check, in its container
-BENCH_ACTIONS = ("deploy", "restart", "replay")
-BENCH_TOOLS = ("doctor", "build", "start")  # the app runs doctor; build and start are the bench owner's, shown on the board
 ARCHES = ("arm64", "amd64")  # a check runner's image and platform per host architecture, as Docker names them
 MACHINE_ARCH = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "amd64", "amd64": "amd64"}  # from platform.machine()
-SYSROOT_AT = "/opt/cc1-sysroot"  # where the build container finds the CC-1 sysroot (the toolchain file's CMAKE_SYSROOT)
+SYSROOT_AT = "/opt/cc1-sysroot"  # kept from the in-vehicle runner: a team file may still name a sysroot volume
 
 
 def _words(x: Any) -> bool:
@@ -75,8 +75,12 @@ def check_config(team: dict[str, Any], keys: list[str]) -> None:
         if c.get("when") not in CHECK_WHEN:
             raise ValueError(f"team.json：检查 {name} 的 when 只能是 {'、'.join(CHECK_WHEN)}")
         owner = c.get("owner")
-        if not (owner in keys or (owner is None and c["when"] == "release")):
-            raise ValueError(f"team.json：检查 {name} 的 owner 要是一个角色的 key（只有 release 的检查可以不写，交给人）")
+        if not (owner in keys or owner is None):
+            raise ValueError(f"team.json：检查 {name} 的 owner 要是一个角色的 key，或者 null（不通过交给人）")
+        if c.get("image") is not None and not (isinstance(c["image"], str) and c["image"]):
+            raise ValueError(f"team.json：检查 {name} 的 image 要写成镜像名")
+        if c.get("after") is not None and c["after"] not in seen - {name}:
+            raise ValueError(f"team.json：检查 {name} 的 after 要是排在它前面的检查")
         rounds = c.setdefault("max_rounds", DEFAULT_ROUNDS)
         if not isinstance(rounds, int) or isinstance(rounds, bool) or not 1 <= rounds <= 10:
             raise ValueError(f"team.json：检查 {name} 的 max_rounds 要是 1 到 10 的整数")
@@ -85,16 +89,7 @@ def check_config(team: dict[str, Any], keys: list[str]) -> None:
             raise ValueError(f"team.json：检查 {name} 的 timeout_s 要是正数（秒）")
     page = team.get("evidence_page")
     if page is not None and not _words(page):
-        raise ValueError("team.json：evidence_page 要写成命令和参数的列表（checks/evidence-page.sh）")
-    bench = team.get("bench")
-    if bench is not None and not (isinstance(bench, dict) and set(bench) <= {*BENCH_ACTIONS, *BENCH_TOOLS, "baseline"}
-                                  and all(k in bench for k in ("deploy", "replay", "doctor", "baseline"))
-                                  and all(_words(v) for k, v in bench.items() if k != "baseline")
-                                  and isinstance(bench["baseline"], str) and bench["baseline"]):
-        raise ValueError(f"team.json：bench 要写成 {{{'、'.join(BENCH_ACTIONS + BENCH_TOOLS)}: [命令和参数], baseline: 基线目录}}"
-                         "（deploy、replay、doctor 和 baseline 必须有）")
-    if bench is not None and not items:
-        raise ValueError("team.json：有 bench 就要有 checks（台架之后的检查）")
+        raise ValueError("team.json：evidence_page 要写成命令和参数的列表（第 8 项的证据页生成器）")
 
 
 def _per_arch(value: Any) -> bool:
@@ -364,95 +359,85 @@ def wall(names: list[str], rows: list[dict[str, Any]], cases: list[dict[str, Any
 
 
 async def run_checks(run_wt: Path, team: dict[str, Any], *, head: str, results: Path, phase: str = "before_bench",
-                     triage: Path | None = None, run: Path | None = None,
-                     baseline: Path | None = None, data_dir: Path | None = None) -> dict[str, Any]:
-    """One round: the team's checks of *phase*, in order, one container at a time, on *head* → the test wall.
-    *data_dir*: the app's data directory (service.py binds it), where 设置 allows a ``baseline/``; the run's work
-    tree is under WORK_ROOT, not in it. Without it a baseline holds only below ``${sample}/`` or the team folder."""
+                     run: Path | None = None, only: list[str] | None = None, prepare: Any = None,
+                     data_dir: Path | None = None) -> dict[str, Any]:
+    """One round: the team's checks of *phase* (or *only* these), in order, one container at a time, on *head* → the
+    test wall. *prepare*: ``await prepare(name, results, project, head, verdicts)`` before each check, "" or why the
+    check cannot run (robot.py: the bootloader's files before sbom, the twin build before fidelity); the check is then
+    BLOCKED with that reason. *data_dir* is accepted for the in-vehicle signature and not used."""
     runner = team["check_runner"]
     results = Path(results)
     results.mkdir(parents=True, exist_ok=True)
     project = await snapshot(Path(run_wt), head)
     root = Path(run_wt).parents[1]  # runs/<run>/: the repository, its worktrees and the results
-    values = {"project": project, "triage": triage, "run": run, "baseline": baseline}
+    values = {"project": project, "run": run}
     rows: list[dict[str, Any]] = []
     cases: list[dict[str, Any]] = []
     names: list[str] = []
-    for check in [c for c in team.get("checks") or [] if c["when"] == phase]:
+    verdicts: dict[str, str] = {}
+    for check in [c for c in team.get("checks") or [] if (c["name"] in only if only else c["when"] == phase)]:
         name = check["name"]
         names.append(name)
         started = time.time()
         argv = check_argv(check, results, values)
+        why = ""
+        if check.get("after") and verdicts.get(check["after"]) != "PASS":
+            why = f"没跑：{check['after']} 还没通过（{verdicts.get(check['after']) or '没跑'}），{name} 在它之后才判"
+        elif prepare is not None and not isinstance(argv, str):
+            why = await prepare(name, results, project, head, verdicts)
         if isinstance(argv, str):
             res = {"verdict": "USAGE", "reasons": [argv], "tier": None, "summary": "检查配置错误"}
+        elif why:
+            res = {"verdict": "BLOCKED", "reasons": [why], "tier": None, "summary": "没跑"}
         else:
             sample = Path(check["command"][0]).resolve().parents[1]  # the scenario folder: the checks and the knowledge
-            # a release check reads again every input the other checks recorded (the baseline too): it sees them all.
-            # Each is mounted (and given) as it resolves now, so a symbolic link swapped after 设置 checked it
-            # changes nothing; the baseline is checked again on that path right here, by the rules 设置 saves it by.
-            # The window left between here and Docker's own bind is accepted: a swap needs write access above the
-            # baseline, and anyone with that access (an agent's shell too, D2) can already read those files directly;
-            # a check container has only runs/<run> mounted read-write
-            extra = {k: Path(os.path.realpath(v)) for k, v in values.items()
-                     if (k in check["args"] or check["when"] == "release") and v is not None
-                     and not Path(v).resolve().is_relative_to(root.resolve()) and k != "project"}
-            why = settings_mod.baseline_refused(str(extra["baseline"]), data_dir) if "baseline" in extra else ""
-            if why:
-                res = {"verdict": "BLOCKED", "reasons": [f"没跑：{why}。基线目录现在指向 {extra['baseline']}"],
-                       "tier": None, "summary": "基线目录不能挂进容器"}
-            else:
-                argv = check_argv(check, results, {**values, **extra})
-                mounts = [(str(sample), False), (str(root), True)] + [(str(p), False) for p in extra.values()]
-                container = f"vstatd-check-{uuid.uuid4().hex[:12]}"
-                cmd = docker_command(runner, mounts, argv, name=container)
-                (results / f"{name}.cmd").write_text(shlex.join(cmd) + "\n", encoding="utf-8")
-                rc, why = await _exec(cmd, results / f"{name}.run.log", float(check["timeout_s"]), container, runner)
-                res = _read_result(results, name, rc, why)
+            # the scenario read-only, the run's folder (its repository, worktrees and results) read-write: --run is
+            # inside the run's results, so nothing else is mounted
+            mounts = [(str(sample), False), (str(root), True)]
+            container = f"rb1-check-{uuid.uuid4().hex[:12]}"
+            runner_here = {**runner, "image": check["image"]} if check.get("image") else runner
+            cmd = docker_command(runner_here, mounts, argv, name=container)
+            (results / f"{name}.cmd").write_text(shlex.join(cmd) + "\n", encoding="utf-8")
+            rc, why = await _exec(cmd, results / f"{name}.run.log", float(check["timeout_s"]), container, runner)
+            res = _read_result(results, name, rc, why)
+        verdicts[name] = res["verdict"]
         add_result(rows, cases, check, res, project, team, round((time.time() - started) * 1000))
     return wall(names, rows, cases, head, results)
 
 
-# --- tests first (D6, TR §4.1) ----------------------------------------------------------------------------------- #
-# unit.sh checks only that a new or changed test names its finding and passes; that it failed before the fix is the
-# app's to see. The rules below mirror checks/lib/check_unit.py (which the app does not import): the same test
-# definitions, the same build and binary, the same ways of writing a finding ID.
+# --- tests first (D3, TR §4.1) ----------------------------------------------------------------------------------- #
+# unit.sh checks that every test passes; that a new test failed before the change is the app's to see. The tests are
+# Unity tests (`void test_…(void)` in tests/*.c, run through RUN_TEST); unit.sh reads Unity's own result lines
+# (`file:line:test:PASS|FAIL|IGNORE`), and so does this.
 
-_TEST_DEF = re.compile(r"^\s*(?:TEST|TEST_F|TEST_P|TYPED_TEST|TYPED_TEST_P)\(\s*(\w+)\s*,\s*(\w+)\s*\)", re.M)
+_TEST_DEF = re.compile(r"^\s*void\s+(test_\w+)\s*\(\s*void\s*\)\s*\{", re.M)
+_UNITY_LINE = re.compile(r"^(?P<file>[^:\s]+):(?P<line>\d+):(?P<test>\w+):(?P<status>PASS|FAIL|IGNORE)\b")
 
 
 def test_blocks(text: str) -> dict[str, str]:
-    """Suite.Name → its definition, from the macro to the closing brace of its body (as check_unit.test_blocks)."""
+    """test name → its definition, from ``void test_…(void)`` to the closing brace of its body (strings and comments
+    left out when counting braces)."""
     code = re.sub(r'"(?:\\.|[^"\\\n])*"', lambda m: '"' + " " * (len(m.group(0)) - 2) + '"', text)
     code = re.sub(r"'(?:\\.|[^'\\\n])*'", lambda m: "'" + " " * (len(m.group(0)) - 2) + "'", code)
     code = re.sub(r"//[^\n]*", lambda m: " " * len(m.group(0)), code)
+    code = re.sub(r"/\*.*?\*/", lambda m: re.sub(r"[^\n]", " ", m.group(0)), code, flags=re.S)
     blocks = {}
-    for m in _TEST_DEF.finditer(text):
-        start, depth, end = code.find("{", m.end()), 0, len(text)
-        for i in range(start, len(code)) if start >= 0 else ():
+    for m in _TEST_DEF.finditer(code):
+        start, depth, end = m.end() - 1, 0, len(text)
+        for i in range(start, len(code)):
             depth += {"{": 1, "}": -1}.get(code[i], 0)
             if depth == 0:
                 end = i + 1
                 break
-        blocks[f"{m.group(1)}.{m.group(2)}"] = text[m.start():end]
+        blocks[m.group(1)] = text[m.start():end]
     return blocks
-
-
-def id_pattern(fid: str) -> re.Pattern[str]:
-    """F-012, F012 or F_012, never inside F-0121 (checks/README.md)."""
-    return re.compile(rf"(?<![\w-])F[-_]?{fid[2:]}(?!\d)")
-
-
-def _normalize(name: str) -> str:
-    """Suite.Name of a test as GoogleTest reports it (Prefix/Suite.Name/0 for parameterised tests)."""
-    suite, _, test = name.partition(".")
-    return f"{suite.rsplit('/', 1)[-1]}.{test.split('/', 1)[0]}"
 
 
 async def _blocks_at(repo: Path, rev: str) -> dict[str, str]:
     out: dict[str, str] = {}
     _, files, _ = await gitwork.git(repo, "ls-tree", "-r", "--name-only", rev, "--", "tests", locks=False)
     for f in files.split():
-        if f.endswith(".cpp"):
+        if f.endswith(".c"):
             out.update(test_blocks((await gitwork.git(repo, "show", f"{rev}:{f}", locks=False))[1]))
     return out
 
@@ -468,83 +453,66 @@ async def _extract(repo: Path, rev: str, dest: Path, *paths: str) -> None:
     await asyncio.to_thread(unpack)
 
 
-async def new_tests(run_wt: Path, *, base: str, head: str,
-                    triage: dict[str, Any]) -> tuple[dict[str, list[str]], list[str]]:
-    """The tests new or changed at *head* that name each finding triaged fix with evidence unit-test, and the reasons
-    for the findings no such test names."""
+async def new_tests(run_wt: Path, *, base: str, head: str) -> tuple[list[str], list[str]]:
+    """The tests new or changed at *head*, and the reasons when there are none (the tester's task is to write them)."""
     before, after = await _blocks_at(run_wt, base), await _blocks_at(run_wt, head)
-    changed = {n: text for n, text in after.items() if before.get(n) != text}
-    wanted = sorted(f["id"] for f in triage.get("findings") or [] if isinstance(f, dict)
-                    and f.get("decision") == "fix" and f.get("evidence") == "unit-test")
-    named = {fid: [n for n, text in changed.items() if id_pattern(fid).search(text)] for fid in wanted}
-    return named, [f"{fid}：分诊定为修复、证据是单元测试，但没有新写或改过的测试写了这个编号"
-                   for fid, ns in named.items() if not ns]
+    changed = sorted(n for n, text in after.items() if before.get(n) != text)
+    return changed, ([] if changed else ["测试没有新写或改过任何 `void test_…(void)`：开发动手之前要先有失败的测试"])
 
 
-def judge_first(named: dict[str, list[str]], ran: dict[str, bool], base: str, reasons: list[str]) -> list[str]:
-    """What keeps the new tests from counting as written first: each must have run on the base and failed there."""
-    out = list(reasons)
-    for fid, ns in named.items():
-        for n in ns:
-            if n not in ran:
-                out.append(f"{fid}：测试 {n} 在需求提交上没有跑")
-            elif not ran[n]:
-                out.append(f"{fid}：测试 {n} 在需求提交 {base[:12]} 上通过了，它要先失败（TR §4.1）")
+def unity_results(output: str) -> dict[str, str]:
+    """test name → PASS, FAIL or IGNORE, from Unity's result lines (a name seen twice keeps a FAIL)."""
+    out: dict[str, str] = {}
+    for line in output.splitlines():
+        m = _UNITY_LINE.match(line.strip())
+        if m and out.get(m.group("test")) != "FAIL":
+            out[m.group("test")] = m.group("status")
     return out
 
 
-async def tests_first(run_wt: Path, team: dict[str, Any], *, base: str, head: str, triage: dict[str, Any],
-                      results: Path) -> dict[str, Any]:
+def judge_first(names: list[str], ran: dict[str, str], base: str, reasons: list[str]) -> list[str]:
+    """What keeps the new tests from counting as written first: each must have run on the base and failed there."""
+    out = list(reasons)
+    for n in names:
+        if n not in ran:
+            out.append(f"测试 {n} 在开工提交上没有跑（没有 RUN_TEST，或它的测试程序没编出来）")
+        elif ran[n] != "FAIL":
+            out.append(f"测试 {n} 在开工提交 {base[:12]} 上是 {ran[n]}，它要先失败（TR §4.1）")
+    return out
+
+
+async def tests_first(run_wt: Path, team: dict[str, Any], *, base: str, head: str, results: Path,
+                      triage: Any = None) -> dict[str, Any]:
     """The tests that are new or changed at *head*, built with the code of *base* in the team's build container and
-    run as unit.sh runs them (plain build): every one that names a finding triaged fix with evidence unit-test must
-    fail there, and each such finding needs one. → {ok, reasons, tests: {finding: [Suite.Name]}, results}."""
+    run as unit.sh runs them (plain build, every test binary ctest knows): every one must fail there, and there must
+    be at least one. A test binary that does not build on the base runs no test, which is not a failure first. →
+    {ok, reasons, tests: {"new": [names]}, results}. *triage* is accepted for the in-vehicle signature and not used."""
     run_wt, results = Path(run_wt), Path(results)
     results.mkdir(parents=True, exist_ok=True)
-    named, reasons = await new_tests(run_wt, base=base, head=head, triage=triage)
-    out = {"ok": False, "reasons": reasons, "tests": named, "results": str(results), "base": base, "head": head}
-    names = sorted({n for ns in named.values() for n in ns})
+    names, reasons = await new_tests(run_wt, base=base, head=head)
+    out = {"ok": False, "reasons": reasons, "tests": {"new": names}, "results": str(results), "base": base, "head": head}
     if not names:
-        out["ok"] = not reasons
         return out
-    tree, build, report, log = results / "tree", results / "build", results / "gtest.json", results / "tests-first.log"
+    tree, build, log = results / "tree", results / "build", results / "tests-first.log"
     await asyncio.to_thread(shutil.rmtree, tree, True)
+    await asyncio.to_thread(shutil.rmtree, build, True)
     tree.mkdir()
     await _extract(run_wt, base, tree)  # the code of the base commit …
     await asyncio.to_thread(shutil.rmtree, tree / "tests", True)
     await _extract(run_wt, head, tree, "tests")  # … with the tests as the tester wrote them
-    script = (f"cmake -S {shlex.quote(str(tree))} -B {shlex.quote(str(build))} -G Ninja && "
-              f"ninja -C {shlex.quote(str(build))} vstatd_tests && "
-              f"{shlex.quote(str(build / 'tests' / 'vstatd_tests'))} --gtest_output=json:{shlex.quote(str(report))}")
+    script = (f"cmake -S {shlex.quote(str(tree))} -B {shlex.quote(str(build))} -G Ninja >/dev/null; "
+              f"ninja -k 0 -C {shlex.quote(str(build))} >/dev/null; "
+              f"for t in {shlex.quote(str(build / 'tests'))}/test_*; do [ -x \"$t\" ] && \"$t\"; done; true")
     root = run_wt.parents[1]
-    container = f"vstatd-tests-first-{uuid.uuid4().hex[:12]}"
+    container = f"rb1-tests-first-{uuid.uuid4().hex[:12]}"
     cmd = docker_command(team["check_runner"], [(str(root), True)], ["sh", "-c", script], name=container)
     (results / "tests-first.cmd").write_text(shlex.join(cmd) + "\n", encoding="utf-8")
     rc, why = await _exec(cmd, log, DEFAULT_TIMEOUT_S, container, team["check_runner"])
-    try:
-        data = json.loads(report.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        data = None
-    if not isinstance(data, dict):
-        tail = log.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-3:] if log.is_file() else []
-        out["reasons"] = reasons + [f"新测试在需求提交 {base[:12]} 的代码上没有跑起来（{why or f'退出码 {rc}'}）：" + " / ".join(tail)[:300]]
+    text = log.read_text(encoding="utf-8", errors="replace") if log.is_file() else ""
+    if rc is None:
+        out["reasons"] = reasons + [f"新测试在开工提交 {base[:12]} 的代码上没有跑完（{why}）"]
         return out
-    ran: dict[str, bool] = {}  # Suite.Name → failed
-    for suite in data.get("testsuites") or []:
-        for t in suite.get("testsuite") or []:
-            n = _normalize(f"{suite.get('name')}.{t.get('name')}")
-            ran[n] = ran.get(n, False) or bool(t.get("failures"))
-    reasons = judge_first(named, ran, base, reasons)
-    out.update(ok=not reasons, reasons=reasons, failed=sorted(n for n in names if ran.get(n)))
+    ran = unity_results(text)
+    reasons = judge_first(names, ran, base, reasons)
+    out.update(ok=not reasons, reasons=reasons, failed=sorted(n for n in names if ran.get(n) == "FAIL"))
     return out
-
-
-async def evidence_page(cmd: list[str], team: dict[str, Any], results: Path, triage: Path) -> Path | None:
-    """checks/evidence-page.sh in the build container: ``<results>/evidence.md`` once written (exit 0), else None."""
-    results = Path(results)
-    sample = Path(cmd[0]).resolve().parents[1]
-    container = f"vstatd-evidence-{uuid.uuid4().hex[:12]}"
-    argv = docker_command(team["check_runner"], [(str(sample), False), (str(results.parents[1]), True)],
-                          [*cmd, "--results", str(results), "--triage", str(triage)], name=container)
-    rc, _ = await _exec(argv, results / "evidence-page.run.log", DEFAULT_TIMEOUT_S, container, team["check_runner"])
-    page = results / "evidence.md"
-    return page if rc == 0 and page.is_file() else None

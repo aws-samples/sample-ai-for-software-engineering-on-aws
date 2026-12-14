@@ -34,20 +34,20 @@ def repo(tmp):
     base = commit(wt, "需求：拆分")
     write(wt, "src/service.cpp", "void run() {\n    decode();\n" + BLOCK_B + "}\n")
     write(wt, "src/decode.cpp", "void decode() {\n" + BLOCK_A + "}\n")
-    moved = commit(wt, "[dev-refactor] F-031 搬移：decode()")
+    moved = commit(wt, "[developer] REQ-RB1-007 搬移：decode()")
     write(wt, "src/service.cpp", "void run() {\n    decode();\n}\n")
     write(wt, "src/decode.cpp", "void decode() {\n" + BLOCK_A + "    ++decoded_frames;\n}\n")
     write(wt, "src/publish.cpp", "void publish() {\n" + BLOCK_B + "    ++published;\n}\n")
-    changed = commit(wt, "[dev-refactor] F-031、F-023 修改：计数，publish() 搬出去")
+    changed = commit(wt, "[developer] REQ-RB1-007、REQ-RB1-008 修改：计数，publish() 搬出去")
     write(wt, "docs/decisions.md", "人批准了\n")
     commit(wt, "[run] 人在关卡上的决定")
     write(wt, "src/left.cpp", "int x;\n")
-    commit(wt, "[dev-fix] （app 代提交）")
+    commit(wt, "[tester] （app 代提交）")
     sh(wt, "checkout", "-q", "-b", "side")
     write(wt, "src/side.cpp", "int y;\n")
-    side = commit(wt, "[dev-fix] F-004 side")
+    side = commit(wt, "[tester] REQ-RB1-007 side")
     sh(wt, "checkout", "-q", "main")
-    sh(wt, "merge", "-q", "--no-ff", "-m", "[run] 合入开发 · 修复（第 1 轮）", "side")
+    sh(wt, "merge", "-q", "--no-ff", "-m", "[run] 合入测试（第 1 轮）", "side")
     return wt, base, moved, changed, side
 
 
@@ -59,12 +59,12 @@ def test_moved_lines_and_what_is_not_counted(tmp_path):
     # pure move: BLOCK_A out of run() into decode.cpp (6 + 6); the new function's signature, braces and call are not
     size = lambda sha: tuple(rows[sha][k] for k in ("files", "lines", "moved", "not_moved"))  # noqa: E731
     assert size(moved) == (2, 15, 12, 3)
-    assert rows[moved]["role"] == "dev-refactor" and rows[moved]["findings"] == ["F-031"]
+    assert rows[moved]["role"] == "developer" and rows[moved]["findings"] == ["REQ-RB1-007"]
     # move and change: BLOCK_B into publish.cpp (4 + 4), its function's three lines and one counter in decode()
-    assert size(changed) == (3, 12, 8, 4) and rows[changed]["findings"] == ["F-031", "F-023"]
-    assert rows[side]["findings"] == ["F-004"] and rows[side]["role"] == "dev-fix"
+    assert size(changed) == (3, 12, 8, 4) and rows[changed]["findings"] == ["REQ-RB1-007", "REQ-RB1-008"]
+    assert rows[side]["findings"] == ["REQ-RB1-007"] and rows[side]["role"] == "tester"
     # the app's own commits are listed apart, the leftover one recognised before its role tag is read
-    assert [a["subject"] for a in got["app"]] == ["[run] 人在关卡上的决定", "[dev-fix] （app 代提交）"]
+    assert [a["subject"] for a in got["app"]] == ["[run] 人在关卡上的决定", "[tester] （app 代提交）"]
 
 
 def test_kept_until_head_moves_and_the_summary(tmp_path):
@@ -77,7 +77,7 @@ def test_kept_until_head_moves_and_the_summary(tmp_path):
     (results / commits.FILE).write_text(json.dumps(kept), encoding="utf-8")
     assert len(asyncio.run(commits.ensure(results, wt, base))["commits"]) == 1
     write(wt, "src/more.cpp", "int z;\n")
-    commit(wt, "[dev-fix] F-005 more")
+    commit(wt, "[developer] REQ-RB1-007 more")
     again = asyncio.run(commits.ensure(results, wt, base))
     assert len(again["commits"]) == 4 and again["head"] != first["head"]
     # the run ended at the HEAD it was measured at: the same figures, from now on marked final
@@ -95,12 +95,12 @@ def test_the_run_measures_its_commits_the_reviewer_gets_the_table_and_an_importe
     wt = tmp_path / "work" / "runs" / run.rid / "wt" / "_run"
     assert str(wt) == run.s["run_wt"]
     write(wt, "backend/server.js", "// v2\n")
-    sha = commit(wt, "[backend] F-001 v2")
+    sha = commit(wt, "[backend] REQ-RB1-007 v2")
     got = asyncio.run(run.commit_sizes())
     assert [c["sha"] for c in got["commits"]] == [sha]
     assert commits.load(tmp_path / "work" / "runs" / run.rid / "results") == got
     task = run._work_task("reviewer", 1, got)
-    assert f"| {sha} | backend | F-001 | 1 | 1 | 0 | 1 | [backend] F-001 v2 |" in task
+    assert f"| {sha} | backend | REQ-RB1-007 | 1 | 1 | 0 | 1 | [backend] REQ-RB1-007 v2 |" in task
     assert "| 提交 |" not in run._work_task("reviewer", 1, None)
     row = scorecard.run_figures(run.s, [], [])
     assert row["commit_sizes"] == {"commits": 1, "max_not_moved": 1, "median_not_moved": 1, "max_sha": sha}
@@ -114,7 +114,7 @@ def test_an_ended_run_compares_head_once_more_then_reads_its_final_file(tmp_path
     results = tmp_path / "results"
     mid = asyncio.run(commits.ensure(results, wt, base))  # measured mid-run (a reviewer's round, the scorecard)
     write(wt, "src/late.cpp", "int late;\n")
-    late = commit(wt, "[dev-fix] F-007 late")  # merged after, and the run ends with no measurement in between
+    late = commit(wt, "[developer] REQ-RB1-007 late")  # merged after, and the run ends with no measurement in between
     ended = asyncio.run(commits.ensure(results, wt, base, moving=False))
     assert ended["head"] != mid["head"] and late in [c["sha"] for c in ended["commits"]]
     assert ended["final"] is True and commits.load(results) == ended
@@ -127,13 +127,13 @@ def test_a_resumed_run_that_merges_more_is_measured_again_when_it_ends_again(tmp
     asyncio.run(run._setup())
     wt = Path(run.s["run_wt"])
     write(wt, "backend/server.js", "// v2\n")
-    first = commit(wt, "[backend] F-001 v2")
+    first = commit(wt, "[backend] REQ-RB1-007 v2")
     run.s["status"] = "failed"  # the run ends: measured, marked final
     ended = asyncio.run(run.commit_sizes())
     assert ended["final"] is True and [c["sha"] for c in ended["commits"]] == [first]
     run._resume()  # a person retries a developer; its work merges and the run ends again before a reviewer's round
     write(wt, "backend/server.js", "// v3\n")
-    second = commit(wt, "[backend] F-002 v3")
+    second = commit(wt, "[backend] REQ-RB1-007 v3")
     run.s["status"] = "failed"
     again = asyncio.run(run.commit_sizes())
     assert [c["sha"] for c in again["commits"]] == [first, second] and again["final"] is True
@@ -150,7 +150,7 @@ def test_a_block_copied_to_two_places_counts_every_copy_as_moved(tmp_path):
     write(wt, "src/a.cpp", "int keep_this_line_in_a;\n")
     write(wt, "src/b.cpp", BLOCK_A)
     write(wt, "src/c.cpp", BLOCK_A)
-    commit(wt, "[dev-refactor] F-031 复制")
+    commit(wt, "[developer] REQ-RB1-007 复制")
     row = asyncio.run(commits.measure(wt, base, "HEAD"))["commits"][0]
     assert (row["files"], row["lines"], row["moved"], row["not_moved"]) == (3, 18, 18, 0)
 
@@ -169,18 +169,19 @@ def test_a_failed_measurement_is_not_tried_again_until_head_moves(tmp_path, monk
         asyncio.run(commits.ensure(results, wt, unreachable))
     assert asyncio.run(commits.ensure(results, wt, unreachable)) is None and len(calls) == 1
     write(wt, "src/more.cpp", "int z;\n")
-    commit(wt, "[dev-fix] F-005 more")
+    commit(wt, "[developer] REQ-RB1-007 more")
     with pytest.raises(Exception):  # HEAD moved: tried once more
         asyncio.run(commits.ensure(results, wt, unreachable))
     assert len(calls) == 2
 
 
-def test_finding_ids_and_the_app_commit_subject():
-    assert commits.parse_subject("[dev-fix] F-005/F-006 slash")["findings"] == ["F-005", "F-006"]
-    assert commits.parse_subject("[dev-fix] （app 代提交）") == {"app": True, "role": None, "findings": []}
-    # an agent's own subject carrying the mark is still counted as its own commit
-    own = commits.parse_subject("[dev-refactor] F-031 修改：大改（app 代提交）")
-    assert own == {"app": False, "role": "dev-refactor", "findings": ["F-031"]}
+def test_request_ids_and_the_app_commit_subject():
+    """Open question 8: subjects ``[role] REQ-RB1-007 …``, read for the table only; nothing checks them."""
+    assert commits.parse_subject("[developer] REQ-RB1-007/REQ-RB1-008 slash")["findings"] == ["REQ-RB1-007", "REQ-RB1-008"]
+    assert commits.parse_subject("[developer] F-005 an in-vehicle finding ID")["findings"] == []
+    assert commits.parse_subject("[tester] （app 代提交）") == {"app": True, "role": None, "findings": []}
+    own = commits.parse_subject("[developer] REQ-RB1-007 修改：大改（app 代提交）")
+    assert own == {"app": False, "role": "developer", "findings": ["REQ-RB1-007"]}
 
 
 def test_the_reviewer_round_gets_the_table_of_the_batch(tmp_path):
@@ -191,11 +192,11 @@ def test_the_reviewer_round_gets_the_table_of_the_batch(tmp_path):
         if role == "reviewer":
             finish(a, "可以交付")
             return
-        act(a, OUTPUTS[role], msg="[backend] F-001 v2" if role == "backend" else "")
+        act(a, OUTPUTS[role], msg="[backend] REQ-RB1-007 v2" if role == "backend" else "")
         finish(a)
 
     asyncio.run(drive(run, mgr, behave))
-    sha = sh(Path(run.s["run_wt"]), "log", "--no-merges", "--format=%H", "-1", "--grep=F-001").strip()[:7]
+    sha = sh(Path(run.s["run_wt"]), "log", "--no-merges", "--format=%H", "-1", "--grep=REQ-RB1-007").strip()[:7]
     task = mgr.by_role("reviewer").task
-    assert "| 提交 | 角色 | 发现 | 文件 | 行数 | 搬移 | 非搬移 | 提交说明原文 |" in task
-    assert f"| {sha} | backend | F-001 | 1 | 1 | 0 | 1 | [backend] F-001 v2 |" in task
+    assert "| 提交 | 角色 | 需求 | 文件 | 行数 | 搬移 | 非搬移 | 提交说明原文 |" in task
+    assert f"| {sha} | backend | REQ-RB1-007 | 1 | 1 | 0 | 1 | [backend] REQ-RB1-007 v2 |" in task

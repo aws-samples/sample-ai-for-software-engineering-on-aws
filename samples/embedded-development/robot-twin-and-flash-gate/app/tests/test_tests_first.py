@@ -1,9 +1,10 @@
-"""Tests first (D6, TR §4.1): the tester's new tests run on the triage's base commit in the build container (a
-stand-in ``docker`` here, which writes the GoogleTest report a spec asks for), and must fail there before the
-developers start."""
+"""Tests first (D3, D4 step 6, TR §4.1): the tester's new Unity tests (``void test_…(void)`` in tests/*.c) run on the
+commit the run branch had when the 开工 gate was approved, in the build container (a stand-in ``docker`` here, which
+prints Unity's result lines as a spec asks), and must fail there before the developer starts."""
 
 import asyncio
 import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -22,26 +23,18 @@ script = a[-1]
 with open(os.environ["FAKE_DOCKER_LOG"], "a") as f:
     f.write(script + "\\n")
 spec = json.load(open(os.environ["FAKE_FIRST"]))
-if spec.get("build_fails"):
-    print("tests/test_new.cpp:3:1: error: 'parse_interval' was not declared")
-    sys.exit(1)
-report = re.search(r"--gtest_output=json:(\\S+)", script).group(1)
 tree = re.search(r"cmake -S (\\S+)", script).group(1)
-suites = {{}}
+json.dump(sorted(os.listdir(tree + "/tests")) + [open(tree + "/src/a.c").read()], open(os.environ["FAKE_TREE"], "w"))
+if spec.get("build_fails"):
+    print("tests/test_new.c:3:1: error: 'recovery_limit' undeclared")
+    sys.exit(0)  # the script ends in `true`: a test program that does not build runs no test
 for n in spec["ran"]:
-    suite, name = n.split(".")
-    suites.setdefault(suite, []).append({{"name": name, "result": "COMPLETED",
-                                         **({{"failures": [{{"failure": "x"}}]}} if n in spec.get("failing", []) else {{}})}})
-json.dump({{"tests": len(spec["ran"]), "testsuites": [{{"name": s, "testsuite": t}} for s, t in suites.items()]}}, open(report, "w"))
-json.dump(sorted(os.listdir(tree + "/tests")) + [open(tree + "/src/a.cpp").read()], open(os.environ["FAKE_TREE"], "w"))
-sys.exit(1 if spec.get("failing") else 0)
+    print(f"tests/test_new.c:1:{{n}}:" + ("FAIL" if n in spec.get("failing", []) else "PASS"))
+sys.exit(0)
 """
 
-TRIAGE = [{"id": "F-013", "decision": "fix", "evidence": "unit-test", "behaviour": False},
-          {"id": "F-018", "decision": "fix", "evidence": "unit-test", "behaviour": False},
-          {"id": "F-003", "decision": "fix", "evidence": "static-analysis", "behaviour": False}]
-NEW_TESTS = ("#include <gtest/gtest.h>\nTEST(Fixes, F013_PassByConstRef) { EXPECT_TRUE(false); }\n"
-             "TEST(Fixes, IntervalRejectsJunk) {\n  // F-018\n  EXPECT_TRUE(false);\n}\n")
+NEW_TESTS = ("#include \"unity.h\"\nvoid test_recovery_limit(void) {\n  TEST_FAIL();\n}\n"
+             "void test_fall_stop_kept(void) {\n  /* REQ-RB1-007 AC-5 */\n  TEST_FAIL();\n}\n")
 # a check of the team file: the tester's merge is then tested only once the developer's is in
 BUILD = {"name": "build", "command": ["checks/build.sh"], "when": "before_bench", "owner": "dev"}
 
@@ -57,26 +50,37 @@ class Setup:
         src = tmp / "src-tree"
         (src / "src").mkdir(parents=True)
         (src / "tests").mkdir()
-        (src / "src" / "a.cpp").write_text("int a;\n", encoding="utf-8")
-        (src / "tests" / "test_old.cpp").write_text("TEST(Old, Works) {}\n", encoding="utf-8")
-        role = lambda key, deps, writable: {"key": key, "title": key, "depends_on": deps, "writable": writable,  # noqa: E731
-                                            "brief": f"{key}的活"}
+        (src / "src" / "a.c").write_text("int a;\n", encoding="utf-8")
+        (src / "tests" / "test_old.c").write_text("void test_old_works(void) {\n}\n", encoding="utf-8")
+        role = lambda key, deps, writable, **kw: {"key": key, "title": key, "depends_on": deps, "writable": writable,  # noqa: E731
+                                                  "brief": f"{key}的活", **kw}
         team = team_mod.check_team({
-            "roles": [role("tester", [], ["tests/**"]), role("dev", ["tester"], ["src/**"]), role("reviewer", ["dev"], [])],
+            "roles": [role("designer", [], ["docs/**"], gate="human", gate_label="开工"),
+                      role("tester", ["designer"], ["tests/**"]), role("dev", ["tester"], ["src/**"]),
+                      role("reviewer", ["dev"], [])],
             "defaults": {"max_fix_rounds": 2}, "check_runner": {"docker": [str(docker), "run", "--rm"], "image": "img"},
             "checks": list(team_checks)})
         self.mgr = FakeManager()
-        state = team_mod.new_state("r1102first", "", team, "{run}", tmp / "work", src, time.time(), source=src)
+        state = team_mod.new_state("r1214first", "", team, "{run}", tmp / "work", src, time.time(), source=src)
         self.run = team_mod.TeamRun(state, make_deps(tmp, self.mgr, FakeTests([])))
 
     def ran(self, ran, failing=(), build_fails=False) -> None:
         self.spec.write_text(json.dumps({"ran": list(ran), "failing": list(failing), "build_fails": build_fails}),
                              encoding="utf-8")
 
-    def approve_triage(self) -> None:
-        root = Path(self.run.s["repo"]).parent
-        (root / "triage.json").write_text(json.dumps({"base": self.run.s["base"], "approved": {"by": "x", "at": "y"},
-                                                      "findings": TRIAGE}), encoding="utf-8")
+    async def start(self) -> None:
+        """The designer's work and the 开工 gate: from then on the run branch's head is the commit tests first use."""
+        run = self.run
+        await run.tick()
+        d = self.mgr.by_role("designer")
+        act(d, {"docs/design.md": "# 设计\n"}, msg="[designer] REQ-RB1-007 design")
+        finish(d)
+        for _ in range(100):  # the gate opens once the designer's work is merged
+            if await run.gate("designer", "approve", by="alice"):
+                break
+            await run.tick()
+            await asyncio.sleep(0.05)
+        await until(run, lambda: bool(run.s.get("build_base")))
 
 
 async def until(run, cond, timeout=20.0):
@@ -92,31 +96,30 @@ async def until(run, cond, timeout=20.0):
 def test_a_new_test_that_passes_on_the_base_goes_back_to_the_tester(tmp_path, monkeypatch):
     t = Setup(tmp_path, monkeypatch)
     run, mgr = t.run, t.mgr
-    t.ran(["Old.Works", "Fixes.F013_PassByConstRef", "Fixes.IntervalRejectsJunk"], failing=["Fixes.F013_PassByConstRef"])
+    t.ran(["test_old_works", "test_recovery_limit", "test_fall_stop_kept"], failing=["test_recovery_limit"])
 
     async def go():
-        await run.tick()
-        t.approve_triage()
+        await t.start()
+        base = run.s["build_base"]
         tester = mgr.by_role("tester")
-        act(tester, {"tests/test_new.cpp": NEW_TESTS, "src/a.cpp": "int a = 1;\n"}, msg="[tester] F-013 F-018 tests")
+        act(tester, {"tests/test_new.c": NEW_TESTS, "src/a.c": "int a = 1;\n"}, msg="[tester] REQ-RB1-007 tests")
         finish(tester)
         await until(run, lambda: len(run.lane("tester")["attempts"]) == 2)
         first = run.lane("tester")["first"]
         assert first["status"] == "sent_back"
-        assert first["reasons"] == ["F-018：测试 Fixes.IntervalRejectsJunk 在需求提交 " + run.s["base"][:12]
-                                    + " 上通过了，它要先失败（TR §4.1）"]
-        assert first["tests"] == {"F-013": ["Fixes.F013_PassByConstRef"], "F-018": ["Fixes.IntervalRejectsJunk"]}
+        assert first["reasons"] == [f"测试 test_fall_stop_kept 在开工提交 {base[:12]} 上是 PASS，它要先失败（TR §4.1）"]
+        assert first["tests"] == {"new": ["test_fall_stop_kept", "test_recovery_limit"]} and first["base"] == base
         # the tests of the tester's head, on the base's code: its own change to src/ is not in the tree
-        assert json.loads(t.tree.read_text()) == ["test_new.cpp", "test_old.cpp", "int a;\n"]
+        assert json.loads(t.tree.read_text()) == ["test_new.c", "test_old.c", "int a;\n"]
         script = t.log.read_text().splitlines()[-1]
-        assert "ninja -C " in script and " vstatd_tests && " in script and "/results/tests-first/1/" in script
+        assert "cmake -S " in script and "ninja -k 0 -C " in script and "/results/tests-first/1/" in script
         task = run.lane("tester")["attempts"][-1]["task"]
-        assert "Fixes.IntervalRejectsJunk 在需求提交" in task and "TR §4.1" in task
+        assert "test_fall_stop_kept 在开工提交" in task and "TR §4.1" in task
         assert run.lane("dev")["status"] == "waiting" and not run._ready("dev")
-        t.ran(["Old.Works", "Fixes.F013_PassByConstRef", "Fixes.IntervalRejectsJunk"],
-              failing=["Fixes.F013_PassByConstRef", "Fixes.IntervalRejectsJunk"])
+        t.ran(["test_old_works", "test_recovery_limit", "test_fall_stop_kept"],
+              failing=["test_recovery_limit", "test_fall_stop_kept"])
         again = mgr.by_role("tester")
-        act(again, {"tests/test_new.cpp": NEW_TESTS + "// F-018 asserts E05\n"}, msg="[tester] F-018 fails first")
+        act(again, {"tests/test_new.c": NEW_TESTS + "/* AC-5 asserts the stop */\n"}, msg="[tester] REQ-RB1-007 fails first")
         finish(again)
         await until(run, lambda: run.lane("dev")["status"] != "waiting")
         assert run.lane("tester")["first"]["status"] == "passed"
@@ -128,18 +131,17 @@ def test_a_new_test_that_passes_on_the_base_goes_back_to_the_tester(tmp_path, mo
 def test_when_every_new_test_fails_on_the_base_the_developers_start(tmp_path, monkeypatch):
     t = Setup(tmp_path, monkeypatch)
     run, mgr = t.run, t.mgr
-    t.ran(["Old.Works", "Fixes.F013_PassByConstRef", "Fixes.IntervalRejectsJunk"],
-          failing=["Fixes.F013_PassByConstRef", "Fixes.IntervalRejectsJunk"])
+    t.ran(["test_old_works", "test_recovery_limit", "test_fall_stop_kept"],
+          failing=["test_recovery_limit", "test_fall_stop_kept"])
 
     async def go():
-        await run.tick()
-        t.approve_triage()
+        await t.start()
         tester = mgr.by_role("tester")
-        act(tester, {"tests/test_new.cpp": NEW_TESTS}, msg="[tester] F-013 F-018 tests")
+        act(tester, {"tests/test_new.c": NEW_TESTS}, msg="[tester] REQ-RB1-007 tests")
         finish(tester)
         await until(run, lambda: run.lane("dev")["status"] != "waiting")
         assert run.lane("tester")["first"]["status"] == "passed" and len(run.lane("tester")["attempts"]) == 1
-        assert any("新测试在需求提交上都失败了，开发开工" in e["text"] for e in run.events)
+        assert any("新测试在开工提交上都失败了，开发开工" in e["text"] for e in run.events)
 
     asyncio.run(go())
 
@@ -153,16 +155,15 @@ def test_a_missing_test_or_one_that_does_not_build_on_the_base_goes_back_and_the
 
     async def go():
         await run.tick()
-        t.approve_triage()
+        await t.start()
         for n in range(3):  # the work round and two send-backs (max_fix_rounds 2)
             a = mgr.by_role("tester")
-            act(a, {"tests/test_new.cpp": "TEST(Fixes, F013) { EXPECT_TRUE(false); }\n" + "//" * n},
-                msg=f"[tester] F-013 round {n}")
+            act(a, {"tests/test_new.c": "void test_recovery_limit(void) {\n  TEST_FAIL();\n}\n" + "//\n" * n},
+                msg=f"[tester] REQ-RB1-007 round {n}")
             finish(a)
             await until(run, lambda: len(run.lane("tester")["attempts"]) == n + 2 or run.ended)
         first = run.lane("tester")["first"]
-        assert first["reasons"][0] == "F-018：分诊定为修复、证据是单元测试，但没有新写或改过的测试写了这个编号"
-        assert "在需求提交 " in first["reasons"][1] and "没有跑起来（退出码 1）" in first["reasons"][1]
+        assert first["reasons"] == ["测试 test_recovery_limit 在开工提交上没有跑（没有 RUN_TEST，或它的测试程序没编出来）"]
         assert run.lane("tester")["status"] == "failed" and run.lane("dev")["status"] == "waiting"
         assert run.ended and run.s["status"] == "failed"
         assert not servers_mod.holds(run.s)
@@ -176,14 +177,13 @@ def test_a_send_back_round_with_no_change_fails_the_tester_and_the_run_ends(tmp_
     the run ends for a person, instead of running on with nothing left to move; 重试 gives it that round again."""
     t = Setup(tmp_path, monkeypatch, team_checks=team_checks)
     run, mgr = t.run, t.mgr
-    t.ran(["Old.Works", "Fixes.F013_PassByConstRef", "Fixes.IntervalRejectsJunk"],
-          failing=["Fixes.F013_PassByConstRef"])
+    t.ran(["test_old_works", "test_recovery_limit", "test_fall_stop_kept"], failing=["test_recovery_limit"])
 
     async def go():
         await run.tick()
-        t.approve_triage()
+        await t.start()
         tester = mgr.by_role("tester")
-        act(tester, {"tests/test_new.cpp": NEW_TESTS}, msg="[tester] F-013 F-018 tests")
+        act(tester, {"tests/test_new.c": NEW_TESTS}, msg="[tester] REQ-RB1-007 tests")
         finish(tester)
         await until(run, lambda: len(run.lane("tester")["attempts"]) == 2)
         assert run.lane("tester")["first"]["status"] == "sent_back"
@@ -199,7 +199,7 @@ def test_a_send_back_round_with_no_change_fails_the_tester_and_the_run_ends(tmp_
         assert await run.retry(by="alice") == ["tester"]
         assert not run.ended and lane["first"]["status"] == "sent_back"
         assert len(lane["attempts"]) == 3 and lane["attempts"][-1]["kind"] == "revise"
-        assert "Fixes.IntervalRejectsJunk 在需求提交" in lane["attempts"][-1]["task"]
+        assert "test_fall_stop_kept 在开工提交" in lane["attempts"][-1]["task"]
 
     asyncio.run(go())
 
@@ -210,14 +210,13 @@ def test_a_send_back_round_that_fails_fails_the_tester_and_retry_sends_it_back(t
     so the run ends for a person instead of waiting on it, and 重试 sends it back once more."""
     t = Setup(tmp_path, monkeypatch, team_checks=team_checks)
     run, mgr = t.run, t.mgr
-    t.ran(["Old.Works", "Fixes.F013_PassByConstRef", "Fixes.IntervalRejectsJunk"],
-          failing=["Fixes.F013_PassByConstRef"])
+    t.ran(["test_old_works", "test_recovery_limit", "test_fall_stop_kept"], failing=["test_recovery_limit"])
 
     async def go():
         await run.tick()
-        t.approve_triage()
+        await t.start()
         tester = mgr.by_role("tester")
-        act(tester, {"tests/test_new.cpp": NEW_TESTS}, msg="[tester] F-013 F-018 tests")
+        act(tester, {"tests/test_new.c": NEW_TESTS}, msg="[tester] REQ-RB1-007 tests")
         finish(tester)
         await until(run, lambda: len(run.lane("tester")["attempts"]) == 2)
         assert run.lane("tester")["first"]["status"] == "sent_back"

@@ -32,57 +32,6 @@ def _text(body: dict[str, Any], key: str, limit: int, required: bool = False) ->
     return v
 
 
-def _texts(body: dict[str, Any], key: str, limit: int = 120) -> list[str]:
-    v = body.get(key, [])
-    if not isinstance(v, list) or len(v) > 20 or not all(isinstance(x, str) and 0 < len(x.strip()) <= limit for x in v):
-        raise AppError(f"{key} 要是文字的列表（最多 20 条）", "invalid_finding")
-    return list(dict.fromkeys(x.strip() for x in v))
-
-
-def scope_glob(g: str) -> bool:
-    """A path a person adds to a role's write scope: relative, inside the project, not everything."""
-    return not g.startswith(("/", "~", ".git", "!")) and ".." not in g.split("/") and g.strip("*/") != "" and "\\" not in g
-
-
-def finding_body(body: dict[str, Any]) -> dict[str, Any]:
-    """POST /runs/{rid}/finding, its shape checked (what it means is checked by the run, the triage by its rules).
-    With ``extend`` (the ID of a finding added already): no new finding, only the paths, the role and the note for it."""
-    ext = body.get("extend")
-    if ext is not None and not (isinstance(ext, str) and re.fullmatch(r"F-\d{3}", ext)):
-        raise AppError("extend 要是一个已补登的发现编号，例如 F-032", "invalid_finding")
-    out: dict[str, Any] = {k: _text(body, k, n, not ext or k == "role") for k, n in (("check", 40), ("tool", 80), ("location", 200), ("role", 40))}
-    out.update({k: _text(body, k, n) for k, n in (("reason", 400), ("pick_up_when", 400), ("note", 1000), ("by", 60))})
-    if not out["by"]:
-        raise AppError("要写明是谁补登的（by）", "invalid_finding")
-    out["extend"] = ext or None
-    if ext:
-        if body.get("continue") is not None and not isinstance(body["continue"], bool):
-            raise AppError("continue 要是 true 或 false", "invalid_finding")
-        out.update(decision=None, evidence=None, behaviour=None, facts=[], cites=[], paths=_texts(body, "paths"),
-                   **{"continue": body.get("continue", True)})
-        if not out["paths"]:
-            raise AppError("要写明给它加哪些可写路径（paths）", "invalid_finding")
-        bad = [g for g in out["paths"] if not scope_glob(g)]
-        if bad:
-            raise AppError(f"paths 要是项目里的相对路径或通配：{'、'.join(bad)}", "invalid_finding", detail=", ".join(bad))
-        return out
-    if body.get("decision") not in ("fix", "justify", "defer"):
-        raise AppError("decision 只能是 fix、justify 或 defer", "invalid_finding")
-    out["decision"] = body["decision"]
-    if body.get("evidence") not in (None, "", "unit-test", "static-analysis", "build"):
-        raise AppError("evidence 只能是 unit-test、static-analysis 或 build", "invalid_finding")
-    out["evidence"] = body.get("evidence") or None
-    for k in ("behaviour", "continue"):
-        if body.get(k) is not None and not isinstance(body[k], bool):
-            raise AppError(f"{k} 要是 true 或 false", "invalid_finding")
-    out["behaviour"] = body.get("behaviour")
-    out["continue"] = body.get("continue", True)
-    out.update(facts=_texts(body, "facts", 40), cites=_texts(body, "cites", 60), paths=_texts(body, "paths"))
-    bad = [g for g in out["paths"] if not scope_glob(g)]
-    if bad:
-        raise AppError(f"paths 要是项目里的相对路径或通配：{'、'.join(bad)}", "invalid_finding", detail=", ".join(bad))
-    return out
-
 
 def build_routes(svc: Any, AppRoute: Any, *, web: Any = None, is_owner: Any = None) -> list[Any]:
     web = web if web is not None else _web
@@ -109,10 +58,6 @@ def build_routes(svc: Any, AppRoute: Any, *, web: Any = None, is_owner: Any = No
 
     async def save_settings(request: Any) -> Any:
         return kit.json(await svc.save_settings(await kit.body(request)))
-
-    async def bench_decide(request: Any) -> Any:
-        body = await kit.body(request)
-        return kit.json(await svc.bench_decide(body.get("id"), body.get("verdict"), body.get("digest"), body.get("reason")))
 
     async def knowledge(request: Any) -> Any:
         return kit.json(await svc.knowledge())
@@ -208,8 +153,8 @@ def build_routes(svc: Any, AppRoute: Any, *, web: Any = None, is_owner: Any = No
     async def gate(request: Any) -> Any:
         body = await kit.body(request)
         role, decision, note = body.get("role"), body.get("decision"), body.get("note")
-        if not isinstance(role, str) or decision not in ("approve", "revise", "discuss") or (note is not None and not isinstance(note, str)):
-            raise AppError("要写明 role、decision（approve、revise 或 discuss），note 是文字", "invalid_gate")
+        if not isinstance(role, str) or decision not in ("approve", "revise", "discuss", "change") or (note is not None and not isinstance(note, str)):
+            raise AppError("要写明 role、decision（approve、revise、discuss，需求冻结关卡还有 change），note 是文字", "invalid_gate")
         delivery, answers = body.get("delivery"), body.get("answers")
         if delivery is not None and not isinstance(delivery, dict):
             raise AppError("delivery 是交付标签 {name, kind, size, line}", "invalid_gate")
@@ -222,10 +167,6 @@ def build_routes(svc: Any, AppRoute: Any, *, web: Any = None, is_owner: Any = No
             raise AppError("by 是批准人的名字", "invalid_gate")
         return kit.json(await svc.gate(str(request.match_info.get("rid", "")), role, decision, (note or "").strip()[:4000],
                                        delivery, answers, risk, (by or "").strip()[:60]))
-
-    async def finding(request: Any) -> Any:
-        body = await kit.body(request)
-        return kit.json(await svc.finding(str(request.match_info.get("rid", "")), finding_body(body)))
 
     async def signoff(request: Any) -> Any:
         body = await kit.body(request)
@@ -263,7 +204,6 @@ def build_routes(svc: Any, AppRoute: Any, *, web: Any = None, is_owner: Any = No
         AppRoute("POST", "/readiness/doctor", kit.guarded(ready_doctor)),
         AppRoute("GET", "/settings", kit.guarded(settings)),
         AppRoute("POST", "/settings", kit.guarded(save_settings)),
-        AppRoute("POST", "/bench/decide", kit.guarded(bench_decide)),
         AppRoute("GET", "/knowledge", kit.guarded(knowledge)),
         AppRoute("GET", "/knowledge/file", kit.guarded(knowledge_file)),
         AppRoute("GET", "/backlog", kit.guarded(backlog)),
@@ -276,7 +216,6 @@ def build_routes(svc: Any, AppRoute: Any, *, web: Any = None, is_owner: Any = No
         AppRoute("POST", "/runs/{rid}/retry", kit.guarded(retry)),
         AppRoute("POST", "/runs/{rid}/gate", kit.guarded(gate)),
         AppRoute("POST", "/runs/{rid}/signoff", kit.guarded(signoff)),
-        AppRoute("POST", "/runs/{rid}/finding", kit.guarded(finding)),
         AppRoute("POST", "/runs/{rid}/hide", kit.guarded(hide_run)),
         AppRoute("GET", "/runs/{rid}/events", kit.guarded(events)),
         AppRoute("GET", "/runs/{rid}/flow", kit.guarded(run_flow)),

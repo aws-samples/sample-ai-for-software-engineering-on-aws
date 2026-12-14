@@ -20,33 +20,39 @@ def test_team_is_owner_only(tmp_path):
 
 
 def test_the_roles_checks_templates_and_knowledge_of_the_default_team(tmp_path):
+    """D3: five roles, the 需求冻结 and 开工 gates, the robot templates of D1; the eight checks of #72 (D4 step 8, 9)."""
     svc, routes, _ = scenario(tmp_path)
     svc.agents_dir = tmp_path / "agents"
     svc.agents_dir.mkdir()
-    (svc.agents_dir / "embedded-developer-agent.json").write_text("{}", encoding="utf-8")
+    (svc.agents_dir / "robot-developer-agent.json").write_text("{}", encoding="utf-8")
+    (svc.agents_dir / "embedded-architect-agent.json").write_text("{}", encoding="utf-8")  # the in-vehicle app's
 
     async def go():
         out = (await call(routes, "GET", "/team")).body
         types = ts_types()[0]
         assert set(types["TeamPreview"]) == set(out)
         assert set(types["TeamRoleView"]) == set(out["roles"][0]) and set(types["TeamCheckView"]) == set(out["checks"][0])
-        assert out["error"] == "" and out["name"] == "AIDLC-Embedded团队" and out["knowledge"] is None
+        assert out["error"] == "" and out["name"] == "AIDLC-Robot团队" and out["knowledge"] is None
         roles = {r["key"]: r for r in out["roles"]}
-        assert list(roles) == ["triage", "architect", "tester", "dev-fix", "dev-refactor", "reviewer"]
-        assert {k: r["gate"] for k, r in roles.items() if r["gate"]} == {"triage": "分诊", "architect": "开工"}
-        assert roles["dev-fix"]["writable"] == "按架构师的分工" and roles["reviewer"]["writable"] == "只读"
+        assert list(roles) == ["analyst", "designer", "tester", "developer", "reviewer"]
+        assert {k: r["gate"] for k, r in roles.items() if r["gate"]} == {"analyst": "需求冻结", "designer": "开工"}
+        assert roles["analyst"]["writable"] == "docs/aidlc/change-review.md"  # not checks/frozen.json (D3)
+        assert roles["developer"]["writable"] == "按设计的分工" and roles["reviewer"]["writable"] == "只读"
         assert roles["tester"]["writable"] == "tests/**、docs/aidlc/tests.md"
-        assert roles["reviewer"]["aidlc_agent"] == "aidlc-architecture-reviewer-agent" and roles["reviewer"]["phase"] == "review"
+        assert {k: r["aidlc_agent"] for k, r in roles.items()} == {
+            "analyst": "aidlc-architect-agent", "designer": "aidlc-architect-agent", "tester": "aidlc-quality-agent",
+            "developer": "aidlc-developer-agent", "reviewer": "aidlc-architecture-reviewer-agent"}
         assert {t["name"]: t["present"] for t in out["templates"]} == {
-            "embedded-architect-agent": False, "embedded-architecture-reviewer-agent": False,
-            "embedded-developer-agent": True, "embedded-quality-agent": False}
+            "robot-architect-agent": False, "robot-architecture-reviewer-agent": False,
+            "robot-developer-agent": True, "robot-quality-agent": False}
         checks = {c["name"]: c for c in out["checks"]}
-        assert [c["name"] for c in out["checks"] if c["when"] == "after_bench"] == ["runtime-limits", "logdiff"]
-        assert checks["build"] == {"name": "build", "when": "before_bench", "owner": "dev-fix", "max_rounds": 3}
-        assert checks["release"]["when"] == "release" and checks["release"]["owner"] is None
-        svc.crew["knowledge"] = [{"name": "vstatd", "item_count": 14, "sync_status": "synced"}]
+        assert list(checks) == ["build", "static", "unit", "size", "trace", "sbom", "fidelity", "twin"]
+        assert {c["when"] for c in out["checks"]} == {"before_bench"}
+        assert checks["build"] == {"name": "build", "when": "before_bench", "owner": "developer", "max_rounds": 3}
+        assert checks["twin"]["max_rounds"] == 3 and checks["fidelity"]["owner"] is None  # the twin is nobody's
+        svc.crew["knowledge"] = [{"name": "rb1", "item_count": 9, "sync_status": "synced"}]
         kb = (await call(routes, "GET", "/team")).body["knowledge"]
-        assert kb["name"] == "vstatd" and kb["present"] is True
+        assert kb["name"] == "rb1" and kb["present"] is True
 
     asyncio.run(go())
 

@@ -29,17 +29,18 @@ from .constants import APP_NAME
 
 ACTORS = ("person", "agent", "app", "bench")
 ACTOR_LABEL = {"person": "人", "agent": "AI", "app": "app", "bench": "台架"}
-STEP_TITLE = {"triage": "1 分诊", "gate-triage": "关卡：分诊", "architect": "2 架构", "gate-start": "关卡：开工",
-              "tests-first": "3 测试先行", "dev": "4 开发", "before": "5 上台架前检查", "review": "6 评审",
-              "bench": "7 台架", "after": "8 台架后检查", "rerun": "9 独立重跑", "signoff": "10 签字放行"}
+STEP_TITLE = {"analyst": "2 需求复核", "gate-freeze": "3 关卡：需求冻结", "designer": "4 设计", "gate-start": "5 关卡：开工",
+              "tests-first": "6 测试先行", "dev": "7 固件改动", "before": "8–9 检查和孪生", "review": "10 评审",
+              "bench": "11–14 刷写和测试动作", "rerun": "15 独立重跑", "signoff": "16 签字放行"}
 ACTOR_LABEL_EN = {"person": "person", "agent": "AI", "app": "app", "bench": "bench"}
-STEP_TITLE_EN = {"triage": "1 Triage", "gate-triage": "Gate: triage", "architect": "2 Architecture", "gate-start": "Gate: start",
-                 "tests-first": "3 Tests first", "dev": "4 Development", "before": "5 Pre-bench checks", "review": "6 Review",
-                 "bench": "7 Bench", "after": "8 Post-bench checks", "rerun": "9 Independent rerun", "signoff": "10 Sign-off"}
-ROLE_STEP = {"triage": "triage", "architect": "architect", "tester": "tests-first", "dev-fix": "dev",
-             "dev-refactor": "dev", "reviewer": "review"}
-GATE_STEP = {"triage": "gate-triage", "architect": "gate-start", "reviewer": "review"}
-BENCH_ACTION = {"deploy": "部署", "replay": "回放", "restart": "重启"}
+STEP_TITLE_EN = {"analyst": "2 Requirement review", "gate-freeze": "3 Gate: requirement freeze", "designer": "4 Design",
+                 "gate-start": "5 Gate: start", "tests-first": "6 Tests first", "dev": "7 Firmware change",
+                 "before": "8–9 Checks and twin", "review": "10 Review", "bench": "11–14 Flash and test move",
+                 "rerun": "15 Independent rerun", "signoff": "16 Sign-off"}
+ROLE_STEP = {"analyst": "analyst", "designer": "designer", "tester": "tests-first", "developer": "dev",
+             "reviewer": "review"}
+GATE_STEP = {"analyst": "gate-freeze", "designer": "gate-start", "reviewer": "review"}
+BENCH_ACTION = {"flash": "刷写", "move": "测试动作", "recover": "恢复"}
 VERDICT = {"approved": "批准", "refused": "拒绝"}
 # the app's own words in the trail, by language
 WORDS: dict[str, dict[str, str]] = {
@@ -62,7 +63,7 @@ WORDS: dict[str, dict[str, str]] = {
            "base": "Base commit: {base}", "entries": "Entries: {n} (from events.jsonl and the bench's actions.jsonl)", "other": "Other",
            "head": "| Time (UTC) | Who | What | Evidence |", "bench_title": "Bench actions (no run's)"},
 }
-BENCH_ACTION_EN = {"deploy": "deploy", "replay": "replay", "restart": "restart"}
+BENCH_ACTION_EN = {"flash": "flash", "move": "test move", "recover": "recovery"}
 VERDICT_EN = {"approved": "approved", "refused": "refused"}
 
 
@@ -75,7 +76,7 @@ def who_in(lang: str, who: str) -> str:
     return messages.person(who, lang)
 BOARD_MARK = "Kiro Crew 看板"
 BENCH_SHOWN = 50
-FINDING = re.compile(r"\b(?:F-\d{3}|VSTATD-[A-Z]+[-\w.]*)")
+FINDING = re.compile(r"\b(?:REQ-RB1-\d{3}(?: AC-\d+)?|HL-\d+|RB1-NOTES[^,;，；]*?§[\d.]+)")  # what an entry cites
 
 
 def iso_of(t: float) -> str:
@@ -131,8 +132,10 @@ def _bench_entry(r: dict[str, Any], app_who: str, lang: str = "zh",
     if ev == "gate":
         return _entry(at, "bench", bench, "bench", _w(lang, "gate", stage=r.get("stage") or "",
                       passed=_w(lang, "passed" if r.get("passed") else "not_passed"), why=r.get("why") or ""), ref)
-    if ev == "action":
-        return _entry(at, "bench", bench, "bench", _w(lang, "result", act=act, result=r.get("result") or "—", detail=r.get("detail") or ""), ref,
+    if ev in ("flash", "move", "recover"):  # the gate's record of the action it carried out (#76)
+        act = acts.get(str(ev), str(ev))
+        detail = r.get("trial") or r.get("why") or ""
+        return _entry(at, "bench", bench, "bench", _w(lang, "result", act=act, result=r.get("result") or "—", detail=detail), ref,
                       {"result": str(r.get("result") or "")})
     if ev == "target":
         return _entry(at, "bench", bench, "bench", _w(lang, "target", state=r.get("state") or "—", why=r.get("why") or ""), ref)
@@ -170,26 +173,21 @@ def _event_kind(e: dict[str, Any], s: dict[str, Any], titles: dict[str, str], ex
         return _entry(at, "person", str(sig.get("by") or person), "signoff", text, " ".join(
             x for x in (_w(lang, "tests", tests=sig["tests"]) if sig.get("tests") else "",
                         _w(lang, "merged", sha=sig["merged"]) if sig.get("merged") else "") if x))
-    if kind == "finding":  # 补登发现 (TR §4.4): a person registers what a check found and hands it to a role
-        paths = " ".join(map(str, data.get("paths") or []))
-        return _entry(at, "person", str(data.get("by") or person), "before", text, " ".join(
-            x for x in (str(data.get("id") or ""), _w(lang, "check", check=data["check"]) if data.get("check") else "",
-                        _w(lang, "to", role=titles.get(str(data.get("role")), str(data.get("role") or ""))) if data.get("role") else "",
-                        _w(lang, "writes", paths=paths) if paths else "") if x))
     if kind in ("approved", "talk", "bounce") and frm == "person":
         return _entry(at, "person", person, gate, text, ev)
-    if kind == "plan" and (text.startswith("人") or text.startswith("分诊批准")):
-        m = re.match(r"分诊批准（(.+?)）", text)
-        sha = re.search(r"sha256 ([0-9a-f]{6,64})", text)
-        return _entry(at, "person", m.group(1) if m else person, gate,
-                      text, " ".join(x for x in (f"sha256 {sha.group(1)}" if sha else "", ev) if x))
+    if kind == "plan" and e.get("code") == "plan.frozen":  # the person approved the freeze; the app wrote the record
+        files = " ".join(f"{n}={v}" for n, v in (data.get("files") or {}).items())
+        return _entry(at, "person", str((e.get("params") or {}).get("by") or person), gate, text,
+                      " ".join(x for x in ("checks/frozen.json", files, ev) if x))
+    if kind == "plan" and text.startswith("人"):
+        return _entry(at, "person", person, gate, text, ev)
     if kind == "gate":
         return _entry(at, "app", "app", gate, _w(lang, "gate_open", text=text), ev)
     if kind == "talk":
         return _entry(at, "agent", agent, gate, text, ev)
     if kind == "tests":
         phase = data.get("phase")
-        st = {"before_bench": "before", "after_bench": "after", "rerun": "rerun"}.get(str(phase), "")
+        st = {"before_bench": "before", "freeze": "gate-freeze", "rerun": "rerun"}.get(str(phase), "")
         if data.get("first") is not None or (role and not phase):
             st = "tests-first"
         verdicts = _verdicts(data) or (" ".join(data["first"]) if isinstance(data.get("first"), list) else "")
@@ -260,7 +258,7 @@ def build(s: dict[str, Any], events: list[dict[str, Any]], recs: list[dict[str, 
     out.sort(key=lambda x: x["at"])
     out = [{**x, "who": who_in(lang, x["who"])} for x in out]
     team = s.get("team") or {}
-    base = s.get("base") or (s.get("triage") or {}).get("base") or ""
+    base = s.get("base") or ""
     return {"run": rid, "title": str(s.get("title") or ""), "requirement": str(s.get("requirement") or ""),
             "team": str(team.get("name") or ""), "base": str(base), "status": str(s.get("status") or ""),
             "entries": out}
@@ -273,7 +271,7 @@ def bench_only(recs: list[dict[str, Any]], lang: str = "zh", known: set[str] = f
         str(r.get("requested_by") or "").startswith(APP_NAME + " ") or r.get("requested_by") in known)}
     out = []
     for r in recs:
-        if r.get("event") in ("request", "decision", "action") and str(r.get("id") or "") not in ours:
+        if r.get("event") in ("request", "decision", "flash", "move", "recover") and str(r.get("id") or "") not in ours:
             entry = _bench_entry(r, "app", lang)
             if entry:
                 out.append({**entry, "who": who_in(lang, entry["who"])})

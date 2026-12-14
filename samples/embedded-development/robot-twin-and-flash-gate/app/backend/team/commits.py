@@ -46,7 +46,7 @@ MOVED_SHOW = ("show", "--format=", "--color=always", "--color-moved=zebra", "--c
 _LINE = re.compile(r"\x1b\[(3[1-4])m[+-]")  # a diff line's first colour: 31 red, 32 green, 33 yellow, 34 blue
 _FILE = re.compile(r"^(?:\x1b\[[0-9;]*m)*diff --git ", re.M)
 _TAG = re.compile(r"^\[([\w.-]+)\]\s*")
-_IDS = re.compile(r"^(?:F-\d{3}[\s、,，/]*)+")  # the finding IDs the subject starts with, after its tag
+_IDS = re.compile(r"^(?:REQ-RB1-\d{3}[\s、,，/]*)+")  # the change request the subject names after its tag (open question 8)
 _FAILED: dict[str, str] = {}  # results directory → the HEAD its measurement failed at (not tried again there)
 
 
@@ -62,13 +62,14 @@ def count(colored: str) -> dict[str, int]:
 
 
 def parse_subject(subject: str) -> dict[str, Any]:
-    """{app, role, findings} of a commit subject: ``[dev-fix] F-018、F-016 parse_interval …`` → dev-fix, both IDs."""
+    """{app, role, findings} of a commit subject: ``[developer] REQ-RB1-007 guard …`` → developer, the request. Nothing
+    checks the subject (open question 8): it is only read for the table."""
     if subject.startswith("[run]") or APP_SUBJECT.match(subject):
         return {"app": True, "role": None, "findings": []}
     tag = _TAG.match(subject)
     rest = subject[tag.end():] if tag else subject
     ids = _IDS.match(rest)
-    findings = list(dict.fromkeys(re.findall(r"F-\d{3}", ids.group(0)))) if ids else []
+    findings = list(dict.fromkeys(re.findall(r"REQ-RB1-\d{3}", ids.group(0)))) if ids else []
     return {"app": False, "role": tag.group(1) if tag else None, "findings": findings}
 
 
@@ -152,7 +153,7 @@ def table(data: dict[str, Any] | None) -> str:
     if not rows:
         return ""
     out = ["本批的提交（app 统计；搬移行按 git 的 moved 检测，见 D18）：", "",
-           "| 提交 | 角色 | 发现 | 文件 | 行数 | 搬移 | 非搬移 | 提交说明原文 |", "| --- | --- | --- | --- | --- | --- | --- | --- |"]
+           "| 提交 | 角色 | 需求 | 文件 | 行数 | 搬移 | 非搬移 | 提交说明原文 |", "| --- | --- | --- | --- | --- | --- | --- | --- |"]
     for c in rows[:SHOWN]:
         subject = str(c.get("subject") or "").replace("|", "\\|")
         out.append(f"| {c['sha']} | {c.get('role') or ''} | {'、'.join(c.get('findings') or [])} | {c['files']} | "

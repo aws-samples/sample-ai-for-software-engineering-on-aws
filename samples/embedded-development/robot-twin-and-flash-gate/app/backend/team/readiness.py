@@ -1,9 +1,9 @@
-"""``GET /readiness``: what a run of the default team needs, before it starts and before its first bench action (D10),
-for the board's empty state. Read only: the bench state is read, never written.
+"""``GET /readiness``: what a run of the default team needs, before it starts and before its first robot step, for
+the board's empty state (D2): the build and twin images of D1, the checks of #72, the flash file, the bootloader folder
+and its record, the signing and manifest keys, the bench's Python with imgtool, and the bench state. Read only: the
+bench state is read, never written; ``rehearsal/`` is never listed (D9).
 
-The build container image, the checks' sysroot volume and ``bench/doctor.sh`` are probed in the background and cached; a request never waits for
-them and gets the cached result with its time. doctor.sh runs once by itself and again when a person asks (it builds
-the bench runner image when that is not cached, so it is not run on every request).
+The two container images are probed in the background and cached; a request never waits for them.
 """
 
 from __future__ import annotations
@@ -15,8 +15,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import bench as bench_mod
 from . import checks
+from . import robot as robot_mod
 
 IMAGE_TTL_S = 30.0
 IMAGE_TIMEOUT_S = 20.0
@@ -32,38 +32,9 @@ def runner_here(team: dict[str, Any]) -> dict[str, Any]:
         return {}
 
 
-def sysroot_of(team: dict[str, Any]) -> str:
-    """The Docker volume the team's checks mount as the sysroot (check_runner ``sysroot``; "" without one)."""
-    return str((team.get("check_runner") or {}).get("sysroot") or "")
-
-
-def platform_of(runner: dict[str, Any]) -> str:
-    """The ``--platform`` of a resolved runner's docker words, else this machine's (linux/<arch>)."""
-    words = list(runner.get("docker") or [])
-    for i, w in enumerate(words):
-        if w == "--platform" and i + 1 < len(words):
-            return words[i + 1]
-        if w.startswith("--platform="):
-            return w.split("=", 1)[1]
-    return f"linux/{checks.host_arch()}"
-
-
-def sysroot_command(runner: dict[str, Any], volume: str, sample: Path) -> str:
-    """The command that makes the stand-in sysroot in *volume*: tools/make-standin-sysroot.py in this machine's build
-    container (resolved *runner*), with the volume at checks.SYSROOT_AT and the scenario folder read-only at /sample."""
-    return shlex.join(["docker", "run", "--rm", "--platform", platform_of(runner),
-                       "-v", f"{volume}:{checks.SYSROOT_AT}", "-v", f"{sample}:/sample:ro", runner["image"],
-                       "python3", "/sample/reference-project/tools/make-standin-sysroot.py", checks.SYSROOT_AT])
-
-
 async def image_exists(docker: list[str], image: str) -> dict[str, Any]:
     """``docker image inspect``: ok True (there), False (not there, or Docker does not answer: *why*)."""
     return await _inspect(docker, "image", image, "{{.Id}}", "镜像不在本机")
-
-
-async def volume_exists(docker: list[str], volume: str) -> dict[str, Any]:
-    """``docker volume inspect``: ok True (there), False (not there, or Docker does not answer: *why*)."""
-    return await _inspect(docker, "volume", volume, "{{.Name}}", "卷不在本机")
 
 
 async def _inspect(docker: list[str], kind: str, name: str, fmt: str, missing_why: str) -> dict[str, Any]:
@@ -87,47 +58,32 @@ async def _inspect(docker: list[str], kind: str, name: str, fmt: str, missing_wh
 
 
 class Probes:
-    """The cached probes and the background tasks that refresh them."""
+    """The cached image probes and the background tasks that refresh them."""
 
     def __init__(self, log_dir: Path) -> None:
         self.log_dir = Path(log_dir)
-        self.image: dict[str, Any] | None = None
-        self.sysroot: dict[str, Any] | None = None
-        self.doctor: dict[str, Any] | None = None
+        self.images: dict[str, dict[str, Any]] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}
+
+    @property
+    def image(self) -> dict[str, Any] | None:  # the build image's probe (the in-vehicle name)
+        return next(iter(self.images.values()), None)
 
     def running(self, name: str) -> bool:
         task = self._tasks.get(name)
         return task is not None and not task.done()
 
     def refresh(self, team: dict[str, Any], *, doctor: bool = False) -> None:
-        """Start what is due: the image and sysroot probes when older than IMAGE_TTL_S, doctor.sh when never run or
-        *doctor*."""
-        runner, spec = runner_here(team), team.get("bench") or {}
+        """Start the image probes that are older than IMAGE_TTL_S. *doctor* is accepted and unused (no doctor.sh)."""
+        runner = runner_here(team)
         docker = checks.docker_words(runner.get("docker") or ["docker"])
-        if runner.get("image") and not self.running("image") and (
-                self.image is None or time.time() - self.image["at"] >= IMAGE_TTL_S):
-            self._start("image", self._image(docker, runner["image"]))
-        volume = sysroot_of(team)
-        if runner.get("image") and volume and not self.running("sysroot") and (
-                self.sysroot is None or time.time() - self.sysroot["at"] >= IMAGE_TTL_S):
-            self._start("sysroot", self._sysroot(docker, volume))
-        if spec.get("doctor") and not self.running("doctor") and (doctor or self.doctor is None):
-            self._start("doctor", self._doctor(spec["doctor"]))
-
-    def _start(self, name: str, coro: Any) -> None:
-        self._tasks[name] = asyncio.create_task(coro)
+        for name in images(team):
+            got = self.images.get(name)
+            if not self.running(name) and (got is None or time.time() - got["at"] >= IMAGE_TTL_S):
+                self._tasks[name] = asyncio.create_task(self._image(docker, name))
 
     async def _image(self, docker: list[str], image: str) -> None:
-        self.image = await image_exists(docker, image)
-
-    async def _sysroot(self, docker: list[str], volume: str) -> None:
-        self.sysroot = await volume_exists(docker, volume)
-
-    async def _doctor(self, cmd: list[str]) -> None:
-        log = self.log_dir / "doctor.log"
-        log.unlink(missing_ok=True)  # bench.run appends: this result is this run's lines only
-        self.doctor = await bench_mod.doctor(cmd, log)
+        self.images[image] = await image_exists(docker, image)
 
     async def stop(self) -> None:
         tasks = list(self._tasks.values())
@@ -137,22 +93,28 @@ class Probes:
         self._tasks = {}
 
 
+def images(team: dict[str, Any]) -> list[str]:
+    """The images the checks and the twin run in: the build image, then each check's and the twin's own."""
+    runner = runner_here(team)
+    out = [runner["image"]] if runner.get("image") else []
+    out += [c["image"] for c in team.get("checks") or [] if c.get("image")]
+    out += [(team.get("twin") or {}).get("image") or ""]
+    return [i for i in dict.fromkeys(out) if i]
+
+
 def pending(team: dict[str, Any], state: dict[str, Any], now: float) -> list[dict[str, Any]]:
-    """The bench requests waiting at the operator console now, whoever made them (a run, or a person setting up the
-    baseline), with the seconds left before the console's timeout refuses them and the console commands for them. Read
-    from the bench state; a person decides them on the board (POST /bench/decide) or at the console."""
-    spec = team.get("bench") or {}
-    console = Path(spec["deploy"][0]).with_name("console.py") if spec.get("deploy") else None
-    cmd = shlex.join(["python3", str(console)]) if console else "python3 bench/console.py"
+    """The requests waiting at the operator console now, whoever made them, with the seconds left and the console
+    command that decides each (robot.read_state). The board shows them; it does not decide them (D5)."""
+    cfg = team.get("robot") or {}
     out = []
     for r in state.get("pending") or []:
         if r.get("expired"):
             continue
-        left = round(float(r["expires"]) - now) if isinstance(r.get("expires"), (int, float)) else None
         out.append({"id": r["id"], "action": r.get("action") or "", "digest": r.get("digest") or "",
-                    "requested_by": r.get("requested_by") or "", "left_s": left,
-                    "approve": f"{cmd} approve {r['id']} --digest {str(r.get('digest') or '')[:12]}",
-                    "refuse": f"{cmd} refuse {r['id']} --reason <原因>"})
+                    "requested_by": r.get("requested_by") or "", "left_s": r.get("left_s"),
+                    "approve": r.get("command") or "",
+                    "refuse": (robot_mod.console_command(cfg).replace(" --lang zh", "") +
+                               f" refuse {r['id']} --reason <原因>") if cfg else ""})
     return out
 
 
@@ -160,16 +122,15 @@ def items(team: dict[str, Any], probes: Probes, knowledge: dict[str, Any] | None
           sample: Path, now: float, release: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """The checklist: each item's state (ok True, False, or None when the app cannot tell or has not read it yet),
     what it found, the command a person runs when it is not ready, and from which step the run needs it.
-
-    *release*: in servers mode, what the build server's configuration says about the three ``bench_*`` paths its
-    release check needs (settings.release_inputs, read only); None in direct mode, where they are not used."""
-    runner, spec = runner_here(team), team.get("bench") or {}
+    *release* is accepted for the in-vehicle signature and not used."""
     out: list[dict[str, Any]] = []
+    home = str(Path.home())
 
     def add(key: str, label: str, ok: bool | None, detail: str, command: str, needed: str, at: float | None = None,
             running: bool = False) -> None:
-        out.append({"key": key, "label": label, "ok": ok, "detail": detail, "command": "" if ok else command,
-                    "needed": needed, "age_s": round(now - at, 1) if at else None, "running": running})
+        out.append({"key": key, "label": label, "ok": ok, "detail": detail.replace(home, "~"),
+                    "command": "" if ok else command, "needed": needed,
+                    "age_s": round(now - at, 1) if at else None, "running": running})
 
     kb = str((team.get("knowledge") or {}).get("source") or "")
     if kb:
@@ -182,47 +143,42 @@ def items(team: dict[str, Any], probes: Probes, knowledge: dict[str, Any] | None
             add("knowledge", f"知识库来源「{kb}」", synced,
                 f"{knowledge.get('items') or 0} 份文档 · " + ("已索引" if synced else f"还在索引（{knowledge.get('status') or '未知'}）"),
                 "等 Kiro Crew 索引完（「知识库 → 来源」）", "start")
-    if runner.get("image"):
-        img, name = probes.image, runner["image"]
-        tools = sample / "reference-project" / "tools"
-        add("image", f"构建容器镜像 {name}", None if img is None else img["ok"],
+    missing = [Path(c["command"][0]).name for c in team.get("checks") or [] if not Path(c["command"][0]).is_file()]
+    add("checks", "场景的检查 checks/（#72）", not missing, "都在" if not missing else f"没有 {'、'.join(missing[:4])}",
+        "等 #72 合入，或把它的 checks/ 放进场景文件夹", "start")
+    dockerfiles = {"rb1-build": sample / "reference-project" / "tools", "rb1-twin": sample / "twin" / "tools"}
+    for name in images(team):
+        img = probes.images.get(name)
+        src = dockerfiles.get(name)
+        add(f"image:{name}", f"容器镜像 {name}", None if img is None else img["ok"],
             "正在查" if img is None else ("在本机" if img["ok"] else img["why"]),
-            f"docker build --platform {shlex.quote(platform_of(runner))} -t {shlex.quote(name)} {shlex.quote(str(tools))}/",
-            "checks",
-            img["at"] if img else None, probes.running("image"))
-        volume, vol = sysroot_of(team), probes.sysroot
-        if volume:
-            add("sysroot", f"检查用的 sysroot（{volume}）", None if vol is None else vol["ok"],
-                "正在查" if vol is None else ("在本机" if vol["ok"] else vol["why"]),
-                sysroot_command(runner, volume, sample), "checks", vol["at"] if vol else None, probes.running("sysroot"))
-    elif (team.get("check_runner") or {}).get("image"):
-        add("image", "构建容器镜像", False, f"团队文件的 check_runner 没有本机架构（{checks.host_arch()}）的镜像",
-            "", "checks")
-    if not spec:
+            f"docker build -t {shlex.quote(name)} {shlex.quote(str(src))}/" if src else "", "checks",
+            img["at"] if img else None, probes.running(name))
+    cfg = team.get("robot")
+    if not cfg:
         return out
-    doc = probes.doctor
-    if spec.get("doctor"):
-        add("doctor", "台架自检 bench/doctor.sh", None if doc is None else doc["ok"],
-            ("正在跑" if probes.running("doctor") else "还没跑") if doc is None
-            else ("通过" if doc["ok"] else "没通过：" + ("；".join(doc["fails"]) or doc["summary"])) + (
-                f"（警告：{'；'.join(doc['warns'])}）" if doc["warns"] else ""),
-            shlex.join(spec["build"]) if spec.get("build") else shlex.join(spec["doctor"]), "bench",
-            doc["at"] if doc else None, probes.running("doctor"))
-    target = state.get("target") or {}
-    tstate = str(target.get("state") or "")
-    add("target", "台架上的目标 CC-1", tstate == "known", f"{tstate or '未知'}：{target.get('why') or ''}".rstrip("："),
-        shlex.join(spec["start"]) if tstate == "off" and spec.get("start") else "在操作台上核对（c reconcile）", "bench")
-    if spec.get("baseline"):
-        base = Path(spec["baseline"]).expanduser()
-        add("baseline", "基线（baseline-result.json）", bench_mod.has_baseline(spec),
-            str(base).replace(str(Path.home()), "~"), bench_mod.baseline_command(spec), "bench")
-    console = Path(spec["deploy"][0]).with_name("console.py") if spec.get("deploy") else None
-    if console is not None:
-        add("console", "操作台", None, "app 看不出操作台开着没有：部署和回放要人在操作台上批准，它要在自己的终端里开着",
-            shlex.join(["python3", str(console)]), "bench")
-    if release is not None:
-        # the three bench_* paths of the build server's own configuration: read, never written by the app (D17);
-        # 设置 shows the lines to paste, because the server's user owns that file
-        add("release_inputs", "build 服务器配置里的台架结果路径", release["ok"],
-            release["detail"] + ("；要粘的三行在「设置」页上" if release["paste_lines"] else ""), "", "bench")
+    py = robot_mod.path(cfg, "python")
+    add("python", "台架工具的 Python（imgtool、cryptography）", py.is_file() and robot_mod.path(cfg, "imgtool").is_file()
+        if cfg.get("imgtool") else py.is_file(), str(py),
+        f"python3 -m venv {shlex.quote(str(py.parents[1]))} && {shlex.quote(str(py))} -m pip install imgtool==2.5.0", "bench")
+    boot = robot_mod.path(cfg, "bootloader")
+    rec = boot / robot_mod.BOOTLOADER_RECORD
+    add("bootloader", "bootloader（build-mcuboot.sh 的输出和记录）", rec.is_file(), str(boot),
+        "bench/tools/build-mcuboot.sh <公钥> " + shlex.quote(str(boot)), "bench")
+    for key, label in (("key", "台架测试签名密钥（第 6 项之前 app 用它签名）"), ("manifest_key", "清单公钥 RB1_MANIFEST_KEY")):
+        add(key, label, robot_mod.path(cfg, key).is_file(), str(robot_mod.path(cfg, key)),
+            "bench/tools/make-test-key.sh（见 bench/README.md）", "bench")
+    flash = robot_mod.path(cfg, "flash")
+    add("flash", "仿真板的 flash 文件", flash.is_file(), str(flash), "见 bench/README.md「The board」", "bench")
+    add("bench_state", "台架状态 RB1_BENCH_STATE", bool(state.get("present")), str(robot_mod.path(cfg, "state")),
+        robot_mod.console_command(cfg), "bench")
+    if state.get("present"):
+        tstate = str((state.get("target") or {}).get("state") or "off")
+        add("target", "仿真板（目标状态）", tstate in ("off", "known"),
+            f"{tstate}：{(state.get('target') or {}).get('why') or ''}".rstrip("："),
+            robot_mod.console_command(cfg).replace(" --lang zh", " reconcile"), "bench")
+    add("twin_version", "当前孪生版本 RB1_TWIN_VERSION", bool(cfg.get("twin_version")),
+        str(cfg.get("twin_version") or "团队文件 robot.twin_version 没写"), "在团队文件或「设置」里写上孪生版本（第 3B 项给出）", "bench")
+    add("console", "操作台", None, "app 看不出操作台开着没有：刷写和测试动作要人在操作台上批准，它要在自己的终端里开着",
+        robot_mod.console_command(cfg), "bench")
     return out

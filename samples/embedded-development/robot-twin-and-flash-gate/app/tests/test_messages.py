@@ -96,22 +96,24 @@ def test_params_are_one_line_and_bounded():
 
 def test_the_audit_trail_in_english_and_an_older_event_without_a_code():
     s = {"id": "r1", "title": "t", "status": "done", "team": {"name": "T", "roles": [
-        {"key": "triage", "title": "分诊", "title_en": "Triage", "gate_label": "分诊", "gate_label_en": "Triage"}]}}
+        {"key": "analyst", "title": "需求分析", "title_en": "Analyst", "gate_label": "需求冻结",
+         "gate_label_en": "Requirement freeze"}]}}
     events = [
-        {"seq": 1, "at": 1.0, "kind": "gate", "role": "triage", "text": "等人批准：分诊", "from": "triage", "to": "person",
-         "code": "gate.wait", "params": {"g_gate": "triage"}},
-        {"seq": 2, "at": 2.0, "kind": "approved", "role": "triage", "text": "人批准了分诊：好", "from": "person", "to": "triage",
-         "code": "approved", "params": {"g_gate": "triage", "note": "好"}},
-        {"seq": 3, "at": 3.0, "kind": "done", "role": "triage", "text": "分诊完成：旧的记录", "from": None, "to": None},
+        {"seq": 1, "at": 1.0, "kind": "gate", "role": "analyst", "text": "等人批准：需求冻结", "from": "analyst",
+         "to": "person", "code": "gate.wait", "params": {"g_gate": "analyst"}},
+        {"seq": 2, "at": 2.0, "kind": "approved", "role": "analyst", "text": "人批准了需求冻结：好", "from": "person",
+         "to": "analyst", "code": "approved", "params": {"g_gate": "analyst", "note": "好"}},
+        {"seq": 3, "at": 3.0, "kind": "done", "role": "analyst", "text": "需求分析完成：旧的记录", "from": None, "to": None},
     ]
     zh = audit.build(s, events, [])
     en = audit.build(s, events, [], "en")
-    assert [x["what"] for x in zh["entries"]] == ["关卡打开，等人批准：分诊", "人批准了分诊：好", "分诊完成：旧的记录"]
-    assert [x["what"] for x in en["entries"]] == ["Gate opened: Waiting for approval: Triage", "The person approved Triage: 好",
-                                                   "分诊完成：旧的记录"]
-    assert [x["who"] for x in en["entries"]] == ["app", "Release owner", "Triage"]
+    assert [x["what"] for x in zh["entries"]] == ["关卡打开，等人批准：需求冻结", "人批准了需求冻结：好", "需求分析完成：旧的记录"]
+    assert [x["what"] for x in en["entries"]] == ["Gate opened: Waiting for approval: Requirement freeze",
+                                                   "The person approved Requirement freeze: 好", "需求分析完成：旧的记录"]
+    assert [x["who"] for x in en["entries"]] == ["app", "Release owner", "Analyst"]
     md = audit.markdown(en, "en")
-    assert md.startswith("# Audit trail · r1") and "| Time (UTC) | Who | What | Evidence |" in md and "## Gate: triage" in md
+    assert md.startswith("# Audit trail · r1") and "| Time (UTC) | Who | What | Evidence |" in md
+    assert "## 3 Gate: requirement freeze" in md
     assert audit.markdown(zh).startswith("# 审计记录 · r1")  # the audit.md written at sign-off: Chinese, as before
 
 
@@ -185,10 +187,11 @@ def test_the_status_lines_go_out_redacted_too(tmp_path):
     kit = httpkit.Kit(FakeWeb, is_owner=lambda r: True, scrub=service.basic_scrub)
     body = json.dumps(asyncio.run(kit.guarded(refuse)(FakeRequest(), None)).body, ensure_ascii=False)
     assert secret not in body and "[REDACTED]" in body and '"code": "not_signable"' in body
-    held = {"step": "deploy", "why": f"secret={secret}", "code": "hold.release", "params": {"why": f"secret={secret}"},
+    held = {"step": "flash", "why": f"secret={secret}", "code": "hold.release", "params": {"why": f"secret={secret}"},
             "commands": [], "at": 1.0}
     run.s["bench"] = {"held": held}
-    run.team["bench"] = {"deploy": ["/nonexistent/cc1.sh", "deploy"], "baseline": "/b"}
+    run.team["robot"] = {k: f"/nonexistent/{k}" for k in ("python", "gate", "console", "state", "flash", "bootloader",
+                                                           "key", "manifest_key")}
     view = json.dumps(board.bench_view(run, service.basic_scrub), ensure_ascii=False)
     assert secret not in view and view.count("[REDACTED]") == 2
 

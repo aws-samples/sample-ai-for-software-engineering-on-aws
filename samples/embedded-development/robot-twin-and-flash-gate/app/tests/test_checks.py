@@ -4,17 +4,12 @@ drops its options and runs the command."""
 
 import asyncio
 import json
-import logging
-import os
 import sys
 import time
 from pathlib import Path
-from types import SimpleNamespace
 
-import pytest
 
-from teamkit import (SPELLINGS, TARGET_TEMPLATE, TEAM_FILE, FakeManager, act, finish, make_run, mod, sh, spelled,
-                     spelled_alike)
+from teamkit import FakeManager, act, finish, make_run, mod, sh
 
 checks, team_mod, gitwork = mod("checks"), mod("team"), mod("gitwork")
 
@@ -129,278 +124,50 @@ def test_each_exit_status_is_the_verdict_and_the_result_file_must_agree(tmp_path
 
 
 def test_a_check_gets_its_arguments_its_results_dir_and_a_snapshot_at_the_head(tmp_path, monkeypatch):
+    """Robot checks take ``--project`` and ``--run`` (#72's checks/README.md); the scenario is mounted read-only and
+    the run's folder read-write, nothing else (the in-vehicle baseline and its mount checks are not in this app)."""
     bench = Bench(tmp_path, monkeypatch)
-    team = team_of(bench, bench.check("static", owner="dev", args=["project", "triage"]),
-                   bench.check("logdiff", owner="dev", args=["run", "baseline", "triage"], when="after_bench"))
+    team = team_of(bench, bench.check("static", owner="dev"),
+                   bench.check("twin", owner="dev", args=["project", "run"]))
     wt, head = repo(tmp_path)
-    triage = tmp_path / "runs" / "r1" / "triage.json"
     sh(wt, "commit", "-q", "--allow-empty", "-m", "later")  # the run branch moved on: the round judges *head*
-    wall = run_round(bench, team, wt, head, n=4, triage=triage)
-    assert [r["name"] for r in wall["checks"]] == ["static"]  # the phase's checks only
+    run_dir = tmp_path / "runs" / "r1" / "results" / "4" / "run"
+    wall = run_round(bench, team, wt, head, n=4, run=run_dir)
+    assert [r["name"] for r in wall["checks"]] == ["static", "twin"]
     results = tmp_path / "runs" / "r1" / "results" / "4"
-    args = json.loads((results / "static.json").read_text())["args"]
     project = tmp_path / "runs" / "r1" / "wt" / "_checks"
-    assert args == ["--results", str(results), "--project", str(project), "--triage", str(triage)]
+    assert json.loads((results / "static.json").read_text())["args"] == [
+        "--results", str(results), "--project", str(project)]
+    assert json.loads((results / "twin.json").read_text())["args"] == [
+        "--results", str(results), "--project", str(project), "--run", str(run_dir)]
     assert sh(project, "rev-parse", "HEAD").strip() == head and sh(wt, "rev-parse", "HEAD").strip() != head
     line = bench.log.read_text().splitlines()[-1]
     root = tmp_path / "runs" / "r1"
     assert f"-v {bench.dir}:{bench.dir}:ro -v {root}:{root} " in line and "-e GIT_CONFIG_VALUE_0=*" in line
-    assert "--name vstatd-check-" in line
-    after = run_round(bench, team, wt, head, n=5, phase="after_bench", triage=triage)
-    assert after["checks"][0]["verdict"] == "USAGE" and after["checks"][0]["reasons"] == ["没有 --run（logdiff 要它）"]
-    # release.sh reads again every input the checks recorded, the baseline outside the run too (r11032637)
-    base = tmp_path / "data" / "baseline"  # the app's data directory's baseline/
-    base.mkdir(parents=True)
-    rel = team_of(bench, bench.check("release", owner=None, args=["project", "triage"], when="release"))
-    run_round(bench, rel, wt, head, n=6, phase="release", triage=triage, baseline=base, data_dir=tmp_path / "data")
-    assert f"-v {base}:{base}:ro " in bench.log.read_text().splitlines()[-1]
+    assert "--name rb1-check-" in line
+    without = run_round(bench, team, wt, head, n=5)
+    assert without["checks"][1]["verdict"] == "USAGE" and without["checks"][1]["reasons"] == ["没有 --run（twin 要它）"]
 
 
-def test_the_baseline_is_mounted_and_given_as_it_resolves(tmp_path, monkeypatch):
-    """From #64: the baseline was mounted as written, so a symbolic link swapped after 设置 checked it would hand
-    the checks' container another folder. It is mounted, and given to the check, as it resolves right then."""
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+def test_a_check_after_another_is_blocked_until_that_one_passes_and_may_run_in_its_own_image(tmp_path, monkeypatch):
+    """D4 step 9: twin.sh is BLOCKED until fidelity.sh passes (section 3); a check with ``image`` runs there."""
     bench = Bench(tmp_path, monkeypatch)
-    rel = team_of(bench, bench.check("release", owner=None, args=["project", "triage", "baseline"], when="release"))
+    fid = bench.check("fidelity", owner=None)
+    twin = {**bench.check("twin", owner="dev"), "after": "fidelity"}
+    team = team_of(bench, fid, twin)
     wt, head = repo(tmp_path)
-    triage = tmp_path / "runs" / "r1" / "triage.json"
-    data = tmp_path / "data"  # the app's data directory; the run's work tree is outside it, as in WORK_ROOT
-    (data / "baseline" / "rec-1").mkdir(parents=True)
-    (data / "baseline" / "current").symlink_to(data / "baseline" / "rec-1")
-    run_round(bench, rel, wt, head, n=1, phase="release", triage=triage, baseline=data / "baseline" / "current",
-              data_dir=data)
-    real = data / "baseline" / "rec-1"
-    line = bench.log.read_text().splitlines()[-1]
-    assert f"-v {real}:{real}:ro " in line and f"--baseline {real}" in line and "current" not in line
-
-
-def test_a_baseline_that_no_longer_holds_right_before_docker_run_is_not_run(tmp_path, monkeypatch):
-    """The same check again, on the path that would be mounted: a link in the data directory's baseline/ swapped to
-    lead out, or a folder 设置 would never have taken (a hand-edited team file), starts no container."""
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    bench = Bench(tmp_path, monkeypatch)
-    rel = team_of(bench, bench.check("release", owner=None, args=["project", "triage", "baseline"], when="release"))
-    wt, head = repo(tmp_path)
-    triage = tmp_path / "runs" / "r1" / "triage.json"
-    data = tmp_path / "data"
-    (data / "baseline").mkdir(parents=True)
-    outside = tmp_path / "home" / ".ssh"
-    outside.mkdir(parents=True)
-    (data / "baseline" / "swapped").symlink_to(outside)  # a link swapped to lead out, after 设置 saved it
-    for n, base in enumerate((data / "baseline" / "swapped", tmp_path / "elsewhere"), start=1):
-        wall = run_round(bench, rel, wt, head, n=n, phase="release", triage=triage, baseline=base, data_dir=data)
-        row = wall["checks"][0]
-        assert row["verdict"] == "BLOCKED" and "只读挂进" in row["reasons"][0], row
-        assert not bench.log.exists()  # no container was started
-        assert wall["cases"][0]["owner"] is None  # a person's
-
-
-def installed(tmp_path, monkeypatch, work_root=None):
-    """The installed layout: no checks/ beside APP_ROOT, the data directory beside the app with sample.json, the run
-    under WORK_ROOT (by default ~/workplace/rb1-team), not in the data directory; and the service's own checks.
-    → (bench, data, a round with *baseline* through the service, the release check's team)."""
-    home, app = tmp_path / "home", tmp_path / "apps" / "rb1-team"
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.delenv("RB1_SAMPLE", raising=False)
-    monkeypatch.setattr(mod("paths"), "APP_ROOT", app)  # installed: no checks/ beside it
-    bench = Bench(tmp_path, monkeypatch)
-    for d in ("reference-project", "bench/baseline"):
-        (bench.dir / d).mkdir(parents=True)
-    data = app / "data"
-    (data / "baseline" / "own").mkdir(parents=True)
-    (data / "sample.json").write_text(json.dumps({"sample": str(bench.dir)}), encoding="utf-8")
-    work_root = work_root or home / "workplace" / "rb1-team"
-    rel = team_of(bench, bench.check("release", owner=None, args=["project", "triage", "baseline"], when="release"))
-    wt, head = repo(work_root)
-    ctx = SimpleNamespace(name="rb1-team", logger=logging.getLogger("kcteam-test"), data_dir=str(data))
-    svc = mod("service").Service(ctx, manager=FakeManager(), work_root=work_root, team_file=TEAM_FILE,
-                                 template=TARGET_TEMPLATE)
-
-    def round_(n, base):
-        return asyncio.run(svc._deps.run_tests(wt, rel, head=head, results=wt.parents[1] / "results" / str(n),
-                                               phase="release", triage=wt.parents[1] / "triage.json", baseline=base))
-    return bench, data, round_, rel
-
-
-def test_in_the_installed_layout_the_shipped_and_the_data_directory_baselines_run(tmp_path, monkeypatch):
-    """From the review of #67: the check before docker run took runs/<run>/../.. for the data directory, but the
-    work tree is under WORK_ROOT (~/workplace/rb1-team), not in the data directory, and an installed app has no
-    checks/ beside it, so ${sample}/bench/baseline and <data>/baseline/… were BLOCKED. The service gives the checks
-    its own data directory."""
-    bench, data, round_, _ = installed(tmp_path, monkeypatch)
-    for n, base in enumerate((bench.dir / "bench" / "baseline", data / "baseline" / "own"), start=1):
-        wall = round_(n, base)
-        assert wall["checks"][0]["verdict"] == "PASS", wall["checks"][0]
-        assert f"-v {base}:{base}:ro " in bench.log.read_text().splitlines()[-1]
-
-
-def test_a_root_swapped_for_a_link_into_a_dot_folder_after_saving_starts_no_container(tmp_path, monkeypatch):
-    """From glayyiyi's review of #67: with <data>/baseline swapped for a link to ~/.ssh after 设置 saved it, the
-    check before docker run passed and the container had ~/.ssh mounted. The same for ~/workplace/rb1-team
-    swapped for a link to ~/.aws. Both are BLOCKED for a person and start no container. (The run is under another
-    work root here, so swapping the team folder leaves it in place.)"""
-    home = tmp_path / "home"
-    bench, data, round_, _ = installed(tmp_path, monkeypatch, work_root=home / "work")
-    team_dir = home / "workplace" / "rb1-team"
-    for d in (home / ".ssh", home / ".aws" / "sub", team_dir / "sub"):
-        d.mkdir(parents=True)
-    settings = mod("settings")
-    for n, (base, root, target) in enumerate(((data / "baseline", data / "baseline", home / ".ssh"),
-                                              (team_dir / "sub", team_dir, home / ".aws")), start=1):
-        assert settings.baseline_refused(os.path.realpath(base), data) == ""  # what 设置 saves by
-        assert round_(2 * n - 1, base)["checks"][0]["verdict"] == "PASS"
-        started = len(bench.log.read_text().splitlines())
-        root.rename(root.with_name(root.name + "-was"))
-        root.symlink_to(target)  # swapped after 设置 saved it
-        wall = round_(2 * n, base)
-        row = wall["checks"][0]
-        assert row["verdict"] == "BLOCKED" and "只读挂进" in row["reasons"][0], (base, row)
-        assert len(bench.log.read_text().splitlines()) == started  # no container was started
-        assert wall["cases"][0]["owner"] is None  # a person's
-
-
-def installed_at(tmp, monkeypatch, *, home, sample_parent, sample_as):
-    """:func:`installed` with the folders where a test puts them: $HOME *home*, the scenario folder made in
-    *sample_parent* and recorded in sample.json as *sample_as* (as setup.sh would, through a link or not), the run
-    under <tmp>/work. → (bench, data, a round with *baseline* through the service)."""
-    app = tmp / "apps" / "rb1-team"
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.delenv("RB1_SAMPLE", raising=False)
-    monkeypatch.setattr(mod("paths"), "APP_ROOT", app)
-    bench = Bench(sample_parent, monkeypatch)
-    for d in ("reference-project", "bench/baseline"):
-        (bench.dir / d).mkdir(parents=True)
-    data = app / "data"
-    data.mkdir(parents=True)
-    (data / "sample.json").write_text(json.dumps({"sample": str(sample_as)}), encoding="utf-8")
-    rel = team_of(bench, bench.check("release", owner=None, args=["project", "triage", "baseline"], when="release"))
-    wt, head = repo(tmp / "work")
-    ctx = SimpleNamespace(name="rb1-team", logger=logging.getLogger("kcteam-test"), data_dir=str(data))
-    svc = mod("service").Service(ctx, manager=FakeManager(), work_root=tmp / "work", team_file=TEAM_FILE,
-                                 template=TARGET_TEMPLATE)
-
-    def round_(n, base):
-        return asyncio.run(svc._deps.run_tests(wt, rel, head=head, results=wt.parents[1] / "results" / str(n),
-                                               phase="release", triage=wt.parents[1] / "triage.json", baseline=base))
-    return bench, data, round_
-
-
-LINKED = ["workplace-on-another-disk", "home-a-link", "sample-json-through-a-link", "vstatd-sample-through-a-link"]
-
-
-@pytest.mark.parametrize("layout", LINKED)
-def test_a_link_above_a_root_is_followed_right_before_docker_run(tmp_path, monkeypatch, layout):
-    """From glayyiyi's review of #67: the check before docker run drops a root the same way 设置 did, so with
-    ~/workplace on another disk, $HOME itself a link, or ${sample} set through a link (in sample.json, or by
-    RB1_SAMPLE), the team folder's baseline and ${sample}/bench/baseline were BLOCKED. Both run."""
-    tmp = tmp_path.resolve()  # on a Mac /var is /private/var
-    home, disk = tmp / "users" / "alice", tmp / "disk"
-    if layout == "home-a-link":
-        (home / "workplace").mkdir(parents=True)
-        (tmp / "links").mkdir()
-        (tmp / "links" / "alice").symlink_to(home)
-        parent, home = home / "workplace", tmp / "links" / "alice"
-        sample_as = home / "workplace" / "sample"
-    elif layout == "workplace-on-another-disk":
-        home.mkdir(parents=True)
-        (disk / "workplace").mkdir(parents=True)
-        (home / "workplace").symlink_to(disk / "workplace")
-        parent, sample_as = disk / "workplace", home / "workplace" / "sample"
-    else:
-        home.mkdir(parents=True)
-        (disk / "src").mkdir(parents=True)
-        (tmp / "src-link").symlink_to(disk / "src")
-        parent, sample_as = disk / "src", tmp / "src-link" / "sample"
-    bench, data, round_ = installed_at(tmp, monkeypatch, home=home, sample_parent=parent, sample_as=sample_as)
-    if layout == "vstatd-sample-through-a-link":
-        (data / "sample.json").unlink()
-        monkeypatch.setenv("RB1_SAMPLE", str(sample_as))
-    (home / "workplace" / "rb1-team" / "baseline").mkdir(parents=True)
-    for n, base in enumerate((home / "workplace" / "rb1-team" / "baseline", sample_as / "bench" / "baseline"),
-                             start=1):
-        row = round_(n, base)["checks"][0]
-        assert row["verdict"] == "PASS", (base, row)
-        real_base = os.path.realpath(base)
-        assert f"-v {real_base}:{real_base}:ro " in bench.log.read_text().splitlines()[-1]
-
-
-WHY = {"dot": "它解析到以 . 开头的文件夹里", "beside": "它解析到家目录旁边的文件夹里（别人的家目录一类）",
-       "self-link": "它本身是链接"}
-MOVED = [(where, how) for where in ("dot", "beside") for how in (None, *SPELLINGS)] + [("self-link", None)]
-
-
-@pytest.mark.parametrize("where,how", MOVED, ids=[f"{w}-{h or 'plain'}" for w, h in MOVED])
-def test_a_root_a_link_moved_into_a_dot_folder_or_beside_the_home_folder_starts_no_container(tmp_path, monkeypatch,
-                                                                                           where, how):
-    """The other side: ~/workplace swapped after 设置 saved a baseline for a link to ~/.ssh (dot) or to bob's
-    workplace (beside), also written in another spelling of that folder (review of #71), or the team folder itself
-    swapped for a link, is BLOCKED for a person and starts no container; the reason names the root and says why."""
-    tmp = tmp_path.resolve()
-    home, bob = tmp / "users" / "alice", tmp / "users" / "bob"
-    workplace = home / "workplace"
-    # the checks themselves (and the stand-in docker) outside ~/workplace, so that swapping it leaves them in place;
-    # sample.json names a scenario folder below ~/workplace
-    bench, data, round_ = installed_at(tmp, monkeypatch, home=home, sample_parent=tmp / "checks-at",
-                                       sample_as=workplace / "sample")
-    for top in (workplace, home / ".ssh" / "workplace", bob / "workplace"):
-        (top / "rb1-team" / "baseline").mkdir(parents=True)
-        for d in ("checks", "reference-project", "bench/baseline"):
-            (top / "sample" / d).mkdir(parents=True)
-    if not spelled_alike(home, how):
-        pytest.skip(f"this machine does not reach a folder by its {how} spelling")
-    (tmp / "elsewhere" / "baseline").mkdir(parents=True)
-    bases = (workplace / "rb1-team" / "baseline", workplace / "sample" / "bench" / "baseline")
-    for n, base in enumerate(bases, start=1):
-        assert round_(n, base)["checks"][0]["verdict"] == "PASS"
-    workplace.rename(workplace.with_name("workplace-was"))
-    if where == "self-link":
-        workplace.mkdir()
-        (workplace / "rb1-team").symlink_to(tmp / "elsewhere")
-        cases = [(bases[0], "~/workplace/rb1-team")]
-    else:
-        workplace.symlink_to(spelled(home / ".ssh" / "workplace" if where == "dot" else bob / "workplace", how))
-        cases = list(zip(bases, ("~/workplace/rb1-team", "${sample}")))
-    for n, (base, root) in enumerate(cases, start=3):  # swapped after 设置 saved it
-        started = len(bench.log.read_text().splitlines())
-        wall = round_(n, base)
-        row = wall["checks"][0]
-        assert row["verdict"] == "BLOCKED" and "只读挂进" in row["reasons"][0], (base, row)
-        assert f"{root} 这次不能用：{WHY[where]}" in row["reasons"][0], (base, row)
-        assert len(bench.log.read_text().splitlines()) == started  # no container was started
-        assert wall["cases"][0]["owner"] is None  # a person's
-
-
-@pytest.mark.parametrize("to", ["bob", "home-parent"], ids=["bob-workplace", "home-parent"])
-def test_beside_the_home_folder_written_as_a_link_starts_no_container(tmp_path, monkeypatch, to):
-    """From glayyiyi's review of #71, right before docker run: with $HOME a link (<tmp>/home/alice ->
-    <tmp>/users/alice), ~/workplace swapped after 设置 saved a baseline for a link to bob's workplace beside $HOME as
-    written (<tmp>/home/bob/workplace), or to <tmp>/home itself, is BLOCKED for a person and starts no container."""
-    tmp = tmp_path.resolve()
-    real_home, home = tmp / "users" / "alice", tmp / "home" / "alice"
-    (real_home / "workplace").mkdir(parents=True)
-    home.parent.mkdir()
-    home.symlink_to(real_home)
-    workplace = home / "workplace"
-    bench, data, round_ = installed_at(tmp, monkeypatch, home=home, sample_parent=tmp / "checks-at",
-                                       sample_as=workplace / "sample")
-    target = home.parent / "bob" / "workplace" if to == "bob" else home.parent
-    for top in (workplace, target):
-        (top / "rb1-team" / "baseline").mkdir(parents=True)
-        for d in ("checks", "reference-project", "bench/baseline"):
-            (top / "sample" / d).mkdir(parents=True)
-    bases = (workplace / "rb1-team" / "baseline", workplace / "sample" / "bench" / "baseline")
-    for n, base in enumerate(bases, start=1):  # $HOME a link and ~/workplace a plain folder: both run
-        assert round_(n, base)["checks"][0]["verdict"] == "PASS"
-    workplace.rename(workplace.with_name("workplace-was"))
-    workplace.symlink_to(target)
-    for n, (base, root) in enumerate(zip(bases, ("~/workplace/rb1-team", "${sample}")), start=3):
-        started = len(bench.log.read_text().splitlines())
-        wall = round_(n, base)
-        row = wall["checks"][0]
-        assert row["verdict"] == "BLOCKED" and "只读挂进" in row["reasons"][0], (base, row)
-        assert f"{root} 这次不能用：{WHY['beside']}" in row["reasons"][0], (base, row)
-        assert len(bench.log.read_text().splitlines()) == started  # no container was started
-        assert wall["cases"][0]["owner"] is None  # a person's
+    bench.set("fidelity", 3, ["the recorded pushes are not there yet"])
+    wall = run_round(bench, team, wt, head)
+    rows = {r["name"]: r for r in wall["checks"]}
+    assert rows["fidelity"]["verdict"] == "BLOCKED" and rows["twin"]["verdict"] == "BLOCKED"
+    assert rows["twin"]["reasons"] == ["没跑：fidelity 还没通过（BLOCKED），twin 在它之后才判"]
+    assert len(bench.log.read_text().splitlines()) == 1  # twin started no container
+    bench.set("fidelity", 0)
+    again = run_round(bench, team, wt, head, n=2)
+    assert [r["verdict"] for r in again["checks"]] == ["PASS", "PASS"]
+    own = team_of(bench, {**bench.check("static", owner="dev"), "image": "stand-in-image"})
+    run_round(bench, own, wt, head, n=3)
+    assert " stand-in-image " in bench.log.read_text().splitlines()[-1]
 
 
 def test_a_failure_goes_to_the_owner_of_the_file_it_names_else_to_the_checks_default_owner(tmp_path, monkeypatch):

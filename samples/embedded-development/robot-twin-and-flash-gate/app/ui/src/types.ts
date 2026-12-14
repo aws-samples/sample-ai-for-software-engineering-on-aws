@@ -76,9 +76,10 @@ export type RunDetail = {
   delivery: Delivery // 交付标签: what the CTO view counts this run as, once a person signs it off
   issue: Issue // the requirement as the organisation tracks it
   pr: PullRequest | null // the run branch into main: open once the run delivered, merged when a person signs it off
-  bench: BenchView | null // the bench actions of a team with a bench (D3, D10); null for a team without one
-  release: ReleaseView | null // the independent rerun and release.sh (D9); null before it ran
-  backlog: BacklogView | null // 需求清单: the findings backlog and the triage's findings; null for a team without a triage
+  bench: BenchView | null // the robot's steps (flash plan, flash, test move, rerun; D4 steps 11–15); null for a team without a robot
+  release: ReleaseView | null // the independent rerun before sign-off (D7); null before it ran
+  backlog: BacklogView | null // always null here: this scenario has no findings backlog (D2)
+  freeze: FreezeView | null // 需求冻结 (D4 step 3); null for a team without a freeze
   commit_sizes: CommitSizes | null // D18: how big each commit of the batch is, reported only; null: not measured
 }
 
@@ -115,27 +116,59 @@ export type ReleaseView = {
   evidence: string | null
 }
 
-/** The bench: the app's step there, what holds it for a person (and the commands they run), doctor.sh's result, the
- * app's own bench actions, and the bench state as the bench writes it (read only). */
+/** The robot's steps of a run (D4 steps 11–15), read only: the flash plan, the flash and its trial start, the test
+ * move, the rerun; what holds a step for a person and the commands they run; the bench state as the bench writes it.
+ * Flashes, test moves and recoveries are approved at the operator console only: the board shows each request with the
+ * console command that decides it and has no 批准 or 拒绝 for them (D5). */
 export type BenchView = {
-  step: 'doctor' | 'deploy' | 'replay' | 'after' | 'rerun' | 'done' | null
+  step: 'plan' | 'flash' | 'move' | 'rerun' | 'done' | null
   running: string | null // the step running in the background
   held: { step: string; why: string; code?: string; params?: MsgParams | null; commands: string[]; at: number } | null
-  doctor: { ok: boolean; rc: number | null; at: number; fails: string[]; warns: string[]; summary: string } | null
-  artifact: string | null // the build deployed: build.sh's stripped vstatd
-  run_dir: string | null // where the replay writes the run directory
-  baseline: string
-  actions: {
-    action: string; at: number; why: string; rc: number | null
-    outcome: 'ok' | 'refused' | 'timeout' | 'unknown' | 'failed'
-    request?: string; digest?: string // servers mode (D17): from the bench server's answer
-  }[]
-  state: { dir: string; target: Record<string, unknown>; supply: Record<string, unknown> | null; pending: BenchRequest[]; actions: Record<string, unknown>[] }
-  /** In a replay: whether the record says the target's state and the supply at that moment (false: not shown). */
-  replay?: { target: boolean; supply: boolean }
-  history?: Record<string, unknown>[] // the action record as it concerns this run (its requests and what names them, the target and supply while it ran): the bench of its replay
-  console: string | null // the command that opens the operator console (python3 …/bench/console.py), null when there is none
-  board_decides?: boolean // false in servers mode (D17) unless servers.board_decides: a person decides at the console
+  plan: FlashPlan | null
+  flash: Record<string, unknown> | null // the gate's flash entry: result confirmed | reverted, trial, kept, digests
+  move: Record<string, unknown> | null // the gate's move entry
+  actions: { action: string; at: number; why: string; outcome: 'ok' | 'refused' | 'failed'; request?: string }[]
+  state: RobotState
+  history?: Record<string, unknown>[] // the action record as it concerns this run (its requests and what names them)
+  console: string // the command that opens the operator console, its variables filled in
+  board_decides: false // always: approved at the console only (D5)
+}
+
+/** The image the app signed for a flash (direct mode: the bench's test key, until the build server signs). */
+export type FlashPlan = { sequence: number; payload_digest: string; build_digest: string; signed_with: string; commit: string | null }
+
+/** The bench's state directory (~/.rb1-bench), read only (backend/team/robot.py read_state). */
+export type RobotState = {
+  present: boolean
+  dir?: string
+  robot?: Record<string, unknown> // battery voltage, moving, on its stand, a person present, the motion switch, the running image
+  target?: Record<string, unknown> // off | known | busy | unknown, and why
+  lease?: { holder: string; expires: number } | null
+  pending?: RobotRequest[]
+  actions?: Record<string, unknown>[]
+  console?: string
+}
+
+/** A request waiting at the operator console, with the console command (its id and digest filled in) that approves it. */
+export type RobotRequest = {
+  id: string; action: string; tier: string; what: string; digest: string; requested_at: string; requested_by: string
+  timeout_s: number; left_s: number; expired: boolean; detail: unknown; command: string
+}
+
+/** 需求冻结 (D4 step 3, D5): the files to freeze with their SHA-256 as the gate shows them, the record the app wrote when
+ * a person approved on the board (who and when), and trace.sh on the base after it. */
+export type FreezeView = {
+  role: string
+  record: string // checks/frozen.json of the scenario
+  files: { name: string; sha256: string | null; exists: boolean }[]
+  to_be_set: string[] // lines still *to be set* or *to be confirmed* (trace.sh stays BLOCKED on them)
+  existing: Record<string, unknown> | null // the record already there when the gate opened
+  existing_holds: boolean
+  error: string | null
+  approved: { by: string; at: string } | null
+  frozen: Record<string, string> // file → SHA-256, as written
+  trace: 'pending' | 'PASS' | 'FAIL' | 'BLOCKED' | 'USAGE' | null
+  trace_reasons: string[]
 }
 
 /** A request waiting at the operator console: the action and the digest the person approves. */
@@ -161,7 +194,7 @@ export type PendingRequest = {
 }
 
 export type ReadinessItem = {
-  key: string // knowledge | image | doctor | target | baseline | console | release_inputs
+  key: string // knowledge | checks | image:<name> | python | bootloader | key | manifest_key | flash | bench_state | target | twin_version | console
   label: string
   ok: boolean | null
   detail: string
@@ -174,11 +207,10 @@ export type ReadinessItem = {
 /** `GET /settings` / `POST /settings`: the app's own settings (设置), the dashboard owner's to edit
  * (backend/team/settings.py). Without a settings file these are the shipped team file's values. */
 export type Settings = {
-  mode: 'direct' | 'servers' // the team file's connectors (D17)
-  server_configs: { build: string; bench: string } // each MCP server's --config file
-  baseline: string // the baseline directory direct mode uses (servers mode reads the bench server's own)
+  mode: 'direct' | 'servers' // the team file's connectors (D6)
+  server_configs: { build: string; twin: string; robot: string } // each MCP server's --config file
+  twin_version: string // RB1_TWIN_VERSION, the twin version the flash gate compares the twin checks' with
   docker: { runner: string; host: string } // direct mode's checks: '' is this machine's docker and the local daemon
-  board_decides: boolean // security-relevant: 批准 / 拒绝 on the board in servers mode too (D17)
 }
 
 /** What the build server's own configuration says about the three `bench_*` paths its release check needs
@@ -197,7 +229,7 @@ export type SettingsPage = {
   ok?: boolean // a save went through
   settings: Settings
   defaults: Settings // what the team file says, for 恢复默认
-  release: ReleaseInputs | null // servers mode only
+  release: ReleaseInputs | null // always null here (the in-vehicle release check's inputs)
   dropped?: string[] // what of settings.json no longer holds up: the team file's value is used instead
 }
 
@@ -590,7 +622,9 @@ export type EventData = {
   passed?: number // tests
   total?: number // tests
   paths?: string[] // conflict / violation: the files involved
-  phase?: 'before_bench' | 'after_bench' | 'rerun' // tests: which round of the team file's checks
+  phase?: 'before_bench' | 'after_bench' | 'rerun' | 'freeze' // tests: which round (freeze: trace.sh after the 需求冻结)
+  checks?: [string, string][] // tests: each check's verdict
+  first?: string[] // tests first: the new tests that failed on the start commit
   ms?: number | null // tests: the round's check time, its checks' wall times added up
   step?: string // bench: the step that starts (rerun)
 }
@@ -667,13 +701,22 @@ export type ScoreRun = {
   status: RunStatus
   started_at: number
   signed: boolean
-  findings: ScoreFindings | null // the approved triage's decisions; the entries it added (TR §4.4) left out
-  overturned: ScoreOverturned | null // justifications a person or the reviewer overturned
+  hours: null // engineer hours by phase: the app sees waits, not hours (D7)
+  candidates: { tried: number; passed: number } | null // rounds whose twin.sh judged, and how many passed
   times: ScoreTimes
   build_rounds: number | null // fix rounds for a failing build check
-  caught: Record<string, number> | null // check → rounds before the bench in which it FAILed
-  logdiff: ScoreLogdiff | null // over the replays on the bench
-  bench: ScoreBench | null // the console's decisions on the run's requests, and reconciles after them
+  caught: Record<string, number> | null // check → rounds before the flash in which it FAILed
+  blocked: Record<string, number> | null // check → rounds before the flash in which it was BLOCKED
+  tiers: Record<string, number> | null // evidence tier → checks of the last round
+  twin: { version: string; error: unknown } | null // fidelity.json's twin version and error (item 3B)
+  refused_for: { signature: number; digest: number; sequence: number } | null // the gate's refusals of the run's flashes
+  unsafe_refusals: number | null // refusals naming the physical gate
+  not_predicted: number | null // a trial start returned after the twin passed on the same commit
+  back_to_back: null // the model-based profile: not built
+  bench: ScoreBench | null // the console's decisions on the run's requests, reconciles, trial starts
+  findings: null // this scenario has no findings batch
+  overturned: null
+  logdiff: null
   rerun_differs: string[] | null // checks whose verdict differed on the independent rerun
   tool_calls: ScoreToolCalls | null // servers mode (D17): the app's calls in the build and bench servers' audit logs
   commit_sizes: ScoreCommitSizes | null // D18: the batch's commits, reported only; null: not measured, or imported
@@ -684,19 +727,22 @@ export type ScoreCommitSizes = { commits: number; max_not_moved: number; median_
 export type ScoreFindings = { fixed: number; justified: number; deferred: number }
 export type ScoreOverturned = { ids: string[]; by_person: string[]; by_reviewer: string[] }
 /** Seconds since the run started. */
-export type ScoreTimes = { triage_s: number | null; first_pass_s: number | null; signoff_s: number | null }
+export type ScoreTimes = { freeze_s: number | null; first_twin_pass_s: number | null; signoff_s: number | null }
 export type ScoreLogdiff = { differences: number; unexplained: number }
-export type ScoreBench = { approved: number; refused: number; reconciled: number }
-export type ScoreToolCalls = { 'read-only': number; 'controlled-write': number; physical: number; refused: number }
+export type ScoreBench = { approved: number; refused: number; reconciled: number; confirmed: number; reverted: number; moves: number }
+export type ScoreToolCalls = { 'read-only'?: number; 'controlled-write'?: number; sign?: number; observe?: number; 'test-move'?: number; 'persistent-write'?: number; refused: number }
 
 /** Sums over the runs (of the figures that exist); times are per run only. */
 export type ScoreTotal = {
   runs: number
-  findings: ScoreFindings | null
-  overturned: number | null
+  findings: null
+  overturned: null
+  logdiff: null
+  candidates: { tried: number; passed: number } | null
   build_rounds: number | null
   caught: Record<string, number> | null
-  logdiff: ScoreLogdiff | null
+  blocked: Record<string, number> | null
+  refused_for: { signature: number; digest: number; sequence: number } | null
   bench: ScoreBench | null
   rerun_differs: number | null
   tool_calls: ScoreToolCalls | null

@@ -1,6 +1,6 @@
-"""知识库 and 需求清单 on the home page and the board: the scenario's knowledge documents the team uses, with figures read
-from the files at request time, one of them as text for the read-only viewer, and the findings backlog. Read only;
-nothing here writes."""
+"""知识库 on the home page and the board: the scenario's knowledge documents the team uses (``knowledge/`` only, never
+``rehearsal/``, D9), with figures read from the files at request time, and one of them as text for the read-only
+viewer. Read only; nothing here writes. This scenario has no findings backlog (D2)."""
 
 from __future__ import annotations
 
@@ -8,11 +8,10 @@ import re
 from pathlib import Path
 from typing import Any, Callable
 
-from . import triage as triage_mod
 from .httpkit import AppError
 
 MAX_TEXT = 1_000_000  # bytes the viewer gets of one file
-CITE_KEYS = ("VSTATD-IF", "CC1-PN", "TR")
+CITE_KEYS = ("RB1-NOTES", "TR", "REQ-RB1-007", "HL")
 _SUBSECTION = re.compile(r"(?:^#+ |\*\*)§(\d+\.\d+)(?![.\d])", re.M)
 
 
@@ -28,34 +27,29 @@ def _facts(text: str) -> list[dict[str, Any]]:
     return [{"label": "条目", "n": len(re.findall(r"^- id: \S+$", text, re.M))}]
 
 
-def _dbc(text: str) -> list[dict[str, Any]]:
-    return [{"label": "报文", "n": len(re.findall(r"^BO_ ", text, re.M))},
-            {"label": "信号", "n": len(re.findall(r"^\s*SG_ ", text, re.M))}]
+def _criteria(text: str) -> list[dict[str, Any]]:
+    return [{"label": "验收条件", "n": len(re.findall(r"^\| AC-\d+ \|", text, re.M))}]
 
 
-def _vss(text: str) -> list[dict[str, Any]]:
-    return [{"label": "信号路径", "n": len(re.findall(r"^  [A-Z][\w.]*:\s*$", text, re.M))}]
+def _hazards(text: str) -> list[dict[str, Any]]:
+    return [{"label": "危害", "n": len(set(re.findall(r"^\| (HL-\d+) \|", text, re.M)))}]
 
 
-def _backlog(text: str) -> list[dict[str, Any]]:
-    labels = [c[5].strip() for c in (ln.strip().strip("|").split("|") for ln in text.splitlines() if ln.startswith("| F-"))
-              if len(c) > 5]
-    return [{"label": "发现", "n": len(labels)}, {"label": "fix", "n": labels.count("fix")},
-            {"label": "later", "n": labels.count("later")}]
+def _push_tests(text: str) -> list[dict[str, Any]]:
+    # the points are written in flow style, ``- {id: PT-01, …}``, as knowledge/tests/push-tests.yaml has them
+    return [{"label": "测试点", "n": len(re.findall(r"^\s*-\s*\{?\s*id:\s*PT-\d+", text, re.M))}]
 
 
 # path, title, citation key, what it is, how its figures are counted (None: not a text file)
 DOCS: tuple[tuple[str, str, str | None, str, Callable[[str], list[dict[str, Any]]] | None], ...] = (
-    ("vstatd-interface.md", "vstatd 接口规范", "VSTATD-IF", "网关报文、信号、解码、监督、IPC、错误、运行日志和启动；引用要写页码", _spec),
-    ("vstatd-interface.pdf", "vstatd 接口规范（PDF）", None, "上面那份规范的排版版本，分页相同；这里只看 Markdown 版", None),
-    ("cc1-platform-notes.md", "CC-1 平台说明", "CC1-PN", "目标、仿真的 CC-1、资源限额、启动顺序、日志格式、工具链和台架", _sections),
-    ("team-rules.md", "团队规则", "TR", "C++ 规则、构建选项、分析器设置、分诊规则、修复轮数和完成的定义", _sections),
-    ("findings-backlog.md", "静态分析待办", None, "当前版本的静态分析发现，标 fix 的进本批，标 later 的留在待办", _backlog),
-    ("cc1-gateway.dbc", "CAN 数据库（DBC）", None, "报文、信号、周期和 SNA 值；规范 §3.1 的表从这里来", _dbc),
-    ("vss-mapping.yaml", "VSS 信号映射", None, "每个发布的信号路径（COVESA VSS v6.1 名字）对应哪个 CAN 信号", _vss),
-    ("facts/signals.yaml", "事实条目 · 信号", None, "从规范里摘出的每个信号，带页和节", _facts),
-    ("facts/messages.yaml", "事实条目 · 报文", None, "从规范里摘出的每个报文，带页和节", _facts),
-    ("facts/rules.yaml", "事实条目 · 规则", None, "从规范里摘出的每条规则，带页和节", _facts),
+    ("rb1-robot-notes.md", "RB-1 机器人说明", "RB1-NOTES", "机械、电机和 IMU、控制器固件、串口、flash 布局和镜像、安全条件、证据等级；引用要写页码", _spec),
+    ("rb1-robot-notes.pdf", "RB-1 机器人说明（PDF）", None, "上面那份说明的排版版本，分页相同；这里只看 Markdown 版", None),
+    ("team-rules.md", "团队规则", "TR", "固件规则、两套构建、资源限额、需求和冻结的测试、有界的修复、物理动作、完成的定义", _sections),
+    ("requirement.md", "变更请求 REQ-RB1-007", "REQ-RB1-007", "执行器保护里的恢复限制和它的验收条件", _criteria),
+    ("hazard-log.md", "危害记录", "HL", "固件改动的危害，每条的措施和验证它的检查或关卡", _hazards),
+    ("tests/push-tests.yaml", "推测试", None, "冻结的推测试：测试点、种子、通过阈值，每个阈值引一个事实条目", _push_tests),
+    ("facts/parameters.yaml", "事实条目 · 参数", None, "从说明和需求里摘出的参数，带页和节", _facts),
+    ("facts/rules.yaml", "事实条目 · 规则和限值", None, "从说明和需求里摘出的规则和限值，带页和节", _facts),
 )
 TEXT_FILES = {p for p, *_, count in DOCS if count is not None}
 BINARY_FILES = {p for p, *_, count in DOCS if count is None}
@@ -76,7 +70,7 @@ def docs(knowledge: Path) -> list[dict[str, Any]]:
             except OSError:
                 present = False
         out.append({"path": path, "title": title, "key": key, "desc": desc, "counts": counts, "present": present,
-                    "text": count is not None, "rendered_from": "vstatd-interface.md" if path.endswith(".pdf") else None})
+                    "text": count is not None, "rendered_from": "rb1-robot-notes.md" if path.endswith(".pdf") else None})
     return out
 
 
@@ -88,7 +82,7 @@ def read_text(knowledge: Path, rel: Any) -> dict[str, Any]:
     if Path(rel).is_absolute() or ".." in parts:
         raise AppError("path 只能是知识库文件夹里的相对路径", "invalid_path")
     if rel in BINARY_FILES:
-        raise AppError(f"{rel} 是二进制文件（PDF），这里只能看文字：看 vstatd-interface.md，页码相同", "binary_file", 415)
+        raise AppError(f"{rel} 是二进制文件（PDF），这里只能看文字：看 rb1-robot-notes.md，页码相同", "binary_file", 415)
     if rel not in TEXT_FILES:
         raise AppError(f"{rel} 不是团队用的知识库文档", "not_found", 404)
     root = Path(knowledge).resolve()
@@ -107,13 +101,10 @@ def read_text(knowledge: Path, rel: Any) -> dict[str, Any]:
 
 
 def cites(texts: list[str]) -> dict[str, int]:
-    """How often each citation key opens a citation (``[VSTATD-IF``, ``[CC1-PN``, ``[TR``) in *texts*."""
+    """How often each citation key is cited in *texts*: ``[RB1-NOTES``, ``[TR`` open a citation; ``REQ-RB1-007`` and
+    ``HL-<n>`` are cited bare (knowledge/README.md)."""
     joined = "\n".join(texts)
-    return {k: len(re.findall(rf"\[{re.escape(k)}(?![\w-])", joined)) for k in CITE_KEYS}
-
-
-def backlog_rows(knowledge: Path) -> tuple[list[dict[str, str]], str]:
-    """BacklogRow: the backlog's rows (triage.py's parser), and the next free ID, the one TR §4.4 gives the refactor."""
-    rows = triage_mod.backlog(Path(knowledge))
-    last = max((int(i[2:]) for i in rows), default=0)
-    return [{"id": i, **r} for i, r in rows.items()], f"F-{last + 1:03d}"
+    out = {k: len(re.findall(rf"\[{re.escape(k)}(?![\w-])", joined)) for k in ("RB1-NOTES", "TR")}
+    out["REQ-RB1-007"] = len(re.findall(r"REQ-RB1-007(?!\d)", joined))
+    out["HL"] = len(re.findall(r"(?<![\w-])HL-\d+", joined))
+    return out

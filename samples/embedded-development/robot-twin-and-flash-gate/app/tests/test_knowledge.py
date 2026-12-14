@@ -51,27 +51,26 @@ def test_the_documents_with_figures_from_the_files_and_the_source_state(tmp_path
         assert out["error"] == "" and out["source"] is None  # Crew's sources not read yet
         docs = {d["path"]: d for d in out["docs"]}
         assert set(ts_types()[0]["KnowledgeDoc"]) == set(out["docs"][0])
-        assert list(docs) == ["vstatd-interface.md", "vstatd-interface.pdf", "cc1-platform-notes.md", "team-rules.md",
-                              "findings-backlog.md", "cc1-gateway.dbc", "vss-mapping.yaml", "facts/signals.yaml",
-                              "facts/messages.yaml", "facts/rules.yaml"]
+        assert list(docs) == ["rb1-robot-notes.md", "rb1-robot-notes.pdf", "team-rules.md", "requirement.md",
+                              "hazard-log.md", "tests/push-tests.yaml", "facts/parameters.yaml", "facts/rules.yaml"]
+        assert not any("rehearsal" in p for p in docs)  # D9
         figures = {p: {c["label"]: c["n"] for c in d["counts"]} for p, d in docs.items()}
-        assert figures["vstatd-interface.md"] == {"节": 41, "页": 11}
-        assert figures["findings-backlog.md"] == {"发现": 30, "fix": 25, "later": 5}
-        assert figures["cc1-gateway.dbc"] == {"报文": 9, "信号": 24}
-        assert figures["vss-mapping.yaml"] == {"信号路径": 24}
-        assert [figures[f"facts/{n}.yaml"]["条目"] for n in ("signals", "messages", "rules")] == [24, 9, 39]
-        assert {p: d["key"] for p, d in docs.items() if d["key"]} == {"vstatd-interface.md": "VSTATD-IF",
-                                                                      "cc1-platform-notes.md": "CC1-PN", "team-rules.md": "TR"}
-        pdf = docs["vstatd-interface.pdf"]
-        assert pdf["text"] is False and pdf["rendered_from"] == "vstatd-interface.md" and pdf["counts"] == []
+        assert figures["rb1-robot-notes.md"] == {"节": 35, "页": 8}
+        assert figures["requirement.md"] == {"验收条件": 7} and figures["hazard-log.md"] == {"危害": 10}
+        assert figures["tests/push-tests.yaml"] == {"测试点": 6}
+        assert [figures[f"facts/{n}.yaml"]["条目"] for n in ("parameters", "rules")] == [25, 19]
+        assert {p: d["key"] for p, d in docs.items() if d["key"]} == {
+            "rb1-robot-notes.md": "RB1-NOTES", "team-rules.md": "TR", "requirement.md": "REQ-RB1-007", "hazard-log.md": "HL"}
+        pdf = docs["rb1-robot-notes.pdf"]
+        assert pdf["text"] is False and pdf["rendered_from"] == "rb1-robot-notes.md" and pdf["counts"] == []
         # counted at request time
-        with (sample / "knowledge" / "findings-backlog.md").open("a", encoding="utf-8") as f:
-            f.write("| F-031 | cppcheck | x | `a.cpp` | m | later |\n")
+        with (sample / "knowledge" / "tests" / "push-tests.yaml").open("a", encoding="utf-8") as f:
+            f.write("- {id: PT-99, direction: front, fraction: 1.10}\n")
         again = {d["path"]: d for d in (await call(routes, "GET", "/knowledge")).body["docs"]}
-        assert {c["label"]: c["n"] for c in again["findings-backlog.md"]["counts"]} == {"发现": 31, "fix": 25, "later": 6}
-        svc.crew["knowledge"] = [{"name": "vstatd", "item_count": 14, "sync_status": "synced"}]
+        assert {c["label"]: c["n"] for c in again["tests/push-tests.yaml"]["counts"]} == {"测试点": 7}
+        svc.crew["knowledge"] = [{"name": "rb1", "item_count": 9, "sync_status": "synced"}]
         src = (await call(routes, "GET", "/knowledge")).body["source"]
-        assert src["name"] == "vstatd" and src["present"] is True and src["items"] == 14
+        assert src["name"] == "rb1" and src["present"] is True and src["items"] == 9
 
     asyncio.run(go())
 
@@ -98,15 +97,16 @@ def test_one_document_as_text_and_what_is_refused(tmp_path):
         r = await get("team-rules.md")
         assert r.status == 200 and r.body["text"] == (KNOWLEDGE / "team-rules.md").read_text(encoding="utf-8")
         assert r.body["title"] == "团队规则" and r.body["size"] == (KNOWLEDGE / "team-rules.md").stat().st_size
-        assert (await get("facts/signals.yaml")).body["text"].startswith("# Fact entries")
+        assert "PUSH-RATED" in (await get("facts/parameters.yaml")).body["text"]
         for bad, code in (("../knowledge/team-rules.md", "invalid_path"), (str(KNOWLEDGE / "team-rules.md"), "invalid_path"),
                           ("facts/../team-rules.md", "invalid_path"), ("", "invalid_path"), ("README.md", "not_found"),
-                          ("tools/check_knowledge.py", "not_found"), ("facts/rules.yaml", "invalid_path")):
+                          ("tools/check_knowledge.py", "not_found"), ("facts/rules.yaml", "invalid_path"),
+                          ("../rehearsal/seed-checks/README.md", "invalid_path")):
             r = await get(bad)
             assert r.status in (400, 404) and r.code == code, (bad, r.status, r.code)
             assert "not knowledge" not in json.dumps(r.body, ensure_ascii=False)
-        r = await get("vstatd-interface.pdf")
-        assert (r.status, r.code) == (415, "binary_file") and "vstatd-interface.md" in r.body["error"]
+        r = await get("rb1-robot-notes.pdf")
+        assert (r.status, r.code) == (415, "binary_file") and "rb1-robot-notes.md" in r.body["error"]
         (sample / "knowledge" / "team-rules.md").write_text("x" * 1_000_001, encoding="utf-8")
         assert (await get("team-rules.md")).status == 413
 
@@ -114,22 +114,24 @@ def test_one_document_as_text_and_what_is_refused(tmp_path):
 
 
 def test_the_board_counts_each_documents_citations_in_the_roles_replies(tmp_path):
-    roles = [{"key": "triage", "title": "分诊", "depends_on": [], "gate": "human", "gate_label": "分诊",
-              "writable": ["docs/aidlc/triage.json"], "brief": "分诊",
-              "triage": {"file": "docs/aidlc/triage.json", "knowledge": str(KNOWLEDGE)}},
-             {"key": "dev", "title": "开发", "depends_on": ["triage"], "writable": ["src/**"], "brief": "改"}]
-    team = team_mod.check_team({"roles": roles, "defaults": {}})
+    roles = [{"key": "analyst", "title": "需求分析", "depends_on": [], "gate": "human", "gate_label": "需求冻结",
+              "writable": ["docs/aidlc/change-review.md"], "brief": "复核"},
+             {"key": "developer", "title": "开发", "depends_on": ["analyst"], "writable": ["src/**"], "brief": "改"}]
+    team = team_mod.check_team({"roles": roles, "defaults": {}, "freeze": {"role": "analyst", "knowledge": str(KNOWLEDGE),
+                                                                        "record": str(tmp_path / "frozen.json"),
+                                                                        "limits": str(tmp_path / "limits.json")}})
     src = tmp_path / "src-tree"
     src.mkdir()
-    state = team_mod.new_state("r1103kb", "", team, "{run}", tmp_path / "work", src, time.time(), source=src)
+    state = team_mod.new_state("r1214kb", "", team, "{run}", tmp_path / "work", src, time.time(), source=src)
     run = team_mod.TeamRun(state, make_deps(tmp_path, FakeManager(), FakeTests([])))
-    run.lane("triage")["attempts"] = [{"n": 1, "kind": "work", "reply": "F-008 justify [VSTATD-IF p.7 §4.2]；[TR §4.1] 和 [TR §4.4]",
-                                       "summary": "DONE: 分诊"}]
-    run.lane("dev")["attempts"] = [{"n": 1, "kind": "work", "summary": "按 [CC1-PN §6.3] 改 [VSTATD-IF p.8 §5.2]"},
-                                   {"n": 2, "kind": "fix", "reply": "没有引用 [TRACE]"}]
+    run.lane("analyst")["attempts"] = [{"n": 1, "kind": "work", "summary": "DONE: 复核",
+                                        "reply": "REQ-RB1-007 AC-3 [RB1-NOTES p.4 §2.3]；HL-3 和 HL-11；[TR §4.2]"}]
+    run.lane("developer")["attempts"] = [{"n": 1, "kind": "work", "summary": "按 [RB1-NOTES p.7 §6.1] 改 REQ-RB1-007"},
+                                         {"n": 2, "kind": "fix", "reply": "没有引用 [TRACE]，HL-x 不算"}]
     out = board.build({run.rid: run}, None, mgr=None, scrub=lambda s: s, now=time.time())["run"]["knowledge"]["docs"]
     assert set(out[0]) == ts_types()[0]["KnowledgeChip"]
     assert [(d["key"], d["path"], d["cites"]) for d in out] == [
-        ("VSTATD-IF", "vstatd-interface.md", 2), ("CC1-PN", "cc1-platform-notes.md", 1), ("TR", "team-rules.md", 2)]
-    run.team["roles"][0].pop("triage")  # a team without a triage has no such documents
+        ("RB1-NOTES", "rb1-robot-notes.md", 2), ("TR", "team-rules.md", 1), ("REQ-RB1-007", "requirement.md", 2),
+        ("HL", "hazard-log.md", 2)]
+    run.team.pop("freeze")  # a team without a freeze has no such documents
     assert board.cited_docs(run) == []
