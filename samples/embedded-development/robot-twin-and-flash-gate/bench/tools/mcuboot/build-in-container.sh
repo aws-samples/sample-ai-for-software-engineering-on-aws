@@ -40,7 +40,7 @@ cp /opt/mcuboot-build-versions.txt "$out/build-versions.txt"
 cp /ws/bootloader/mcuboot/root-ec-p256.pem "$out/mcuboot-dev-keys/root-ec-p256.pem"
 
 python3 - "$out" "$key" <<'PY'
-import hashlib, json, os, re, subprocess, sys
+import base64, hashlib, json, os, re, subprocess, sys
 
 out, key = sys.argv[1], sys.argv[2]
 sha = lambda p: hashlib.sha256(open(p, "rb").read()).hexdigest()
@@ -63,7 +63,9 @@ record = {
     "files": {n: sha(f"{out}/{n}") for n in
               ("bootloader.bin", "bootloader.elf", "bootloader.map", "bootloader.config",
                "bootloader.compile_commands.json")},
-    "embedded_public_key_sha256": sha(key),
+    # The key as the bootloader embeds it: the DER of the PEM's base64 body.
+    "embedded_public_key_sha256": hashlib.sha256(base64.b64decode("".join(
+        ln for ln in open(key).read().splitlines() if ln and not ln.startswith("-----")))).hexdigest(),
     "size": {"bootloader.bin_bytes": bin_size, "partition_bytes": 48 * 1024, "fits": bin_size <= 48 * 1024,
              "text": int(size[0]), "data": int(size[1]), "bss": int(size[2]), "link_regions": regions},
     "config": {k: config.get(k) for k in (

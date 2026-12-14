@@ -13,7 +13,12 @@ flash path, never balance, interrupt timing or a real flash part.
 - **Real:** MCUboot 2.5.0 (commit `725d63c9`), built for Zephyr v4.5.0's `mps2/an385` with swap using scratch and
   ECDSA P-256, verifying with TinyCrypt; its signature check, test swap, confirmation and revert; imgtool 2.5.0
   signatures; the controller firmware of `reference-project/` (Cortex-M3 build), which runs in place from the primary
-  slot and confirms itself in MCUboot's image trailer; QEMU's CMSDK watchdog model, which resets the board.
+  slot and confirms itself in MCUboot's image trailer.
+- **Emulated:** the CPU, the UART, the timers and the CMSDK watchdog, which resets the board, are QEMU's models of
+  them. The sensors and actuators are not modelled at all: on this board the firmware's HAL
+  (`reference-project/src/hal/mps2_an385/hal_mps2.c`) gives fixed stand-ins for the IMU, the encoders, the motors and
+  the battery, so a self-test that passes here says nothing about sensors; it shows that the image runs, its
+  known-answer test matches the host build and it confirms itself.
 - **Emulated:** the flash. QEMU models no flash on this board, only RAM. The flash is the board's 16 MiB PSRAM at
   `0x21000000`, backed by a host file (`memory-backend-file,share=on`) and seen by MCUboot through Zephyr's flash
   simulator, which keeps its contents in that PSRAM (`memory-region`) and does not erase it at start. So writes survive
@@ -32,7 +37,7 @@ flash path, never balance, interrupt timing or a real flash part.
 | Flash at address 0 | Flash offset 0 is `0x21000000`, so MCUboot jumps to `0x21010200` | The PSRAM's address |
 | An erased flash reads 0xff | The simulator is set to erase to 0xff (Zephyr's board default is 0x00); a new flash file is written as 0xff | A new file of zeros reads as a bad trailer |
 | — | The MPU is off in MCUboot (`CONFIG_ARM_MPU=n`) | So it can jump into the PSRAM |
-| The bootloader does not compare sequence numbers | The same: MCUboot's version check works only in overwrite-only mode, and a hardware counter needs a trusted store; a test pins this | README, "Action gate" |
+| The bootloader does not compare sequence numbers | The same: MCUboot's downgrade prevention is not turned on (`CONFIG_MCUBOOT_DOWNGRADE_PREVENTION=n`), and a hardware counter needs a trusted store; a test pins this. MCUboot 2.5.0 has downgrade prevention for swap using scratch too (`check_downgrade_prevention()` in `boot/bootutil/src/loader.c`, with the build number compared under `CONFIG_BOOT_VERSION_CMP_USE_BUILD_NUMBER`); whether to turn it on is a design question of item 4 [RB1-NOTES p.6 §5.4], left to the team | README, "Action gate" |
 
 The layout itself is the notes': calibration `0xC000` (4 KiB), primary slot `0x10000` and secondary slot `0x50000`
 (256 KiB, 64 sectors each), scratch `0x90000` (8 KiB, two sectors), 4 KiB sectors, a write block of 4 bytes.
@@ -47,8 +52,10 @@ SHA-256) and the west projects of `tools/mcuboot/west.yml` at their commits (Zep
 TinyCrypt, 64 sectors, the primary slot checked at every start, no downgrade prevention, no encryption.
 
 ```bash
-# The test key (once), outside the repository.
+# The test key (once), outside the repository. The folder is made first with mode 700: on Linux, Docker would
+# create a missing one as root, and the script could not set its mode.
 docker build -t rb1-board -f bench/tools/Dockerfile bench/tools/
+mkdir -p -m 700 ~/workplace/robot-bench/keys
 docker run --rm -u "$(id -u):$(id -g)" -v ~/workplace/robot-bench/keys:/keys -v "$PWD":/work rb1-board \
     bench/tools/make-test-key.sh /keys
 # The bootloader, with the public key only.
@@ -56,7 +63,9 @@ bench/tools/build-mcuboot.sh ~/workplace/robot-bench/keys/bench-ec-p256.pub.pem 
 ```
 
 It writes `bootloader.bin`, `.elf`, `.map`, `.config` and `.compile_commands.json`, and `bootloader-record.json` with
-the SHA-256 of each, the size, the crypto library and the commits; the board takes `bootloader.bin` by that SHA-256.
+the SHA-256 of each, the size, the crypto library, the SHA-256 of the public key as it is embedded (its DER) and the
+commits. `board.Board` starts only a `bootloader.bin` with the SHA-256 that the `bootloader-record.json` beside it
+records (or that its caller gives), and refuses any other before QEMU starts.
 Two builds from the same inputs gave the same `bootloader.bin`. The Python requirements of Zephyr and MCUboot (version ranges), the
 apt packages cmake, ninja-build and device-tree-compiler and the `ubuntu:24.04` tag are recorded in
 `build-versions.txt`, not pinned; what the board relies on is `bootloader.bin`, checked by its SHA-256.
@@ -73,6 +82,27 @@ The components it links are in `reference-project/dependencies.yaml` under `boot
 cmsis_6 (header-only) and picolibc. The link loads members of the SDK's `libgcc.a`, but `--gc-sections` discards all of
 their sections, so libgcc is not a component of this image. `reference-project/tools/make-sbom.py --image bootloader`
 writes its SPDX document.
+
+### Hand-over to the sbom check (build plan item 5)
+
+`checks/sbom.sh` judges the bootloader from five files in `<results>/artifacts/`: `bootloader.bin`,
+`bootloader.spdx.json`, `bootloader.map`, `bootloader.compile_commands.json` and `bootloader-record.json`. The `build`
+server (build plan item 6) will put them there. Until it does, a person copies them by hand after
+`checks/build.sh` (which empties `artifacts/` first), from the output folder of `build-mcuboot.sh`:
+
+```bash
+out=~/workplace/robot-bench/mcuboot; results=<results>
+python3 reference-project/tools/make-sbom.py --image bootloader --file "$out/bootloader.bin" \
+    --dependencies reference-project/dependencies.yaml --commit "$(git rev-parse HEAD)" \
+    --out "$out/bootloader.spdx.json"
+cp "$out"/bootloader.bin "$out"/bootloader.spdx.json "$out"/bootloader.map "$out"/bootloader.compile_commands.json \
+    "$out"/bootloader-record.json "$results/artifacts/"
+```
+
+These stay as they are, since the check reads them: the five file names; `files.<name>` in the record, the SHA-256
+of each file; the compile database's `/ws` west workspace with one build folder and one compiler; and the three forms
+of the bootloader components' `links` in `dependencies.yaml` (a folder of that west workspace, `build:<path>` for a
+file the build generates, a toolchain archive by its file name).
 
 ## The board
 
@@ -103,9 +133,16 @@ qemu-system-arm -machine mps2-an385,memory-backend=psram -cpu cortex-m3 \
 ## Boot-path tests
 
 `board/tests/test_boot_paths.py`, with the bootloader above and the firmware images of
-`rehearsal/seed-checks/make-candidates.sh` (`baseline`, the current release; `travel-term`; `long-multiply`):
+`rehearsal/seed-checks/make-candidates.sh` (`baseline`, the current release; `travel-term`; `long-multiply`). They
+are made in the reference project's build environment as `rehearsal/seed-checks/README.md` shows; `RB1_CANDIDATES`
+is its `OUT`:
 
 ```bash
+docker build -t rb1-build reference-project/tools/
+mkdir -p ~/workplace/robot-bench/candidates
+docker run --rm -u "$(id -u):$(id -g)" -v "$PWD":/sample:ro -v ~/workplace/robot-bench/candidates:/out -e OUT=/out \
+    -e SOURCE_COMMIT="$(git rev-parse HEAD)" -w /sample rb1-build \
+    rehearsal/seed-checks/make-candidates.sh baseline travel-term long-multiply
 docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD":/work:ro -v ~/workplace/robot-bench:/bench \
     -e RB1_BOOTLOADER_DIR=/bench/mcuboot -e RB1_KEY=/bench/keys/bench-ec-p256.pem \
     -e RB1_DEV_KEY=/bench/mcuboot/mcuboot-dev-keys/root-ec-p256.pem -e RB1_CANDIDATES=/bench/candidates \
@@ -117,6 +154,15 @@ checked the same way each time: MCUboot logs `Swap type: revert`, the board runs
 passed, the primary slot's image-ok is 0x01 in the file and, through the monitor, in the board's memory, the trial
 image is back in the secondary slot, and one more `system_reset` gives `Swap type: none` and sequence 1. Every check
 of a running image also compares the calibration area with what was written at the start: nothing changes it.
+
+"Self-test passed" means register 0x06 reads 0 *after* the image has run the 2 s of firmware time the robot notes
+give the self-test [RB1-NOTES p.6 §5.5] (`Board.selftest_result`). Read at once, 0x06 is 0 as well before the
+self-test has finished: `fw_init()` clears it and it has no "pending" value. For a trial image the wait for image-ok
+covers that; a confirmed image (the factory image, the image after a revert, any later start) has image-ok set before
+it runs. The bench counts firmware time from the telemetry frames, one per 20 ms [RB1-NOTES p.5 §4.3], since MCUboot's
+last jump: it needs no symbol of the image, and a hung main loop sends none. The firmware's ELF has no debug
+information for its own sources (it is built `-Os` without `-g`), so the offset of `fw.confirm_handled` cannot be
+read from it, and the bench does not assume one.
 
 | Test | What it shows | QEMU 8.2.2 (Ubuntu, in the board image) | QEMU 11.1.3 (Homebrew, macOS) |
 | --- | --- | --- | --- |
@@ -131,15 +177,23 @@ of a running image also compares the calibration area with what was written at t
 | `test_refuses_a_primary_image_changed_after_signing` | The primary slot is checked at every start: one byte of the confirmed factory image changed in the flash file gives `Image in the primary slot is not valid!` and `Unable to find bootable image`, and MCUboot jumps to nothing | pass | pass |
 | `test_refuses_an_image_signed_with_another_key` | MCUboot logs `Image in the secondary slot is not valid!`, erases it and keeps running sequence 1 | pass | pass |
 | `test_refuses_an_image_signed_with_the_mcuboot_development_key` | The same for `root-ec-p256.pem`, MCUboot's published key | pass | pass |
+| `test_refuses_an_image_whose_signature_is_changed` | The ECDSA verification itself: the two key tests are refused at the key hash and the primary-slot test at the SHA-256; here only the last byte of the signature TLV (0x22) is changed, the SHA-256 and key hash TLVs stay valid, and MCUboot refuses it and keeps sequence 1 | pass | pass |
+| `test_a_confirmed_image_whose_self_test_fails_is_not_taken_as_passed` | `long-multiply` as the confirmed factory image: register 0x06 read at once is 0, but the check of a running image fails (0x40, the known-answer test) and the board, not on a trial, stays halted without a reset | pass | pass |
+| `test_board_refuses_a_bootloader_without_its_recorded_sha256` | `Board` refuses a `bootloader.bin` with one byte changed next to the record of the real one, and the real one against another expected SHA-256, before QEMU starts | pass | pass |
 | `test_accepts_a_lower_sequence_number_written_around_the_gate` | The known limit: `baseline` as sequence 2, validly signed, written straight into the file over `travel-term` sequence 5, is swapped in and kept. Only the flash gate (item 4, second part) refuses it | pass | pass |
 
-12 tests in 27 s on 8.2.2 and 27 s on 11.1.3. Both versions behave the same in every test. Their monitors print `xp`
-addresses differently (8.2.2 pads them to 16 digits), which `board.py` reads either way.
+15 tests in 70 s on 8.2.2 (in the board image on an arm64 host) and 74 s on 11.1.3; every check of a running image
+now waits for 2 s of firmware time. Both versions behave the same in every test. Their monitors print `xp` addresses
+differently (8.2.2 pads them to 16 digits), which `board.py` reads either way.
 
 ### Not tested
 
 - Power loss in the middle of a swap, and MCUboot's recovery from it: the flash file has no power-loss model.
-- Encrypted images, downgrade prevention, a hardware security counter, multiple images, serial recovery.
+- Encrypted images, downgrade prevention (not turned on, see "Differences from the robot notes"), a hardware security
+  counter, multiple images, serial recovery.
+- Fault-injection hardening: it is off (`CONFIG_BOOT_FIH_PROFILE_OFF=y` in `bootloader.config`), and nothing here
+  injects faults.
+- Sensors: the HAL's stand-ins give fixed IMU, encoder and battery values (see "What is real and what is not").
 - A real flash part's timing, write granularity or wear; the flash simulator writes PSRAM.
 - Interrupt timing: `-icount` is not cycle-accurate.
 - Writes to the flash file while QEMU runs: the gate (second part of item 4) writes only while QEMU is stopped.

@@ -5,7 +5,8 @@
 
 The flash is a 16 MiB host file that QEMU maps as mps2-an385's PSRAM at 0x21000000 (memory-backend-file,share=on);
 MCUboot and the firmware see it through Zephyr's flash simulator. Offsets are those of the robot notes
-[RB1-NOTES p.6 §5.1]. MCUboot is not in the file: QEMU loads bootloader.bin with -kernel at every start.
+[RB1-NOTES p.6 §5.1]. MCUboot is not in the file: QEMU loads bootloader.bin with -kernel at every start, and Board
+starts only a bootloader.bin with the SHA-256 its bootloader-record.json records.
 
     board.py flash new FLASH                         16 MiB of 0xff, with a calibration record (make-calibration.py)
     board.py flash factory FLASH IMAGE.bin SEQ        IMAGE signed, written to the primary slot and marked confirmed
@@ -17,6 +18,8 @@ The signing key is the bench's test key (--key, or RB1_KEY); `imgtool` is MCUboo
 the build server (build plan item 6); here the bench signs for its own tests.
 """
 import argparse
+import hashlib
+import json
 import os
 import pathlib
 import re
@@ -46,8 +49,13 @@ IMAGE_OK_OFF = SLOT_SIZE - 16 - 8
 COPY_DONE_OFF = IMAGE_OK_OFF - 8
 
 # The firmware's link (RB1-NOTES §4): frames 0xA5 type length payload crc8.
-FRAME_READ, FRAME_VALUE = 0x20, 0x21
+FRAME_READ, FRAME_VALUE, FRAME_TELEMETRY = 0x20, 0x21, 0x30
 REG_SEQUENCE, REG_SELFTEST = 0x02, 0x06
+# A telemetry frame every 20 ms of firmware time [RB1-NOTES p.5 §4.3], and the self-test's result in register 0x06
+# within 2 s of starting [RB1-NOTES p.6 §5.5]. Register 0x06 has no "pending" value: fw_init() clears it, so before
+# the self-test (the known-answer test and the confirmation included) has finished it reads 0, "all passed", too.
+TELEMETRY_PERIOD_S = 0.02
+SELFTEST_BUDGET_S = 2.0
 
 # -icount shift=5,align=on: one instruction is 32 ns of virtual time, and align keeps the virtual clock from running
 # ahead of the wall clock (without it one second of firmware time took about 0.3 s). The guest can still fall behind
@@ -162,8 +170,8 @@ def frame(ftype, payload=b""):
     return b"\xa5" + body + bytes([crc8(body)])
 
 
-def value_frames(buf):
-    """(register, value) of every value frame in buf, in order."""
+def frames(buf):
+    """(type, payload) of every frame in buf with a good CRC, in order."""
     out, i = [], 0
     while i + 4 <= len(buf):
         if buf[i] != 0xA5:
@@ -174,21 +182,41 @@ def value_frames(buf):
             break
         body = buf[i + 1:i + 3 + n]
         if crc8(body) == buf[i + 3 + n]:
-            if body[0] == FRAME_VALUE and n == 5:
-                out.append((body[2], struct.unpack_from("<I", body, 3)[0]))
+            out.append((body[0], bytes(body[2:])))
             i += 4 + n
         else:
             i += 1
     return out
 
 
+def value_frames(buf):
+    """(register, value) of every value frame in buf, in order."""
+    return [(p[0], struct.unpack_from("<I", p, 1)[0]) for t, p in frames(buf) if t == FRAME_VALUE and len(p) == 5]
+
+
 # ---- QEMU ---------------------------------------------------------------------------------------------------------
+
+def check_bootloader(path, sha256=None):
+    """Refuses a bootloader.bin whose SHA-256 is not the expected one: sha256 when given, else the one its
+    bootloader-record.json (bench/tools/build-mcuboot.sh, in the same folder) records."""
+    path = pathlib.Path(path)
+    if sha256 is None:
+        record = path.with_name("bootloader-record.json")
+        try:
+            sha256 = json.loads(record.read_text())["files"]["bootloader.bin"]
+        except (OSError, ValueError, KeyError) as e:
+            raise ValueError(f"no SHA-256 of bootloader.bin in {record}: {e}") from None
+    actual = hashlib.sha256(path.read_bytes()).hexdigest()
+    if actual != sha256:
+        raise ValueError(f"{path} has SHA-256 {actual}, not {sha256}: the board does not start it")
+
 
 class Board:
     """One QEMU process on a flash file. It starts paused (-S) so the serial port, the monitor and, with gdb=True,
     the gdbstub are connected before the first instruction; then cont() (or Gdb.cont()) starts it."""
 
-    def __init__(self, flash, bootloader, qemu=None, gdb=False, log=None, extra=()):
+    def __init__(self, flash, bootloader, qemu=None, gdb=False, log=None, extra=(), bootloader_sha256=None):
+        check_bootloader(bootloader, bootloader_sha256)
         self.qemu = qemu or os.environ.get("QEMU", "qemu-system-arm")
         # Unix socket paths must stay short (about 100 bytes), so they go to /tmp or a short RB1_SOCK_DIR.
         self.sock_dir = tempfile.mkdtemp(prefix="rb1-board-", dir=os.environ.get("RB1_SOCK_DIR", "/tmp"))
@@ -209,8 +237,10 @@ class Board:
         self.log = open(log, "wb") if log else None
         self.buf = bytearray()
         self.lock = threading.Lock()
-        self.proc = subprocess.Popen(self.cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                     stderr=subprocess.STDOUT)
+        # QEMU's own messages go to a file: a pipe nobody reads could fill up and stall the guest.
+        self.qemu_out = os.path.join(self.sock_dir, "qemu.out")
+        with open(self.qemu_out, "wb") as out:
+            self.proc = subprocess.Popen(self.cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
         self.serial = self._connect(self.serial_path)
         self.mon = self._connect(self.mon_path)
         self.mon.settimeout(10)
@@ -228,7 +258,8 @@ class Board:
             except OSError:
                 s.close()
                 if self.proc.poll() is not None or time.time() > end:
-                    out = self.proc.stdout.read().decode(errors="replace") if self.proc.poll() is not None else ""
+                    with open(self.qemu_out, "rb") as f:
+                        out = f.read().decode(errors="replace")
                     self.kill()
                     raise RuntimeError(f"QEMU did not open {path}: {out[-500:]}") from None
                 time.sleep(0.05)
@@ -320,6 +351,29 @@ class Board:
                 time.sleep(0.02)
         raise TimeoutError(f"no value frame for register {reg:#04x} within {timeout} s")
 
+    def firmware_time_s(self):
+        """A lower bound of the firmware time the running image has had: 20 ms for each telemetry frame since
+        MCUboot's last jump to it, or since this Board connected when that jump is not in its output. 0 while
+        MCUboot runs. The frames come from the main loop, so a hung loop adds no time."""
+        out = self.output()
+        banner = out.rfind(b"*** Booting MCUboot")
+        if banner >= 0:
+            jump = out.find(b"Jumping to the first image slot", banner)
+            if jump < 0:
+                return 0.0
+            out = out[jump:]
+        return TELEMETRY_PERIOD_S * sum(1 for t, _ in frames(out) if t == FRAME_TELEMETRY)
+
+    def selftest_result(self, timeout=20):
+        """Register 0x06 once it is final: read after the running image has had the 2 s of firmware time the robot
+        notes give the self-test [RB1-NOTES p.6 §5.5]. Read at once it can be 0 for an image whose self-test then
+        fails: for a trial image the wait for image-ok covers that, for a confirmed one (a factory image, the image
+        after a revert, any later start) image-ok is set before the firmware runs. Raises TimeoutError when the
+        image does not run that long within timeout s of wall time."""
+        self.wait_for(lambda: self.firmware_time_s() >= SELFTEST_BUDGET_S, timeout,
+                      f"{SELFTEST_BUDGET_S:g} s of firmware time")
+        return self.read_register(REG_SELFTEST, timeout)
+
     def quit(self):
         if self.proc.poll() is None:
             try:
@@ -345,9 +399,7 @@ class Board:
         if self.log:
             self.log.close()
             self.log = None
-        if self.proc.stdout:
-            self.proc.stdout.close()
-        for p in (self.mon_path, self.serial_path, self.gdb_path):
+        for p in (self.mon_path, self.serial_path, self.gdb_path, self.qemu_out):
             if p and os.path.exists(p):
                 os.unlink(p)
         if os.path.isdir(self.sock_dir):
