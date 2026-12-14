@@ -1,0 +1,76 @@
+/**
+ * The robot scenario's own parts of the board (D4, D5): the 需求冻结 gate a person approves with their name, and the
+ * robot panel that shows each flash or test move waiting at the operator console with the console command, and has no
+ * button that approves it.
+ */
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, test, vi } from 'vitest'
+import { apiCalls, setApiRoutes } from '../test/stubs/app-sdk'
+import { clone, PAYLOAD, robotBoard } from '../test/fixtures'
+import { TeamPage } from '../main'
+import { BenchPanel } from './Bench'
+import { GateDialog } from './Header'
+
+const API = '/api/apps/rb1-team'
+
+describe('需求冻结 (D4, D5)', () => {
+  test('the gate shows each file and its SHA-256; approving needs the approver\'s name, which is sent with it', async () => {
+    const user = userEvent.setup()
+    localStorage.removeItem('rb1-team:signer')
+    const freeze = robotBoard('freeze').run!.freeze!
+    const onConfirm = vi.fn(async () => {})
+    render(<GateDialog label="需求冻结" decision="approve" freeze={freeze} onConfirm={onConfirm} onCancel={() => {}} />)
+    const files = screen.getByTestId('kt-freeze-files')
+    expect(within(files).getAllByRole('listitem').map((li) => li.textContent?.split(' ')[0]))
+      .toEqual(['knowledge/requirement.md', 'knowledge/tests/push-tests.yaml', 'knowledge/facts/parameters.yaml', 'knowledge/facts/rules.yaml'])
+    expect(files).toHaveTextContent('a1a1a1a1a1a1a1a1…')
+    await user.click(screen.getByRole('button', { name: '批准冻结' }))
+    expect(onConfirm).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert')).toHaveTextContent('写上批准人的名字')
+    await user.type(screen.getByLabelText('批准人'), 'alice')
+    await user.click(screen.getByRole('button', { name: '批准冻结' }))
+    expect(onConfirm).toHaveBeenCalledWith('', undefined, undefined, undefined, 'alice')
+  })
+
+  test('退回 at the freeze gate is changing the requirement: the board sends decision change, which ends the run', async () => {
+    const user = userEvent.setup()
+    const b = robotBoard('freeze')
+    setApiRoutes({ [`GET ${API}/board*`]: () => clone(b), [`POST ${API}/runs/${b.run!.id}/gate`]: () => ({ ok: true }) })
+    render(<TeamPage pollMs={60_000} />)
+    await user.click(await screen.findByRole('button', { name: /退回/ }))
+    const dialog = await screen.findByTestId('kt-gate-dialog')
+    expect(dialog).toHaveTextContent('要改需求：结束这次运行')
+    await user.type(within(dialog).getByLabelText('意见'), 'AC-8 要先定')
+    await user.click(within(dialog).getByRole('button', { name: '结束运行，去改需求' }))
+    await waitFor(() => expect(apiCalls.find((c) => c.path === `${API}/runs/${b.run!.id}/gate`)?.body)
+      .toEqual({ role: 'analyst', decision: 'change', note: 'AC-8 要先定' }))
+  })
+})
+
+describe('机器人 (D5): approved at the operator console only', () => {
+  test('a flash waiting at the console has its digest and the console command, and no 批准 or 拒绝 button', () => {
+    const bench = robotBoard('flash').run!.bench!
+    render(<BenchPanel bench={bench} />)
+    const panel = screen.getByTestId('kt-bench')
+    const pending = within(panel).getByTestId('kt-bench-pending')
+    expect(pending).toHaveTextContent('只在操作台 bench/console.py 上批')
+    expect(pending).toHaveTextContent(PAYLOAD.slice(0, 12))
+    const cmds = Array.from(pending.querySelectorAll('code.kt-ready-cmd')).map((c) => c.getAttribute('title'))
+    expect(cmds).toEqual([`${bench.state.pending![0].command}`])
+    expect(cmds[0]).toMatch(/console\.py approve 20261214T102500-flash-3fa1 --digest c0ffee012345$/)
+    for (const name of ['批准', '拒绝', '拒绝…', '确认拒绝']) expect(within(panel).queryByRole('button', { name })).toBeNull()
+    expect(panel.querySelector('input')).toBeNull() // no digest field to type into
+    expect(within(panel).getByTestId('kt-bench-signed')).toHaveTextContent('台架测试密钥')
+  })
+
+  test('on the board the whole page offers no way to approve a flash, and posts nothing to approve one', async () => {
+    const b = robotBoard('flash')
+    setApiRoutes({ [`GET ${API}/board*`]: () => clone(b) })
+    render(<TeamPage pollMs={60_000} />)
+    await screen.findByTestId('kt-bench')
+    expect(screen.queryAllByRole('button', { name: /^批准$|^拒绝/ })).toHaveLength(0)
+    expect(screen.getByTestId('kt-flow-now')).toHaveTextContent('到操作台批准')
+    expect(apiCalls.some((c) => c.method === 'POST')).toBe(false)
+  })
+})

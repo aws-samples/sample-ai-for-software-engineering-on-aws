@@ -1,0 +1,57 @@
+/**
+ * 演示模式 / Presentation mode on, in English (set in this browser before anything loads): every request asks the
+ * backend for the people as their role (?present=en), and what the backend reads back from an older run's text is
+ * said in English: a round's label, a gate question and its options, the app's words around a name.
+ */
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, test, vi } from 'vitest'
+
+vi.hoisted(() => {
+  localStorage.setItem('rb1-team:lang', 'en')
+  localStorage.setItem('rb1-team:present', 'on')
+})
+
+import { apiCalls, setApiRoutes } from '../test/stubs/app-sdk'
+import { clone, robotBoard } from '../test/fixtures'
+import Rb1TeamApp from '../main'
+import { PRESENT_KEY, presentation } from './index'
+import { doingText, optionText, person, questionText } from './events'
+
+const API = '/api/apps/rb1-team'
+
+describe('presentation mode', () => {
+  test('it is on from this browser, and every request asks for the people as their role', async () => {
+    expect(presentation()).toBe(true)
+    const b = robotBoard('flash')
+    setApiRoutes({ [`GET ${API}/board*`]: () => clone(b) })
+    render(<Rb1TeamApp pollMs={60_000} />)
+    const sw = await screen.findByTestId('kt-present')
+    expect(sw).toHaveAttribute('aria-pressed', 'true')
+    expect(sw).toHaveTextContent('Presentation mode')
+    await waitFor(() => expect(apiCalls.some((c) => c.path.startsWith(`${API}/board`))).toBe(true))
+    expect(apiCalls.filter((c) => c.path.startsWith(API)).every((c) => c.path.includes('present=en'))).toBe(true)
+    await userEvent.click(sw)
+    expect(localStorage.getItem(PRESENT_KEY)).toBeNull()
+  })
+
+  test("the app's own words around a name, and what it read back from an older run's text, are English", () => {
+    expect(person('负责人')).toBe('Release owner')
+    expect(person('Kiro Crew 看板（Release owner，rb1-team）')).toBe('Kiro Crew board (Release owner, rb1-team)')
+    expect(person('Release owner（在 Kiro 会话里让 Kiro 代点）')).toBe('Release owner (asked Kiro to click it in a Kiro session)')
+    expect(doingText({ doing: '修 build、unit', doing_msg: { code: 'label.fix', params: { items: ['build', 'unit'] } } })).toBe('fix build, unit')
+    // a gate question with no code of the app's is said in the role's own words
+    expect(questionText({ q: 'AC-8 先定吗？', q_msg: null })).toBe('AC-8 先定吗？')
+    expect(optionText({ text: '先定', msg: null })).toBe('先定')
+  })
+
+  test('the board in English: a lane sent back says what for in English', async () => {
+    const b = robotBoard('flash')
+    const lane = b.run!.roles.find((l) => l.key === 'developer')!
+    Object.assign(lane, { doing: '修 F-032', doing_msg: { code: 'label.fix', params: { items: ['F-032'] } } })
+    setApiRoutes({ [`GET ${API}/board*`]: () => clone(b) })
+    render(<Rb1TeamApp pollMs={60_000} />)
+    const card = (await screen.findAllByTestId('kt-lane')).find((l) => l.dataset.role === 'developer')!
+    expect(within(card).getByText('fix F-032')).toBeInTheDocument()
+  })
+})

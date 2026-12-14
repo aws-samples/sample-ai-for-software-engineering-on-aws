@@ -1,0 +1,259 @@
+"""Direct mode's robot (D4 steps 11–15, D5, D6): the app asks gate.py for the flash and the test move and a person
+approves each at the operator console; the board shows the console command and approves nothing; the bench state is
+only read; the bootloader's files go to sbom.sh with the SHA-256 their record gives; the twin's build is staged as
+#81's twin server stages it; and before sign-off the app reruns every check and checks the evidence."""
+
+import asyncio
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+
+from http_fakes import AppRoute, FakeWeb
+from robotkit import Checks, make_run, scenario, team
+from teamkit import FakeManager, act, finish, mod
+
+robot, board, handlers, checks_mod, team_mod = mod("robot"), mod("board"), mod("handlers"), mod("checks"), mod("team")
+
+
+def sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def bench_state(d: Path, rid: str) -> None:
+    """A bench state directory as #76's robotstate.py writes it: a flash request of run *rid* waiting at the console."""
+    (d / "requests").mkdir(parents=True)
+    (d / "decisions").mkdir()
+    (d / "robot.json").write_text(json.dumps({"voltage_v": 8.0, "on_stand": True, "person_present": True,
+                                              "motion_switch": False, "image": {"sequence": 1, "confirmed": True}}))
+    (d / "target.json").write_text(json.dumps({"state": "known", "why": "booted"}))
+    (d / "lease.json").write_text(json.dumps({"holder": f"rb1-team {rid}", "token": "secret-token", "expires": 9e9}))
+    req = {"id": "20261214T102500-flash-3fa1", "action": "flash", "tier": "persistent write", "what": "Flash the controller",
+           "digest": "c0ffee" + "0" * 58, "detail": {}, "requested_at": "2026-12-14T10:25:00Z", "expires": 9e9,
+           "timeout_s": 300, "requested_by": f"rb1-team {rid}"}
+    (d / "requests" / f"{req['id']}.json").write_text(json.dumps(req))
+    (d / "actions.jsonl").write_text(json.dumps({"at": "2026-12-14T10:25:00Z", "event": "request", **req}) + "\n")
+
+
+def test_the_bench_is_read_never_written_and_each_request_comes_with_its_console_command(tmp_path):
+    sample = scenario(tmp_path)
+    t = team(sample, tmp_path / "bench")
+    bench_state(tmp_path / "bench" / "state", "r1")
+    before = {p: p.read_bytes() for p in (tmp_path / "bench" / "state").rglob("*") if p.is_file()}
+    st = robot.read_state(t["robot"])
+    assert st["present"] and st["target"]["state"] == "known" and st["lease"]["holder"] == "rb1-team r1"
+    assert "token" not in json.dumps(st["lease"])  # the lease's token is the holder's, never shown
+    (req,) = st["pending"]
+    assert req["command"].endswith("console.py approve 20261214T102500-flash-3fa1 --digest c0ffee000000")
+    assert f"RB1_BENCH_STATE={tmp_path / 'bench' / 'state'}" in req["command"]
+    assert {p: p.read_bytes() for p in (tmp_path / "bench" / "state").rglob("*") if p.is_file()} == before
+    assert robot.next_sequence(t["robot"]) == 2
+    assert [e["event"] for e in robot.actions_of(t["robot"], "r1")] == ["request"]
+    assert robot.actions_of(t["robot"], "r2") == []
+
+
+def test_the_board_has_no_route_that_decides_a_robot_request():
+    routes = handlers.build_routes(object(), AppRoute, web=FakeWeb, is_owner=lambda r: True)
+    paths = {(r.method, r.path) for r in routes}
+    assert not any("decide" in p or p.startswith("/bench") for _, p in paths), sorted(paths)
+    assert not any(p.endswith("/finding") for _, p in paths)
+    assert "def decide" not in Path(robot.__file__).read_text()  # nothing in the app's robot module approves
+
+
+def test_the_bootloader_goes_to_sbom_with_the_sha256_its_record_gives(tmp_path, monkeypatch):
+    sample = scenario(tmp_path)
+    t = team(sample, tmp_path / "bench")
+    boot = tmp_path / "bench" / "mcuboot"
+    boot.mkdir(parents=True)
+    files = {n: n.encode() * 3 for n in robot.BOOTLOADER_FILES}
+    for n, b in files.items():
+        (boot / n).write_bytes(b)
+    (boot / robot.BOOTLOADER_RECORD).write_text(json.dumps({"files": {n: sha(b) for n, b in files.items()}}))
+    results = tmp_path / "runs" / "r1" / "results" / "1"
+    results.mkdir(parents=True)
+    ran = []
+
+    async def fake_exec(cmd, log, timeout, name, runner=None):
+        ran.append(cmd)
+        out = Path(cmd[cmd.index("--out") + 1])
+        out.write_text("{}")
+        return 0, ""
+    monkeypatch.setattr(checks_mod, "_exec", fake_exec)
+    why = asyncio.run(robot.hand_over_bootloader(t["robot"], t, results, sample / "reference-project", "a" * 40))
+    assert why == ""
+    for n, b in files.items():
+        assert (results / "artifacts" / n).read_bytes() == b
+    assert (results / "artifacts" / robot.BOOTLOADER_SBOM).is_file()
+    assert "make-sbom.py" in " ".join(ran[0]) and "--image" in ran[0] and "rb1-build" in ran[0]
+    (boot / "bootloader.map").write_bytes(b"another map")  # not the one the record names
+    why = asyncio.run(robot.hand_over_bootloader(t["robot"], t, results, sample / "reference-project", "a" * 40))
+    assert "bootloader.map" in why
+
+
+def test_the_twin_build_is_staged_from_the_library_build_sh_recorded(tmp_path):
+    results = tmp_path / "results"
+    (results / "artifacts").mkdir(parents=True)
+    lib = b"\x7fELF twin library"
+    (results / "artifacts" / "librb1_fil.so").write_bytes(lib)
+    build = {"check": "build", "verdict": "PASS", "commit": "c" * 40, "local": False,
+             "details": {"artifacts": {"twin_library": {"path": "librb1_fil.so", "sha256": sha(lib)},
+                                       "controller_image": {"path": "rb1_fw.bin", "sha256": sha(b"fw")}}}}
+    (results / "build.json").write_text(json.dumps(build))
+    assert robot.stage_twin(results) == ""
+    run = results / robot.TWIN_RUN
+    assert (run / "build-host" / "librb1_fil.so").read_bytes() == lib
+    rec = json.loads((run / "candidate.json").read_text())
+    assert rec["sha256"] == {"build-host/librb1_fil.so": sha(lib)} and rec["commit"] == "c" * 40
+    (results / "artifacts" / "librb1_fil.so").write_bytes(b"swapped")
+    assert "不是 build.sh 记下的孪生库" in robot.stage_twin(results)
+
+
+def test_a_flash_plan_signs_only_the_image_build_sh_recorded(tmp_path):
+    results = tmp_path / "results"
+    (results / "artifacts").mkdir(parents=True)
+    (results / "artifacts" / "rb1_fw.bin").write_bytes(b"firmware")
+    (results / "build.json").write_text(json.dumps({"verdict": "PASS", "commit": "c" * 40, "local": False,
+        "details": {"artifacts": {"controller_image": {"sha256": sha(b"another firmware")}}}}))
+    cfg = {"python": "/nonexistent/python", "gate": str(tmp_path / "bench/lib/gate.py"), "key": "k", "state": "s",
+           "flash": "f", "bootloader": "b", "manifest_key": "m", "console": "c"}
+    got = asyncio.run(robot.flash_plan(cfg, results, tmp_path / "signed", 2, tmp_path / "plan.log"))
+    assert "不是 build.sh 记下的那个镜像" in got["error"]
+    (results / "build.json").write_text(json.dumps({"verdict": "BLOCKED", "commit": "c" * 40, "local": False}))
+    assert "没有可签的镜像" in asyncio.run(robot.flash_plan(cfg, results, tmp_path / "signed", 2, tmp_path / "plan.log"))["error"]
+
+
+def run_to_review(tmp_path, monkeypatch, verdicts=None):
+    """A run of the rb1 team through the freeze, the start gate, tests first and the developer, its checks as
+    *verdicts* say, to the reviewer's DONE."""
+    sample = scenario(tmp_path)
+    t = team(sample, tmp_path / "bench")
+    bench_state(tmp_path / "bench" / "state", "r1214test")
+    tests = Checks(verdicts)
+    mgr = FakeManager()
+    run = make_run(tmp_path, mgr, tests, team_=t)
+
+    async def first(run_wt, team_, *, base, head, results, **kw):
+        return {"ok": True, "reasons": [], "tests": {"new": ["test_recovery_limit"]}, "results": str(results), "base": base, "head": head}
+    monkeypatch.setattr(team_mod.checks, "tests_first", first)
+
+    async def ticks(n=3):
+        for _ in range(n):
+            await run.tick()
+            await asyncio.sleep(0)
+
+    async def go():
+        await run.tick()
+        a = mgr.by_role("analyst")
+        act(a, {"docs/aidlc/change-review.md": "# 复核\n"}, msg="[analyst] REQ-RB1-007 review")
+        finish(a, "复核")
+        await ticks()
+        assert await run.gate("analyst", "approve", by="alice")
+        await ticks()
+        d = mgr.by_role("designer")
+        act(d, {"docs/aidlc/design.md": "# 设计\n", "docs/aidlc/work-split.json": json.dumps({"roles": {"developer": ["src/guard.*"]}}),
+                "docs/aidlc/plan.json": "{}"}, msg="[designer] REQ-RB1-007 design")
+        finish(d, "设计")
+        await ticks()
+        assert await run.gate("designer", "approve")
+        await ticks()
+        tester = mgr.by_role("tester")
+        act(tester, {"tests/test_guard.c": (sample / "reference-project/tests/test_guard.c").read_text() + "\nvoid test_recovery_limit(void) {}\n"},
+            msg="[tester] REQ-RB1-007 tests")
+        finish(tester, "测试")
+        await ticks(4)
+        dev = mgr.by_role("developer")
+        act(dev, {"src/guard.c": (sample / "reference-project/src/guard.c").read_text() + "\n/* recovery limit */\n"},
+            msg="[developer] REQ-RB1-007 guard")
+        finish(dev, "改好了")
+        await ticks(4)
+        rev = mgr.by_role("reviewer")
+        finish(rev, "可以交付")
+        await ticks(2)
+    asyncio.run(go())
+    return run, tests, ticks
+
+
+def test_a_run_flashes_through_gate_py_and_the_console_decides_then_reruns_and_holds_without_the_evidence_page(tmp_path, monkeypatch):
+    asked = []
+
+    async def plan(cfg, results, out, sequence, log):
+        return {"sequence": sequence, "image": str(out / "i.bin"), "manifest": str(out / "m.json"), "commit": "c" * 40,
+                "payload_digest": "c0ffee" + "0" * 58, "payload_size": 262144, "build_digest": "b" * 64,
+                "signed_with": robot.SIGNED_BY_TEST_KEY, "results": str(results)}
+
+    async def gate(cfg, args, log, rid, *, timeout=60, twin_version=""):
+        asked.append((args[0], args, rid, timeout))
+        if args[0] == "lease":
+            return 0, json.dumps({"holder": f"rb1-team {rid}", "token": "tok"}), ""
+        if args[0] == "flash":  # a person approved at the console; the gate flashed and the trial start confirmed
+            return 0, json.dumps({"id": "20261214T102500-flash-3fa1", "result": "confirmed", "kept": {"sequence": 2}}), ""
+        return 0, json.dumps({"id": "20261214T103100-move-0b1c", "result": "done"}), ""
+    monkeypatch.setattr(robot, "flash_plan", plan)
+    monkeypatch.setattr(robot, "gate", gate)
+    run, tests, ticks = run_to_review(tmp_path, monkeypatch)
+    asyncio.run(ticks(8))
+    steps = [a[0] for a in asked]
+    assert steps == ["lease", "flash", "move"], steps
+    flash = next(a for a in asked if a[0] == "flash")
+    assert flash[1][1:4] == [str(Path(run.s["bench"]["plan"]["manifest"])), run.s["bench"]["plan"]["image"], "--results"]
+    assert "--lease" in flash[1] and flash[2] == run.rid and flash[3] == robot.ACTION_TIMEOUT_S
+    assert run.s["bench"]["flash"]["result"] == "confirmed"
+    # the rerun: every check again in results/rerun, and the evidence is checked before sign-off is enabled
+    assert any(c["results"].endswith("results/rerun") for c in tests.calls)
+    rel = run.s["rerun"]["release"]
+    assert rel["verdict"] == "BLOCKED" and any("证据页还没有" in r for r in rel["reasons"])
+    assert run.s["status"] == "failed" and run.sign_block()
+    view = board.bench_view(run)
+    assert view["board_decides"] is False and view["plan"]["signed_with"] == robot.SIGNED_BY_TEST_KEY
+    assert view["state"]["pending"][0]["command"].endswith("--digest c0ffee000000")
+
+
+def test_a_trial_start_that_goes_back_sends_the_change_back_to_the_developer(tmp_path, monkeypatch):
+    async def plan(cfg, results, out, sequence, log):
+        return {"sequence": sequence, "image": "i", "manifest": "m", "commit": "c", "payload_digest": "p" * 64,
+                "payload_size": 1, "build_digest": "b" * 64, "signed_with": robot.SIGNED_BY_TEST_KEY, "results": str(results)}
+
+    async def gate(cfg, args, log, rid, *, timeout=60, twin_version=""):
+        if args[0] == "lease":
+            return 0, json.dumps({"token": "tok"}), ""
+        return 0, json.dumps({"id": "q", "result": "reverted", "trial": "self-test failed (0x40)", "kept": {"selftest": 64}}), ""
+    monkeypatch.setattr(robot, "flash_plan", plan)
+    monkeypatch.setattr(robot, "gate", gate)
+    run, tests, ticks = run_to_review(tmp_path, monkeypatch)
+    asyncio.run(ticks(4))
+    dev = run.lane("developer")
+    assert dev["status"] == "fixing" and dev["attempts"][-1]["kind"] == "fix"
+    assert "MCUboot 退回了上一个镜像" in dev["attempts"][-1]["task"]
+    assert any(e.get("code") == "bench.reverted" for e in run.events)
+
+
+def test_a_gate_refusal_holds_the_step_with_the_console_command(tmp_path, monkeypatch):
+    async def plan(cfg, results, out, sequence, log):
+        return {"sequence": sequence, "image": "i", "manifest": "m", "commit": "c", "payload_digest": "p" * 64,
+                "payload_size": 1, "build_digest": "b" * 64, "signed_with": robot.SIGNED_BY_TEST_KEY, "results": str(results)}
+
+    async def gate(cfg, args, log, rid, *, timeout=60, twin_version=""):
+        if args[0] == "lease":
+            return 0, json.dumps({"token": "tok"}), ""
+        return 1, "", "refused: twin is BLOCKED, not PASS"
+    monkeypatch.setattr(robot, "flash_plan", plan)
+    monkeypatch.setattr(robot, "gate", gate)
+    run, tests, ticks = run_to_review(tmp_path, monkeypatch)
+    asyncio.run(ticks(4))
+    held = run.s["bench"]["held"]
+    assert held["code"] == "hold.flash" and "twin is BLOCKED" in held["why"]
+    assert held["commands"] and "console.py" in held["commands"][0]
+    assert run.s["status"] == "failed"
+
+
+def test_twin_waits_for_fidelity_and_fidelity_has_no_owner_so_it_holds_for_a_person(tmp_path):
+    sample = scenario(tmp_path)
+    t = team(sample)
+    fid = next(c for c in t["checks"] if c["name"] == "fidelity")
+    tw = next(c for c in t["checks"] if c["name"] == "twin")
+    assert fid["owner"] is None and fid["image"] == "rb1-twin" and tw["after"] == "fidelity" and tw["max_rounds"] == 3
+    res = {"verdict": "FAIL", "reasons": ["the twin's error is out of the plan"], "tier": "simulation", "summary": ""}
+    assert checks_mod.attribute(fid, res, sample, t) == {None: ["the twin's error is out of the plan"]}
+    with pytest.raises(ValueError):
+        team_mod.check_team({**t, "checks": [{**tw, "after": "nothing"}]})
