@@ -1,0 +1,40 @@
+# Configuration of the robot MCP server. This file and every path below belong to root or the bench's user.
+
+[paths]
+# The sample: the server runs bench/lib/gate.py from it, never bench/console.py.
+sample = "/srv/sample"
+# The server's own: audit.jsonl and logs/ (the output of each gate process).
+state = "/srv/rb1-robot/state"
+# The bench, as bench/README.md sets it up: its state directory (RB1_BENCH_STATE), the emulated board's flash file,
+# the bootloader's folder and the public key manifests are verified with (never a private key).
+bench_state = "/srv/rb1-bench/state"
+flash = "/srv/rb1-bench/flash.bin"
+bootloader = "/srv/rb1-bench/mcuboot"
+manifest_key = "/srv/rb1-bench/keys/bench-ec-p256.pub.pem"
+# The build server's published check results (the gate's --results) and its signed images, read only.
+build_results = "/srv/rb1-build/state/results"
+build_signed = "/srv/rb1-build/state/signed"
+
+[bench]
+# The current twin version, which the gate compares with the twin checks' (RB1_TWIN_VERSION). A person sets it.
+twin_version = "rb1-twin-000000000000"
+holder = "agent"                  # the lease holder recorded in the bench's action record
+max_speed_mm_s = 200              # bounds of a test move's request
+max_turn_decideg_s = 300
+max_seconds = 5
+# Settings the gate reads, passed as they are (bench/lib/gate.py): only these names are accepted.
+# gate_settings = { RB1_APPROVAL_TIMEOUT_S = "300", RB1_TRIAL_TIMEOUT_S = "20", QEMU = "qemu-system-arm" }
+
+[roles.developer]
+classes = ["observe", "test-move", "persistent-write"]
+
+[roles.reviewer]
+classes = ["observe"]
+
+[timeouts]                        # seconds
+read = 30                         # gate.py state, log, lease
+power = 180                       # gate.py power: one MCUboot start
+request = 60                      # until the gate's request is pending at the console, or it refused
+
+[environment]
+path = "/usr/local/bin:/usr/bin:/bin"          # PATH of the gate's process: qemu-system-arm must be on it
