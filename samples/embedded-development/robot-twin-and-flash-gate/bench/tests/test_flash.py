@@ -317,6 +317,32 @@ class Flash(fx.GateCase):
         self.assertCalibration()
 
 
+class ConfirmedImageWithAFailingSelfTest(fx.GateCase):
+    """`long-multiply` as the confirmed factory image. Register 0x06 reads 0 until its known-answer test has failed,
+    and its trailer says confirmed before it runs; not being a trial, it stays halted and nothing resets it."""
+
+    factory = ("long-multiply", 1)
+
+    def test_is_not_reported_as_passed_after_power_on_for_a_move_or_after_a_recovery(self):
+        img = gate.power(True, self.token)
+        self.assertEqual((img["sequence"], img["confirmed"]), (1, True))
+        self.assertTrue(img["selftest"] & 0x40, f"self-test {img['selftest']:#x} without the KAT bit")
+        self.assertEqual(rs.robot()["image"]["selftest"], img["selftest"])
+        # The test move is refused before anybody is asked to approve it.
+        rs.set_robot("alice (test)", motion_switch=True)
+        with self.assertRaisesRegex(rs.GateError, "self-test has not passed"):
+            gate.move(self.token)
+        self.assertFalse(rs.pending())
+        # A backup of this flash restored at the console: the same image runs again, and the record says how.
+        rs.set_robot("alice (test)", motion_switch=False)
+        bak, digest = gate.backup(self.flash, "test")
+        entry = console.recover("backup", bak.name, digest[:6], "alice (test)")
+        self.assertEqual(entry["result"], "restored, self-test failed")
+        self.assertEqual((entry["kept"]["sequence"], entry["kept"]["confirmed"]), (1, True))
+        self.assertTrue(entry["kept"]["selftest"] & 0x40)
+        self.assertCalibration()
+
+
 if __name__ == "__main__":
     t0 = time.time()
     ok = unittest.main(verbosity=2, exit=False).result.wasSuccessful()

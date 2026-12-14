@@ -416,6 +416,7 @@ class Board:
         b.qemu, b.cmd = None, None
         b.sock_dir = str(sock_dir)
         b.mon_path, b.serial_path = os.path.join(b.sock_dir, "mon"), os.path.join(b.sock_dir, "serial")
+        b.qemu_out = os.path.join(b.sock_dir, "qemu.out")
         gdb = os.path.join(b.sock_dir, "gdb")
         b.gdb_path = gdb if os.path.exists(gdb) else None
         b.log = open(log, "ab") if log else None

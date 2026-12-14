@@ -204,7 +204,7 @@ def recover(kind, backup=None, digest=None, by=None):
             out = gate.run_trial(b, fl, info["sequence"], info["build_digest"])
         else:
             out = {"swap": [gate.swap_type(b.wait_boots(1, gate.BOOT_WAIT_S))], "kept": gate.running(b, fl)}
-            out["result"] = "restored"
+            out["result"] = "restored" if out["kept"]["selftest"] == 0 else "restored, self-test failed"
         if gate.calibration(fl) != cal:
             raise rs.GateError("the calibration area changed")
         rs.motion_off("after a recovery")

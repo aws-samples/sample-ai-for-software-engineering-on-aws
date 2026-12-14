@@ -265,15 +265,12 @@ def swap_type(lines):
     return None
 
 
-def running(b, flash, wait_selftest=True):
-    """The image the board runs: its sequence number and self-test result over the link, the primary slot's trailer."""
+def running(b, flash):
+    """The image the board runs: its sequence number and self-test result over the link, the primary slot's trailer.
+    The self-test result is register 0x06 once it is final (Board.selftest_result): read at once it is 0 before the
+    self-test has finished too, and a confirmed image's trailer says so before the firmware runs."""
     seq = b.read_register(board.REG_SEQUENCE, 20)
-    st = b.read_register(board.REG_SELFTEST, 20)
-    if wait_selftest:
-        end = time.time() + 20
-        while st != 0 and time.time() < end:
-            time.sleep(0.2)
-            st = b.read_register(board.REG_SELFTEST, 20)
+    st = b.selftest_result(20)
     img = running_image(flash)
     return {"sequence": seq, "selftest": st, "build_digest": img["build_digest"], "confirmed": img["confirmed"],
             "slot_sequence": img["sequence"]}
@@ -308,7 +305,8 @@ def run_trial(b, flash, new_seq, new_build):
     out["kept"] = running(b, flash)
     kept = out["kept"]
     if (kept["sequence"], kept["build_digest"], kept["confirmed"]) == (new_seq, new_build, True):
-        out["result"] = "confirmed"
+        # The firmware confirms only after its whole self-test passed; a result that is not 0 is not taken as passed.
+        out["result"] = "confirmed" if kept["selftest"] == 0 else "confirmed, self-test failed"
     else:
         out["result"] = "reverted" if out["swap"][-1] == "revert" else "not swapped"
     return out
@@ -569,6 +567,10 @@ def move(token, speed_mm_s=100, turn=0, seconds=1.0):
     img = running_image(flash_path())
     if not img["build_digest"] or not img["confirmed"]:
         refuse("move", "the board runs no confirmed image")
+    # The self-test result the bench read, once final, when it last started this image (power, flash, recovery).
+    known = rs.robot()["image"] or {}
+    if known.get("build_digest") != img["build_digest"] or known.get("selftest") != 0:
+        refuse("move", f"the running image's self-test has not passed (register 0x06 = {known.get('selftest')})")
     detail = {"build_digest": img["build_digest"], "sequence": img["sequence"], "speed_mm_s": speed_mm_s,
               "turn_decideg_s": turn, "seconds": seconds}
     try:
@@ -647,8 +649,7 @@ def probe():
         try:
             b = attach(info)
             try:
-                facts["link"] = {"sequence": b.read_register(board.REG_SEQUENCE, 5),
-                                 "selftest": b.read_register(board.REG_SELFTEST, 5)}
+                facts["link"] = {"sequence": b.read_register(board.REG_SEQUENCE, 5), "selftest": b.selftest_result(5)}
             finally:
                 detach(b)
         except (GateError, TimeoutError, OSError) as e:

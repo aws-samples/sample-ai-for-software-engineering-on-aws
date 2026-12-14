@@ -294,6 +294,9 @@ signing step (build plan item 6). One key signs both, as the signing step will.
    the watchdog), the gate waits for MCUboot's next start.
 6. One `flash` entry in the action record: `confirmed` or `reverted`, how the trial ended, MCUboot's swap types, the
    image the bootloader kept (sequence number over the link, self-test result, build digest, confirmed in the trailer),
+   with the self-test result read once it is final (register 0x06 after 2 s of firmware time, `Board.selftest_result`;
+   read at once it is 0 before the self-test has finished too); `confirmed` needs that result to be 0 (otherwise
+   `confirmed, self-test failed`),
    and the digests of the manifest, the payload, the build, the read-back, the flash before the write (= the backup)
    and the calibration area.
 7. The motion switch off; the board keeps running for the next action, and the target is `known`.
@@ -326,9 +329,11 @@ firmware's 500 ms link time-out [RB1-NOTES p.5 §4.4]), then `stop` and `motion 
 from its telemetry [RB1-NOTES p.5 §4.3]: whether it reported motion enabled, whether it reported `on_stand`, the
 largest wheel speed, and whether motion was off again afterwards. The emulated board has no sensors or motors: its IMU
 stand-in reads the robot leaning back on its stand, where the firmware does not balance, so it enables motion but
-ignores the drive target and the wheels read 0. The approved build and the lease are checked again at the time of
-use. During the move the gate checks the switch, the stand and a person present every 100 ms: turning the switch
-off, taking the robot off its stand or leaving stops the move at once.
+ignores the drive target and the wheels read 0. It is refused, before any approval is asked for, unless the self-test
+result the bench read when it last started this build (power, flash or recovery, once the result was final) is 0. The
+approved build and the lease are checked again at the time of use. During the move the gate checks the switch, the
+stand and a person present every 100 ms: turning the switch off, taking the robot off its stand or leaving stops the
+move at once.
 
 **Power.** `gate.py power on|off --lease TOKEN` starts or stops the emulated board. It is not one of the design page's
 risk tiers; it sits with *observe* (the lease, no approval): it moves nothing, the firmware starts with motion
@@ -349,7 +354,8 @@ is in `console.py`, not in the agents' module: `gate.py` has no recovery command
 
 Both write flash, so both need the flash's physical gate [RB1-NOTES p.7 §6.1] before the request and again right
 before the write. Both stop QEMU, back up the flash first, read back what they wrote (a mismatch leaves the target
-`unknown`), start the board and record which image runs.
+`unknown`), start the board and record which image runs, with its self-test result read once it is final. A restored
+backup whose image fails its self-test is recorded as `restored, self-test failed`, not `restored`.
 
 ### The operator console
 
@@ -421,9 +427,11 @@ that nothing was written.
 | `test_an_interrupted_write_leaves_the_target_unknown_and_the_backup_restores_it` | `gate.py flash` killed about 12 sectors into the write: QEMU was stopped, only the secondary slot changed, the target is `unknown`; flash, move, power and recovery are refused, `gate.py state` works; `console.py reconcile` gives `off`; `console.py recover backup` gives back the flash file byte for byte and sequence 1 runs | pass | pass |
 | `test_recovery_marks_the_previous_image_for_the_next_start` | After `travel-term` confirmed, `previous` writes `baseline` back as a test image (its image and TLVs equal the factory image's) and it confirms itself | pass | pass |
 | `test_a_test_move` | Refused with the switch off; with it on and the battery at 11 %, the firmware reports motion enabled and `on_stand`, wheels at 0, motion off afterwards; turning the switch off, or nobody present, ends a 20 s move at once | pass | pass |
+| `test_flash.py` `ConfirmedImageWithAFailingSelfTest` | `long-multiply` as the confirmed factory image: after `power on` the image record has the known-answer bit (0x40), a test move is refused before any request, and a restored backup of that flash is `restored, self-test failed` | pass | pass |
 | `test_refusals.py` (42 tests) | Each refusal of step 1, each in its own test (a field missing and the check results with sub-tests), including an unknown signed field, a private key as the verifying key and an equal sequence number for another build (and a re-flash of the same build passing it); an approval used once and only for its digest; the physical gate checked again after the approval and right before the write; the lease changing hands during the approval wait; recovery under the flash's physical gate, before the request and before the write; a read-back mismatch leaves the target `unknown` without a retry; the lease; the state directory's modes; the record only grows; the motion switch during a flash; the console's settings, scenario and Chinese view | 42 pass | 42 pass |
 
-`test_refusals.py` in 11.9 s and `test_flash.py` in 23.9 s on 8.2.2; 16.2 s and 28.5 s on 11.1.3.
+`test_refusals.py` in 10.9 s and `test_flash.py` (9 tests) in 72.0 s on 8.2.2 (in the board image on an arm64 host);
+20.7 s and 78.7 s on 11.1.3. Every read of a running image's self-test now waits for 2 s of firmware time.
 
 Not tested here: the interactive console (its subcommands are); power loss during the write beyond killing the
 process (the file has no power-loss model); the real check results (#72) and the real twin version (item 3); a
