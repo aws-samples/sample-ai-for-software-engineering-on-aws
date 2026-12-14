@@ -5,7 +5,9 @@
 # Makes the bench's ECDSA P-256 TEST key, outside the repository: <dir>/bench-ec-p256.pem (the private key, mode 600)
 # and <dir>/bench-ec-p256.pub.pem (its public key, which the bootloader build embeds). <dir> is created with mode 700.
 # It is a test key for an emulated board; a team uses its own key, held by the build server's signing step (build
-# plan item 6). Refuses to overwrite an existing key. Needs imgtool (the board image, bench/tools/Dockerfile):
+# plan item 6). Refuses to overwrite an existing key. Needs imgtool (the board image, bench/tools/Dockerfile). Make
+# the folder on the host first: on Linux, Docker creates a missing bind-mount folder as root, and chmod then fails.
+#   mkdir -p -m 700 ~/workplace/robot-bench/keys
 #   docker run --rm -u "$(id -u):$(id -g)" -v ~/workplace/robot-bench/keys:/keys -v "$PWD":/work rb1-board \
 #       bench/tools/make-test-key.sh /keys
 set -eu

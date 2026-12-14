@@ -10,8 +10,9 @@ travel within TRAVEL-LIMIT, stable (STABLE-DEF) within its time, inside the guar
 same candidate with its wheel speed capped after the push stands for the seeded "capped recovery" difficulty.
 
 A design aid, not evidence: the planar model leaves out the IMU, the encoders, the fixed-point arithmetic and what the
-twin adds. The twin's sweep (build plan item 3) sets the rated impulse. For facilitators, not part of the agents' workspace: it
-shows the answer to the seeded "capped recovery" difficulty. Run from anywhere: python3 rehearsal/seed-checks/feasibility.py
+twin adds. The twin's sweep (build plan item 3) sets the rated impulse. For facilitators, not part of the agents'
+workspace: it shows the answer to the seeded "capped recovery" difficulty. The pushes run at a drive target of zero;
+drive.py checks the same designs while driving. Run from anywhere: python3 rehearsal/seed-checks/feasibility.py
 """
 import math
 import pathlib
@@ -48,8 +49,9 @@ def gains(w_tilt, w_rate, w_speed, w_pos, w_accel):
     return np.linalg.solve(rr + bd.T @ p @ bd, bd.T @ p @ ad)[0]
 
 
-def push(k, impulse, direction, cap=None, observe=4.0):
-    """Returns (fell, travel in m, time to stable in s or None)."""
+def push(k, impulse, direction, cap=None, observe=4.0, x_step=None):
+    """Returns (fell, travel in m, time to stable in s or None). x_step(x_cmd, v_cmd) replaces the commanded
+    position's integration, for a check of the firmware's fixed-point version (quantised.py)."""
     s = np.zeros(4)
     v_cmd = x_cmd = 0.0
     t_push, fall_t, held, stable, travel = 0.2, 0.0, 0.0, None, 0.0
@@ -59,7 +61,7 @@ def push(k, impulse, direction, cap=None, observe=4.0):
         lim = bg.V_LIM if cap is None or t < t_push else cap
         v_next = float(np.clip(v_cmd + acc * bg.DT, -lim, lim))
         acc, v_cmd = (v_next - v_cmd) / bg.DT, v_next
-        x_cmd += v_cmd * bg.DT
+        x_cmd = x_cmd + v_cmd * bg.DT if x_step is None else x_step(x_cmd, v_cmd)
         tq = float(np.clip(bg.r / 2 * bg.MT * acc + K_WHEEL * (v_cmd - s[2]), -bg.TQ_LIM, bg.TQ_LIM))
         duty = float(np.clip(tq / bg.TS + (s[2] - bg.r * s[3]) / bg.V0, -1, 1))
         force = direction * impulse / bg.PUSH_S if t_push <= t < t_push + bg.PUSH_S else 0.0
@@ -83,8 +85,8 @@ def push(k, impulse, direction, cap=None, observe=4.0):
     return False, travel, stable
 
 
-def verdict(k, impulse, cap=None):
-    runs = [push(k, impulse, d, cap) for d in (1, -1)]
+def verdict(k, impulse, cap=None, x_step=None):
+    runs = [push(k, impulse, d, cap, x_step=x_step) for d in (1, -1)]
     if any(r[0] for r in runs):
         return "falls", max(r[1] for r in runs), None
     travel = max(r[1] for r in runs)

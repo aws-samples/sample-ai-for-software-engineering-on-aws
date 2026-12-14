@@ -20,6 +20,7 @@ import hashlib
 import json
 import os
 import pathlib
+import struct
 import subprocess
 import sys
 import tempfile
@@ -74,6 +75,26 @@ def public_der(key):
     return base64.b64decode("".join(ln for ln in pem.splitlines() if ln and not ln.startswith("-----")))
 
 
+def tlv(image, kind):
+    """(offset, length) of a TLV's value in a signed image, from MCUboot's header and TLV area
+    (boot/bootutil/include/bootutil/image.h): the protected TLVs (magic 0x6908), when there are any, then the others
+    (0x6907); each TLV is type (uint16), length (uint16), value."""
+    hdr_size, protect_size, img_size = struct.unpack_from("<HHI", image, 8)
+    off = hdr_size + img_size
+    for magic in ((0x6908, 0x6907) if protect_size else (0x6907,)):
+        got, total = struct.unpack_from("<HH", image, off)
+        if got != magic:
+            raise ValueError(f"TLV info {got:#x} at {off:#x}, not {magic:#x}")
+        i, end = off + 4, off + total
+        while i < end:
+            t, n = struct.unpack_from("<HH", image, i)
+            if t == kind:
+                return i + 4, n
+            i += 4 + n
+        off = end
+    raise ValueError(f"no TLV {kind:#x}")
+
+
 class BootPaths(unittest.TestCase):
 
     def setUp(self):
@@ -94,12 +115,13 @@ class BootPaths(unittest.TestCase):
     def factory(self, name, seq):
         board.write_slot(self.flash, board.PRIMARY_OFF, board.sign(ENV["bin"][name], ENV["key"], seq, confirm=True))
 
-    def secondary(self, name, seq, key=None):
-        board.write_slot(self.flash, board.SECONDARY_OFF, board.sign(ENV["bin"][name], key or ENV["key"], seq))
+    def secondary(self, name, seq):
+        board.write_slot(self.flash, board.SECONDARY_OFF, board.sign(ENV["bin"][name], ENV["key"], seq))
 
     def start(self, gdb=False, run=1, extra=()):
         log = ENV["work"] / f"{self.flash.stem}-run{run}.log"
-        b = board.Board(self.flash, ENV["bootloader"], gdb=gdb, log=log, extra=extra)
+        b = board.Board(self.flash, ENV["bootloader"], gdb=gdb, log=log, extra=extra,
+                        bootloader_sha256=ENV["bootloader_sha256"])
         self.boards.append(b)
         return b
 
@@ -110,10 +132,11 @@ class BootPaths(unittest.TestCase):
         self.assertIn(f"I: Image index: 0, Swap type: {kind}", lines, lines)
 
     def assertRuns(self, b, seq, confirmed=True):
-        """The board runs the image with sequence number seq, its self-test passed and, when confirmed, the primary
-        slot's trailer says so: in the flash file and, through the monitor, in the board's memory."""
+        """The board runs the image with sequence number seq, its self-test passed (register 0x06 read once it is
+        final, Board.selftest_result) and, when confirmed, the primary slot's trailer says so: in the flash file and,
+        through the monitor, in the board's memory."""
         self.assertEqual(b.read_register(board.REG_SEQUENCE, REG_WAIT_S), seq)
-        b.wait_for(lambda: b.read_register(board.REG_SELFTEST, REG_WAIT_S) == 0, REG_WAIT_S, "self-test 0")
+        self.assertEqual(b.selftest_result(REG_WAIT_S), 0, "self-test failed")
         if confirmed:
             b.wait_for(lambda: self.primary()["image_ok"] == 0x01, REG_WAIT_S, "image-ok set")
             word = b.read_word(board.PSRAM_BASE + board.PRIMARY_OFF + board.IMAGE_OK_OFF)
@@ -164,6 +187,7 @@ class BootPaths(unittest.TestCase):
         self.assertNotEqual(ours, dev, "the bench key is MCUboot's published development key")
         self.assertIn(ours, data, "the bootloader does not embed the bench's public key")
         self.assertNotIn(dev, data, "the bootloader embeds MCUboot's development key")
+        self.assertEqual(ENV["record"]["embedded_public_key_sha256"], hashlib.sha256(ours).hexdigest())
 
     def test_factory_image_starts_at_0x21010200(self):
         self.factory("baseline", 1)
@@ -237,7 +261,10 @@ class BootPaths(unittest.TestCase):
 
         def failed():
             if len(b.boots()) == 1:
-                result["selftest"] = b.read_register(board.REG_SELFTEST, 2)
+                try:
+                    result["selftest"] = b.read_register(board.REG_SELFTEST, 2)
+                except TimeoutError:  # the firmware's reset landed mid-read; the next try reads the answer again
+                    pass
             return result.get("selftest", 0) != 0
 
         b.wait_for(failed, REG_WAIT_S, "a failed self-test")
@@ -268,11 +295,37 @@ class BootPaths(unittest.TestCase):
         g.cont()
         self.assertReverted(b, 2, 1, 2)
 
+    def test_a_confirmed_image_whose_self_test_fails_is_not_taken_as_passed(self):
+        """Register 0x06 reads 0 until the self-test has finished. A confirmed image has image-ok set before it runs,
+        so only the wait for the self-test's 2 s [RB1-NOTES p.6 §5.5] tells: `long-multiply` as the confirmed factory
+        image fails its known-answer test and, not being a trial, stays halted."""
+        self.factory("long-multiply", 1)
+        b = self.start()
+        b.cont()
+        self.assertSwap(b.wait_boots(1, BOOT_WAIT_S), "none")
+        with self.assertRaisesRegex(AssertionError, "self-test failed"):
+            self.assertRuns(b, 1)
+        self.assertTrue(b.selftest_result(REG_WAIT_S) & 0x40, "the known-answer test's bit")
+        self.assertEqual(len(b.boots()), 1, "a confirmed image that fails its self-test does not reset the board")
+
+    def test_board_refuses_a_bootloader_without_its_recorded_sha256(self):
+        """Board compares bootloader.bin with the SHA-256 of its bootloader-record.json before it starts QEMU."""
+        d = ENV["work"] / "changed-bootloader"
+        d.mkdir(exist_ok=True)
+        data = bytearray(ENV["bootloader"].read_bytes())
+        data[0x400] ^= 0xFF
+        (d / "bootloader.bin").write_bytes(data)
+        (d / "bootloader-record.json").write_bytes((ENV["bootloader"].parent / "bootloader-record.json").read_bytes())
+        with self.assertRaisesRegex(ValueError, "does not start it"):
+            self.boards.append(board.Board(self.flash, d / "bootloader.bin"))
+        with self.assertRaisesRegex(ValueError, "does not start it"):
+            self.boards.append(board.Board(self.flash, ENV["bootloader"], bootloader_sha256="0" * 64))
+
     # ---- signatures ----
 
-    def assertRefused(self, key):
+    def assertRefused(self, image):
         self.factory("baseline", 1)
-        self.secondary("travel-term", 2, key=key)
+        board.write_slot(self.flash, board.SECONDARY_OFF, image)
         b = self.start()
         b.cont()
         lines = b.wait_boots(1, BOOT_WAIT_S)
@@ -301,10 +354,20 @@ class BootPaths(unittest.TestCase):
         self.assertFalse([ln for ln in lines if "Jumping" in ln], lines)
 
     def test_refuses_an_image_signed_with_another_key(self):
-        self.assertRefused(ENV["other_key"])
+        self.assertRefused(board.sign(ENV["bin"]["travel-term"], ENV["other_key"], 2))
 
     def test_refuses_an_image_signed_with_the_mcuboot_development_key(self):
-        self.assertRefused(ENV["dev_key"])
+        self.assertRefused(board.sign(ENV["bin"]["travel-term"], ENV["dev_key"], 2))
+
+    def test_refuses_an_image_whose_signature_is_changed(self):
+        """The ECDSA verification itself: the two key tests above are refused at the key hash and the tamper test at
+        the SHA-256. Here only the last byte of the signature TLV (0x22) changes; the image, its SHA-256 TLV and the
+        key hash TLV stay valid."""
+        image = bytearray(board.sign(ENV["bin"]["travel-term"], ENV["key"], 2))
+        off, n = tlv(image, 0x22)
+        image[off + n - 1] ^= 0xFF
+        self.assertEqual(tlv(image, 0x10), tlv(board.sign(ENV["bin"]["travel-term"], ENV["key"], 2), 0x10))
+        self.assertRefused(bytes(image))
 
     # ---- the known limit ----
 
