@@ -1,0 +1,12 @@
+{
+ "experiment": "twin/data/characterization/README.md",
+ "generator": "rehearsal/reference-model/characterize.py",
+ "generator_source_commit": "36b6bcc86fb078f17f346a984a69678bd495003c",
+ "recorded_on": "rb1-ref-60c748b8bbde",
+ "files": {
+  "ramp-fwd.csv": "5e0d274c2fcf6ae651bf03e9d0d6851646d9e347ee3b3511f7fab0bac0ed3c5a",
+  "ramp-rev.csv": "8fc774313c333d2674467ada0a22f2f1a7c4bdc4ed32a2b30fca34c7f92dc1bd",
+  "coast-fwd.csv": "0f6a35e6ecae71dba6037e92ec4f1c4782ccd3a5bfcbe96e7483ebfcbe5c27a1",
+  "coast-rev.csv": "68a76b54a39a9a660df437003264739f432b2e45122d374cb751bc3a7c60abad"
+ }
+}
