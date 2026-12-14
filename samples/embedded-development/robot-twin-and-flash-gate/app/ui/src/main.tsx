@@ -39,11 +39,10 @@ import { TestWall } from './board/TestWall'
 import { errorText, useBoard } from './board/useBoard'
 import { RoleIcon } from './board/RoleIcon'
 import { KnowledgePanel } from './board/Knowledge'
-import { BacklogPanel } from './board/Backlog'
+import { FreezePanel } from './board/Freeze'
 import { SignOff } from './board/SignOff'
 import { BenchPanel } from './board/Bench'
 import { FlowStrip } from './board/FlowStrip'
-import { FindingDialog, goneFinding, type ExtendBody, type FindingBody } from './board/Finding'
 import { AuditPanel, useAudit, type AuditPick } from './board/Audit'
 import { DivisionView } from './board/DivisionGrid'
 import { flowOf } from './board/flow'
@@ -134,7 +133,6 @@ export function TeamPage({ pollMs = POLL_MS, entry, onPick, onDetail, returning 
   const [startOpen, setStartOpen] = useState(!!entry?.new)
   const [stopAsk, setStopAsk] = useState(false)
   const [gateAsk, setGateAsk] = useState<{ role: string; decision: GateDecision } | null>(null)
-  const [findingAsk, setFindingAsk] = useState(false)
   const [outputs, setOutputs] = useState<OutputsTarget | null>(null)
   const [retryErr, setRetryErr] = useState('')
   const [folderOpen, setFolderOpen] = useState(false)
@@ -159,7 +157,7 @@ export function TeamPage({ pollMs = POLL_MS, entry, onPick, onDetail, returning 
   const audit = useAudit(live ? `${BASE}/runs/${live.id}/audit` : null, `${live?.id}:${live?.events[live.events.length - 1]?.seq ?? 0}`)
   const [auditPick, setAuditPick] = useState<AuditPick | null>(null)
   const actors = useMemo(() => new Map((audit.trail?.entries ?? []).filter((x) => x.seq !== null).map((x) => [x.seq!, x.actor])), [audit.trail])
-  const needs = live ? live.roles.filter((l) => l.gate === 'pending').length + (live.bench?.state.pending.filter((r) => !r.expired).length ?? 0) : 0
+  const needs = live ? live.roles.filter((l) => l.gate === 'pending').length + (live.bench?.state.pending?.filter((r) => !r.expired).length ?? 0) : 0
   useEffect(() => onNeeds?.(needs), [needs, onNeeds])
   useEffect(() => () => onNeeds?.(0), [onNeeds])
   useEffect(() => setFx(NO_EFFECTS), [rp.id])
@@ -309,22 +307,16 @@ export function TeamPage({ pollMs = POLL_MS, entry, onPick, onDetail, returning 
   )
 
   const gate = useCallback(
-    async (note: string, delivery?: DeliveryPick, answers?: GateAnswers, risk?: GateRisk) => {
+    async (note: string, delivery?: DeliveryPick, answers?: GateAnswers, risk?: GateRisk, by?: string) => {
       if (!run || !gateAsk || inReplay) return // a replay shows the gate, it answers nothing
-      await api.post(paths.gate(run.id), { role: gateAsk.role, decision: gateAsk.decision, note, ...(delivery ? { delivery } : {}), ...(answers ? { answers } : {}), ...(risk ? { risk } : {}) })
+      // 退回 at the 需求冻结 gate is changing the requirement: the run ends (D4)
+      const freezing = run.freeze?.role === gateAsk.role
+      const decision = freezing && gateAsk.decision === 'revise' ? 'change' : gateAsk.decision
+      await api.post(paths.gate(run.id), { role: gateAsk.role, decision, note, ...(delivery ? { delivery } : {}), ...(answers ? { answers } : {}), ...(risk ? { risk } : {}), ...(by ? { by } : {}) })
       setGateAsk(null)
       reload()
     },
     [api, run, gateAsk, inReplay, reload],
-  )
-  const finding = useCallback(
-    async (body: FindingBody | ExtendBody) => {
-      if (!run) return
-      await api.post(paths.finding(run.id), body)
-      setFindingAsk(false)
-      reload()
-    },
-    [api, run, reload],
   )
   const benchRetry = useCallback(async () => {  // a held bench step: the person carries on from it, named in the audit
     if (!run) return
@@ -344,7 +336,6 @@ export function TeamPage({ pollMs = POLL_MS, entry, onPick, onDetail, returning 
     },
     [api, run, reload],
   )
-  const onFinding = run && run.tests.held && !projection && !inReplay && !run.imported ? () => setFindingAsk(true) : undefined
   const gateLane = gateAsk && run ? run.roles.find((l) => l.key === gateAsk.role) : undefined
   // at a writing role's gate, the documents of its stage (the 启动 gate: architecture, interfaces, design, acceptance)
   const gateDocs = gateLane && run && gateLane.writable.length > 0
@@ -435,19 +426,16 @@ export function TeamPage({ pollMs = POLL_MS, entry, onPick, onDetail, returning 
         {!board && loading && <p className="kt-loading">{tr('main.7')}</p>}
         {!projection && !inReplay && startOpen && run && <StartForm onStart={start} onCancel={() => setStartOpen(false)} />}
         {!projection && !inReplay && stopAsk && run && <StopConfirm run={run} onConfirm={stop} onCancel={() => setStopAsk(false)} />}
-        {gateAsk && run && <GateDialog key={`${gateAsk.role}-${gateAsk.decision}-${gateLane?.talk.length ?? 0}`} label={gateLane?.gate_label || gateLane?.title || gateAsk.role} who={gateLane?.title} questions={gateLane?.questions} talk={gateLane?.talk} outputs={gateDocs.length > 1 ? gateDocs : []} decision={gateAsk.decision} preset={gateAsk.decision === 'discuss' ? undefined : gateAsk.decision === 'revise' ? gateLane?.gate_revise_preset : gateLane?.gate_preset} presetRisk={gateAsk.decision === 'revise' ? gateLane?.gate_revise_risk : undefined} askRisk={!!gateLane?.gate_revise_risk} split={gateLane && gateLane.writable.length === 0 ? undefined : run.roles.filter((l) => l.key !== gateAsk.role && l.status !== 'skipped' && !(l.key in run.plan_skip)).map((l) => ({ key: l.key, title: l.title, icon: l.icon, assignment: assignmentText(l) }))} skips={gateLane && gateLane.writable.length > 0 ? Object.entries(run.plan_skip).map(([k, why]) => ({ key: k, title: run.roles.find((l) => l.key === k)?.title ?? k, why })) : undefined} overrule={gateLane?.overrule} delivery={gateLane?.delivery_gate && gateAsk.decision === 'approve' ? run.delivery : undefined} report={gateLane && gateLane.writable.length === 0 ? gateLane.summary || '' : undefined} onReport={gateLane && gateLane.writable.length === 0 ? () => openOutputs(gateLane.key) : undefined} replay={inReplay} onConfirm={gate} onCancel={() => setGateAsk(null)} />}
-        {findingAsk && run?.tests.held && !goneFinding(run.tests.held) && (
-          <FindingDialog key={run.id} run={run} onConfirm={finding} onCancel={() => setFindingAsk(false)} />
-        )}
+        {gateAsk && run && <GateDialog key={`${gateAsk.role}-${gateAsk.decision}-${gateLane?.talk.length ?? 0}`} label={gateLane?.gate_label || gateLane?.title || gateAsk.role} who={gateLane?.title} questions={gateLane?.questions} talk={gateLane?.talk} outputs={gateDocs.length > 1 ? gateDocs : []} decision={gateAsk.decision} preset={gateAsk.decision === 'discuss' ? undefined : gateAsk.decision === 'revise' ? gateLane?.gate_revise_preset : gateLane?.gate_preset} presetRisk={gateAsk.decision === 'revise' ? gateLane?.gate_revise_risk : undefined} askRisk={!!gateLane?.gate_revise_risk} split={gateLane && gateLane.writable.length === 0 ? undefined : run.roles.filter((l) => l.key !== gateAsk.role && l.status !== 'skipped' && !(l.key in run.plan_skip)).map((l) => ({ key: l.key, title: l.title, icon: l.icon, assignment: assignmentText(l) }))} skips={gateLane && gateLane.writable.length > 0 ? Object.entries(run.plan_skip).map(([k, why]) => ({ key: k, title: run.roles.find((l) => l.key === k)?.title ?? k, why })) : undefined} overrule={gateLane?.overrule} delivery={gateLane?.delivery_gate && gateAsk.decision === 'approve' ? run.delivery : undefined} report={gateLane && gateLane.writable.length === 0 ? gateLane.summary || '' : undefined} onReport={gateLane && gateLane.writable.length === 0 ? () => openOutputs(gateLane.key) : undefined} replay={inReplay} freeze={run.freeze?.role === gateAsk.role ? run.freeze : undefined} onConfirm={gate} onCancel={() => setGateAsk(null)} />}
         {board && !run && board.runs.length === 0 && <EmptyStart onStart={start} />}
         {run && lay && (
           <>
             <Kpis key={`${run.id}${inReplay ? ':replay' : ''}`} run={run} reducedMotion={reducedMotion} onRole={onRole} />
-            {run.bench && <FlowStrip run={run} onFinding={onFinding} onAgree={onFinding ? finding : undefined} onRedo={!projection && !inReplay && !run.imported ? redo : undefined} />}
+            {run.bench && <FlowStrip run={run} onRedo={!projection && !inReplay && !run.imported ? redo : undefined} />}
             {!projection && live && <DivisionView trail={audit.trail} current={run.bench ? flowOf(run).current : null} onPick={setAuditPick} />}
             {run.roles.some((l) => l.phase) && <ExpertStrip run={run} />}
             {projection && <KnowledgePanel run={run} onRole={onRole} />}
-            {projection && <BacklogPanel run={run} />}
+            {projection && <FreezePanel run={run} />}
             {!isRunActive(run.status) && run.tests.total > 0 && <SignOff run={run} onSign={sign} />}
             <div className="kt-body">
               <div className="kt-col">
@@ -459,14 +447,14 @@ export function TeamPage({ pollMs = POLL_MS, entry, onPick, onDetail, returning 
                 {projection && laneList}
               </div>
               <aside className="kt-side" aria-label={projection ? tr('main.8') : tr('main.9')}>
-                <TestWall tests={run.tests} roles={run.roles} focus={focus} onRole={onRole} flips={fx.flips} onFinding={onFinding} />
+                <TestWall tests={run.tests} roles={run.roles} focus={focus} onRole={onRole} flips={fx.flips} />
                 {run.bench && (
                   <BenchPanel
                     bench={run.ended_at && run.bench.history
                       ? benchAt(run.bench, (run.signoff?.at ?? run.ended_at) + 60) : run.bench}
                     // the panel of an ended run shows the bench as it was then; what waits at the console now under it
                     live={run.ended_at && run.bench.history && !projection && !inReplay && !run.imported
-                      ? run.bench.state.pending : undefined}
+                      ? run.bench.state.pending ?? [] : undefined}
                     onRetry={!projection && !inReplay && !run.imported && run.bench.held ? benchRetry : undefined}
                   />
                 )}
@@ -477,7 +465,7 @@ export function TeamPage({ pollMs = POLL_MS, entry, onPick, onDetail, returning 
             {!projection && (
               <>
                 {laneList}
-                <BacklogPanel run={run} />
+                <FreezePanel run={run} />
                 <KnowledgePanel run={run} onRole={onRole} />
                 {eventFeed}
               </>
@@ -533,7 +521,7 @@ function entryOf(v: View & { n: number; returning?: boolean }): BoardEntry {
  * entry. Each entry also keeps how far the page was scrolled (`ktScroll` in its state): back or forward puts the page
  * there again once the view has its content (unless the reader scrolls first). 投影 is the app's: full screen (the
  * Fullscreen API on the app, a fixed overlay where it is refused) stays on across views. */
-export default function VstatdTeamApp({ pollMs }: { pollMs?: number } = {}) {
+export default function Rb1TeamApp({ pollMs }: { pollMs?: number } = {}) {
   const [view, setView] = useState<View & { n: number; returning?: boolean }>(() => ({ ...parseView(window.location.search), n: 0 }))
   const [projection, setProjection] = useState(false)
   const [needs, setNeeds] = useState(0)

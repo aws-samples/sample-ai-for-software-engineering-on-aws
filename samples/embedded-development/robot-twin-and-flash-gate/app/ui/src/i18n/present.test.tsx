@@ -13,8 +13,8 @@ vi.hoisted(() => {
 })
 
 import { apiCalls, setApiRoutes } from '../test/stubs/app-sdk'
-import { clone, vstatdBoard } from '../test/fixtures'
-import VstatdTeamApp from '../main'
+import { clone, robotBoard } from '../test/fixtures'
+import Rb1TeamApp from '../main'
 import { PRESENT_KEY, presentation } from './index'
 import { doingText, optionText, person, questionText } from './events'
 
@@ -23,9 +23,9 @@ const API = '/api/apps/rb1-team'
 describe('presentation mode', () => {
   test('it is on from this browser, and every request asks for the people as their role', async () => {
     expect(presentation()).toBe(true)
-    const b = vstatdBoard('bench')
+    const b = robotBoard('flash')
     setApiRoutes({ [`GET ${API}/board*`]: () => clone(b) })
-    render(<VstatdTeamApp pollMs={60_000} />)
+    render(<Rb1TeamApp pollMs={60_000} />)
     const sw = await screen.findByTestId('kt-present')
     expect(sw).toHaveAttribute('aria-pressed', 'true')
     expect(sw).toHaveTextContent('Presentation mode')
@@ -40,18 +40,18 @@ describe('presentation mode', () => {
     expect(person('Kiro Crew 看板（Release owner，rb1-team）')).toBe('Kiro Crew board (Release owner, rb1-team)')
     expect(person('Release owner（在 Kiro 会话里让 Kiro 代点）')).toBe('Release owner (asked Kiro to click it in a Kiro session)')
     expect(doingText({ doing: '修 build、unit', doing_msg: { code: 'label.fix', params: { items: ['build', 'unit'] } } })).toBe('fix build, unit')
-    expect(questionText({ q: 'F-007 分诊建议…', q_msg: { code: 'triage.q.justify', params: { id: 'F-007', label: 'fix', where: 'src/a.cpp' } } }))
-      .toBe('F-007: triage proposes to explain it as a false positive or harmless, not fix it (the backlog says fix): src/a.cpp')
-    expect(optionText({ text: '同意延后', msg: { code: 'triage.opt.defer', params: null } })).toBe('Agree to defer it')
+    // a gate question with no code of the app's is said in the role's own words
+    expect(questionText({ q: 'AC-8 先定吗？', q_msg: null })).toBe('AC-8 先定吗？')
+    expect(optionText({ text: '先定', msg: null })).toBe('先定')
   })
 
   test('the board in English: a lane sent back says what for in English', async () => {
-    const b = vstatdBoard('bench')
-    const lane = b.run!.roles.find((l) => l.key === 'dev-fix')!
+    const b = robotBoard('flash')
+    const lane = b.run!.roles.find((l) => l.key === 'developer')!
     Object.assign(lane, { doing: '修 F-032', doing_msg: { code: 'label.fix', params: { items: ['F-032'] } } })
     setApiRoutes({ [`GET ${API}/board*`]: () => clone(b) })
-    render(<VstatdTeamApp pollMs={60_000} />)
-    const card = (await screen.findAllByTestId('kt-lane')).find((l) => l.dataset.role === 'dev-fix')!
+    render(<Rb1TeamApp pollMs={60_000} />)
+    const card = (await screen.findAllByTestId('kt-lane')).find((l) => l.dataset.role === 'developer')!
     expect(within(card).getByText('fix F-032')).toBeInTheDocument()
   })
 })

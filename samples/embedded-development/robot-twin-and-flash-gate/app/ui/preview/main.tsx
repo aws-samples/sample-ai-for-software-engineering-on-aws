@@ -3,11 +3,11 @@
  * against the stubbed SDK (src/test/stubs, the same ones vitest uses) and the fixtures of
  * src/test/fixtures.ts. Built by `npm run preview:build` into preview-dist/index.html (one file).
  *
- *   ?fixture=vstatd|vstatd-triage|vstatd-release                     the rb1 team: at the bench (the default), at its triage gate, at sign-off
+ *   ?fixture=robot|robot-freeze|robot-done                         the rb1 team: a flash at the console (the default), at its 需求冻结 gate, after the rerun
  *   ?fixture=empty                                                   no runs: the work item, the flow, 准备情况 (GET /readiness), 知识库 (GET /knowledge), 需求清单 (GET /backlog) and 组队预览 (GET /team)
  *   ?fixture=running|finished|started|trouble|failed|multi           the snapshot the stub serves (the web team of the tests)
- *   ?view=score        the 评分卡, from the run of vstatd-release
- *   ?view=item&run=<id>  交付详情 (GET /runs/<id>/flow) of the run of vstatd-release
+ *   ?view=score        the 评分卡, from the run of robot-done
+ *   ?view=item&run=<id>  交付详情 (GET /runs/<id>/flow) of the run of robot-done
  *   ?lang=zh|en        the board's language (what 中文 / English in the app bar keeps)
  *   (every run's 审计记录 is GET /runs/<id>/audit of that run; the home page's bench actions GET /audit/bench)
  *   ?simulate=1        play scenario() forward, one snapshot every 3.2 s (?stepMs=…); ?step=n freezes it
@@ -20,7 +20,7 @@ import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from '../src/main'
 import { apiError, setApiRoutes } from '../src/test/stubs/app-sdk'
-import { FIXTURES, asRun, auditOf, benchAuditOf, backlogOf, clone, knowledgeOf, knowledgeTextOf, multiRunBoard, readinessOf, scenario, scorecardOf, shiftTimes, startedBoard, flowOf, teamOf, vstatdBoard, type FixtureName } from '../src/test/fixtures'
+import { FIXTURES, asRun, auditOf, benchAuditOf, backlogOf, clone, knowledgeOf, knowledgeTextOf, multiRunBoard, readinessOf, scenario, scorecardOf, shiftTimes, startedBoard, flowOf, teamOf, robotBoard, type FixtureName } from '../src/test/fixtures'
 import type { Board, RunDetail, TeamEvent } from '../src/types'
 import realRun from '../src/test/fixtures/replay-im.json'
 import { replayAt, replaySpan } from '../src/board/timeline'
@@ -29,7 +29,7 @@ import { LangSwitch } from '../src/AppBar'
 
 const q = new URLSearchParams(location.search)
 const gate = q.get('fixture') === 'gate'
-const fixture = (q.get('fixture') && q.get('fixture')! in FIXTURES ? q.get('fixture') : 'vstatd') as FixtureName
+const fixture = (q.get('fixture') && q.get('fixture')! in FIXTURES ? q.get('fixture') : 'robot') as FixtureName
 
 /** The real IM run at the moment its 安全 gate waited for the person. */
 function gateBoard(): Board {
@@ -68,7 +68,7 @@ function snapshot(run: string | null): Board {
 
 setApiRoutes({
   'GET /api/apps/rb1-team/board*': (_body, path) => snapshot(new URL(path, location.origin).searchParams.get('run')),
-  'GET /api/apps/rb1-team/scorecard': () => scorecardOf(vstatdBoard('release')),
+  'GET /api/apps/rb1-team/scorecard': () => scorecardOf(robotBoard('done')),
   'GET /api/apps/rb1-team/readiness': () => readinessOf(Date.now() / 1000),
   'POST /api/apps/rb1-team/readiness/doctor': () => readinessOf(Date.now() / 1000),
   'GET /api/apps/rb1-team/knowledge': () => knowledgeOf(),

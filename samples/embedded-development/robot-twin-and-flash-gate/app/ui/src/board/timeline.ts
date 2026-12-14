@@ -225,12 +225,12 @@ export function replayAt(run: RunDetail, events: TeamEvent[], t: number): RunDet
   }
 }
 
-// the app's step on the bench that each of its bench events starts (team.py's bench steps)
+// the robot step each of the app's bench events starts (team.py's robot steps, D4 steps 11–15)
 const BENCH_STEP: Record<string, NonNullable<NonNullable<RunDetail['bench']>['step']>> = {
-  'bench.go': 'doctor', 'bench.deploy': 'deploy', 'bench.replay': 'replay', 'bench.replayed': 'after', 'bench.rerun': 'rerun', 'run.done_ok': 'done',
+  'bench.go': 'plan', 'bench.plan': 'flash', 'bench.flashed': 'move', 'bench.rerun': 'rerun', 'run.done_ok': 'done',
 }
 
-/** The app's step on the bench after the events seen so far: none before it went to the bench. */
+/** The app's robot step after the events seen so far: none before the flash plan. */
 export function benchStepAt(seen: TeamEvent[]): NonNullable<RunDetail['bench']>['step'] {
   let step: NonNullable<RunDetail['bench']>['step'] = null
   for (const e of seen) if (e.code && e.code in BENCH_STEP && (e.code !== 'run.done_ok' || step)) step = BENCH_STEP[e.code]
@@ -239,30 +239,17 @@ export function benchStepAt(seen: TeamEvent[]): NonNullable<RunDetail['bench']>[
 
 const epoch = (x: unknown) => { const n = Date.parse(String(x ?? '')); return Number.isFinite(n) ? n / 1000 : null }
 
-/** The bench as it stood at *t*: from the run's own part of the action record (BenchView.history), not the bench
- * as it is now. Without a history (an older reply) the bench is shown as it is. */
+/** The robot as it stood at *t*: the run's own part of the action record (BenchView.history) up to then, its requests
+ * that had no decision yet as pending. Without a history the bench is shown as it is. */
 export function benchAt(bench: NonNullable<RunDetail['bench']>, t: number): NonNullable<RunDetail['bench']> {
   if (!bench.history) return bench
   const seen = bench.history.filter((r) => (epoch(r.at) ?? Infinity) <= t)
-  const last = (event: string) => [...seen].reverse().find((r) => r.event === event)
-  const target = last('target')
-  const supply = last('supply')
   const decided = new Set(seen.filter((r) => r.event === 'decision').map((r) => String(r.id)))
   const pending = seen.filter((r) => r.event === 'request' && !decided.has(String(r.id))).map((r) => ({
-    id: String(r.id), action: String(r.action ?? ''), digest: String(r.digest ?? ''), detail: String(r.detail ?? ''),
-    requested_at: String(r.at ?? ''), requested_by: String(r.requested_by ?? ''), expired: false,
+    id: String(r.id), action: String(r.action ?? ''), tier: String(r.tier ?? ''), what: '', digest: String(r.digest ?? ''),
+    requested_at: String(r.at ?? ''), requested_by: String(r.requested_by ?? ''), timeout_s: Number(r.timeout_s ?? 0),
+    left_s: 0, expired: false, detail: null, command: '',
   }))
-  return {
-    ...bench,
-    // what the record does not say at t (nothing before it) is not shown, not filled in from the bench as it is now
-    replay: { target: !!target, supply: !!supply },
-    state: {
-      ...bench.state,
-      target: target ? { state: target.state, why: target.why } : { state: '', why: '' },
-      supply: supply ? { voltage_v: supply.voltage_v, kl15: supply.kl15, set_by: supply.by } : null,
-      pending,
-      actions: seen,
-    },
-  }
+  return { ...bench, state: { ...bench.state, pending, actions: seen } }
 }
 

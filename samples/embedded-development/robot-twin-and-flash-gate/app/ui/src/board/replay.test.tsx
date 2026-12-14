@@ -26,38 +26,31 @@ describe('回放：一次跑完的运行按记录重放', () => {
     const ev = (dt: number, kind: string, code: string, data: unknown = null) => ({ seq: dt, at: s + dt, kind, role: null, text: code, from: null, to: null, data, code, params: {} }) as unknown as TeamEvent
     run.tests.cases = [{ ...run.tests.cases[0], id: 'build', status: 'pass', verdict: 'PASS' }]
     run.bench = { step: 'done', running: null, held: null, history: [], state: { supply: null } } as unknown as RunDetail['bench']
-    const events = [ev(1, 'tests', 'tests.score', { passed: 0, total: 1, cases: [['build', 'fail']] }), ev(2, 'bench', 'bench.go'), ev(3, 'bench', 'bench.replay'), ev(4, 'run', 'run.done_ok')]
+    const events = [ev(1, 'tests', 'tests.score', { passed: 0, total: 1, cases: [['build', 'fail']] }), ev(2, 'bench', 'bench.go'), ev(3, 'bench', 'bench.plan'), ev(4, 'run', 'run.done_ok')]
     const r1 = replayAt(run, events, s + 1.5)
     expect(r1.tests.cases[0]).toMatchObject({ status: 'fail', verdict: 'FAIL' })
     expect(r1.bench?.step).toBeNull()
-    expect(replayAt(run, events, s + 3.5).bench?.step).toBe('replay')
+    expect(replayAt(run, events, s + 2.5).bench?.step).toBe('plan')
+    expect(replayAt(run, events, s + 3.5).bench?.step).toBe('flash')
     expect(replayAt(run, events, s + 4.5).bench?.step).toBe('done')
   })
 
-  test('the bench at a moment of the replay is what the record said then; what it did not say is not shown', async () => {
+  test('the robot at a moment of the replay is what the record said then: its requests then were pending, not now', async () => {
     const { benchAt } = await import('./timeline')
     const at = (s: string) => Date.parse(s) / 1000
-    const bench = { step: 'done', running: null, held: null, doctor: null, run_dir: null, artifact: null, console: null,
-      state: { target: { state: 'off', why: 'now' }, supply: { voltage_v: 0, kl15: 'off', set_by: '' }, pending: [], actions: [] },
+    const bench = { step: 'done', running: null, held: null, plan: null, flash: null, move: null, actions: [], console: 'console.py', board_decides: false,
+      state: { present: true, dir: '~/.rb1-bench', target: { state: 'off', why: 'now' }, robot: {}, pending: [], actions: [] },
       history: [
-        { at: '2026-11-03T02:15:21Z', event: 'target', state: 'known', why: 'done: replay (an earlier run)' },
-        { at: '2026-11-03T01:40:17Z', event: 'supply', voltage_v: 13.5, kl15: 'on', by: 'Release owner' },
-        { at: '2026-11-03T10:01:29Z', event: 'request', id: 'q1', action: 'deploy', digest: 'abc', detail: 'vstatd' },
-        { at: '2026-11-03T10:03:12Z', event: 'target', state: 'busy', why: 'deploy in progress' },
+        { at: '2026-12-14T10:01:29Z', event: 'request', id: 'q1', action: 'flash', digest: 'abc', requested_by: 'rb1-team r1' },
+        { at: '2026-12-14T10:03:12Z', event: 'decision', id: 'q1', verdict: 'approved', action: 'flash', digest: 'abc', by: 'alice' },
       ] } as unknown as NonNullable<RunDetail['bench']>
-    const deploy = benchAt(bench, at('2026-11-03T10:02:00Z'))  // waiting at the console: the bench as it was before the run
-    expect(deploy.state.target).toEqual({ state: 'known', why: 'done: replay (an earlier run)' })
-    expect(deploy.state.supply).toMatchObject({ voltage_v: 13.5, kl15: 'on' })
-    expect(deploy.state.pending.map((p) => p.id)).toEqual(['q1'])
-    expect(benchAt(bench, at('2026-11-03T10:03:13Z')).state.target.state).toBe('busy')
-    const before = benchAt(bench, at('2026-11-03T00:00:00Z'))  // nothing recorded yet: not the bench as it is now
-    expect(before.replay).toEqual({ target: false, supply: false })
-    expect(before.state.target.state).not.toBe('off')
+    expect(benchAt(bench, at('2026-12-14T10:02:00Z')).state.pending?.map((p) => p.id)).toEqual(['q1'])
+    expect(benchAt(bench, at('2026-12-14T10:04:00Z')).state.pending).toEqual([])
     const { BenchPanel } = await import('./Bench')
-    render(<BenchPanel bench={{ ...before, doctor: null } as NonNullable<RunDetail['bench']>} />)
+    render(<BenchPanel bench={benchAt(bench, at('2026-12-14T10:02:00Z'))} />)
     const panel = screen.getByTestId('kt-bench')
-    expect(panel).toHaveTextContent('回放中，台架状态不显示')
-    expect(panel).not.toHaveTextContent('没开机')
+    expect(panel).toHaveTextContent('q1')
+    expect(within(panel).queryByRole('button', { name: '批准' })).toBeNull()
   })
 
   test('tests first shows the new tests failing; after the bench, the checks that ran with what the rerun says of them', () => {

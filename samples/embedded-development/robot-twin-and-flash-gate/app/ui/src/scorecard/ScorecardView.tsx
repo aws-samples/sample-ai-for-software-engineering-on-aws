@@ -67,17 +67,19 @@ function RunRow({ r, onDetail }: { r: ScoreRun; onDetail?: (rid: string) => void
         <div className="kt-dim">{r.id} · {runMeta(r.status).label}{r.signed ? tr('scorecard.ScorecardView.3') : ''}</div>
         {onDetail && <button type="button" className="kt-btn sc-detail" onClick={() => onDetail(r.id)} aria-label={tr('scorecard.ScorecardView.4', { p0: r.title || r.id })}>{tr('scorecard.ScorecardView.5')}</button>}
       </td>
-      <td>{r.findings ? `${r.findings.fixed} / ${r.findings.justified} / ${r.findings.deferred}` : EMPTY}</td>
-      <td title={r.overturned ? tr('scorecard.ScorecardView.6', { p0: r.overturned.by_person.join(tr('common.sep')) || tr('common.none'), p1: r.overturned.by_reviewer.join(tr('common.sep')) || tr('common.none') }) : undefined}>
-        {r.overturned ? (r.overturned.ids.length ? tr('scorecard.ScorecardView.7', { p0: r.overturned.ids.length, p1: r.overturned.ids.join(tr('common.sep')) }) : '0') : EMPTY}
-      </td>
-      <td>{span(r.times.triage_s)}</td>
-      <td>{span(r.times.first_pass_s)}</td>
+      <td>{r.candidates ? `${r.candidates.passed} / ${r.candidates.tried}` : EMPTY}</td>
+      <td>{span(r.times.freeze_s)}</td>
+      <td>{span(r.times.first_twin_pass_s)}</td>
       <td>{span(r.times.signoff_s)}</td>
       <td>{n(r.build_rounds)}</td>
       <td>{caughtText(r.caught)}</td>
-      <td>{r.logdiff ? tr('scorecard.ScorecardView.8', { p0: r.logdiff.differences, p1: r.logdiff.unexplained }) : EMPTY}</td>
+      <td>{caughtText(r.blocked)}</td>
+      <td>{r.bench ? `${r.bench.confirmed} / ${r.bench.reverted}` : EMPTY}</td>
+      <td>{r.refused_for ? `${r.refused_for.signature} / ${r.refused_for.digest} / ${r.refused_for.sequence}` : EMPTY}</td>
       <td>{r.bench ? `${r.bench.approved} / ${r.bench.refused} / ${r.bench.reconciled}` : EMPTY}</td>
+      <td>{r.tiers ? Object.entries(r.tiers).map(([k, v]) => `${k} ${v}`).join(tr('scorecard.ScorecardView.2')) : EMPTY}</td>
+      <td>{r.twin ? `${r.twin.version}` : EMPTY}</td>
+      <td>{n(r.not_predicted)}</td>
       <td>{r.rerun_differs ? (r.rerun_differs.length ? r.rerun_differs.join(tr('scorecard.ScorecardView.2')) : '0') : EMPTY}</td>
       <td data-testid="sc-commits"
         title={r.commit_sizes
@@ -131,15 +133,16 @@ export function ScorecardView({ pollMs = SCORE_POLL_MS, onDetail }: { pollMs?: n
       {t && (
         <>
           <div className="cto-cards">
-            <Card label={tr('scorecard.ScorecardView.16')} value={t.findings ? `${t.findings.fixed} / ${t.findings.justified} / ${t.findings.deferred}` : EMPTY} empty={isEmpty(t.findings)} />
-            <Card label={tr('scorecard.ScorecardView.17')} value={n(t.overturned)} empty={isEmpty(t.overturned)} />
+            <Card label={tr('scorecard.Robot.candidates')} value={t.candidates ? `${t.candidates.passed} / ${t.candidates.tried}` : EMPTY} empty={isEmpty(t.candidates)} />
             <Card label={tr('scorecard.ScorecardView.18')} value={n(t.build_rounds)} empty={isEmpty(t.build_rounds)} />
-            <Card label={tr('scorecard.ScorecardView.19')} value={n(t.logdiff?.differences)} of={t.logdiff ? tr('scorecard.ScorecardView.20', { p0: t.logdiff.unexplained }) : undefined} empty={isEmpty(t.logdiff)} />
+            <Card label={tr('scorecard.Robot.trials')} value={t.bench ? `${t.bench.confirmed} / ${t.bench.reverted}` : EMPTY} empty={isEmpty(t.bench)} />
+            <Card label={tr('scorecard.Robot.refusedFor')} value={t.refused_for ? `${t.refused_for.signature} / ${t.refused_for.digest} / ${t.refused_for.sequence}` : EMPTY} empty={isEmpty(t.refused_for)} />
             <Card label={tr('scorecard.ScorecardView.21')} value={t.bench ? `${t.bench.approved} / ${t.bench.refused} / ${t.bench.reconciled}` : EMPTY} empty={isEmpty(t.bench)} />
             <Card label={tr('scorecard.ScorecardView.22')} value={n(t.rerun_differs)} empty={isEmpty(t.rerun_differs)} />
+            <Card label={tr('scorecard.Robot.hours')} value={EMPTY} empty />
             {t.tool_calls && (
               <Card label={tr('scorecard.ScorecardView.46')}
-                value={[t.tool_calls['read-only'], t.tool_calls['controlled-write'], t.tool_calls.physical].join(' / ')}
+                value={Object.entries(t.tool_calls).filter(([k]) => k !== 'refused').map(([k, v]) => `${k} ${v}`).join(' / ')}
                 of={tr('scorecard.ScorecardView.47', { p0: t.tool_calls.refused })} empty={false} />
             )}
           </div>
@@ -159,8 +162,9 @@ export function ScorecardView({ pollMs = SCORE_POLL_MS, onDetail }: { pollMs?: n
                 <table className="sc-table">
                   <thead>
                     <tr>
-                      <th>{tr('scorecard.ScorecardView.28')}</th><th>{tr('scorecard.ScorecardView.29')}</th><th>{tr('scorecard.ScorecardView.17')}</th><th>{tr('scorecard.ScorecardView.30')}</th><th>{tr('scorecard.ScorecardView.31')}</th><th>{tr('scorecard.ScorecardView.32')}</th>
-                      <th>{tr('scorecard.ScorecardView.18')}</th><th>{tr('scorecard.ScorecardView.33')}</th><th>{tr('scorecard.ScorecardView.19')}</th><th>{tr('scorecard.ScorecardView.34')}</th><th>{tr('scorecard.ScorecardView.35')}</th>
+                      <th>{tr('scorecard.ScorecardView.28')}</th><th>{tr('scorecard.Robot.candidates')}</th><th>{tr('scorecard.Robot.freeze')}</th><th>{tr('scorecard.Robot.firstTwin')}</th><th>{tr('scorecard.ScorecardView.32')}</th>
+                      <th>{tr('scorecard.ScorecardView.18')}</th><th>{tr('scorecard.ScorecardView.33')}</th><th>{tr('scorecard.Robot.blocked')}</th><th>{tr('scorecard.Robot.trials')}</th><th>{tr('scorecard.Robot.refusedFor')}</th><th>{tr('scorecard.ScorecardView.34')}</th>
+                      <th>{tr('scorecard.Robot.tiers')}</th><th>{tr('scorecard.Robot.twin')}</th><th>{tr('scorecard.Robot.notPredicted')}</th><th>{tr('scorecard.ScorecardView.35')}</th>
                       <th>{tr('scorecard.ScorecardView.commits')}</th>
                     </tr>
                   </thead>
@@ -174,14 +178,15 @@ export function ScorecardView({ pollMs = SCORE_POLL_MS, onDetail }: { pollMs?: n
       <details className="sc-notes">
         <summary>{tr('scorecard.ScorecardView.37')}</summary>
         <ul>
-          <li>{tr('scorecard.ScorecardView.38')}</li>
-          <li>{tr('scorecard.ScorecardView.39')}</li>
-          <li>{tr('scorecard.ScorecardView.40')}</li>
-          <li>{tr('scorecard.ScorecardView.41')}</li>
-          <li>{tr('scorecard.ScorecardView.42')}</li>
-          <li>{tr('scorecard.ScorecardView.43')}</li>
-          <li>{tr('scorecard.ScorecardView.44')}</li>
-          <li>{tr('scorecard.ScorecardView.45')}</li>
+          <li>{tr('scorecard.Robot.note.hours')}</li>
+          <li>{tr('scorecard.Robot.note.candidates')}</li>
+          <li>{tr('scorecard.Robot.note.times')}</li>
+          <li>{tr('scorecard.Robot.note.caught')}</li>
+          <li>{tr('scorecard.Robot.note.twin')}</li>
+          <li>{tr('scorecard.Robot.note.trials')}</li>
+          <li>{tr('scorecard.Robot.note.refused')}</li>
+          <li>{tr('scorecard.Robot.note.tiers')}</li>
+          <li>{tr('scorecard.Robot.note.notPredicted')}</li>
           <li>{tr('scorecard.ScorecardView.commitsNote')}</li>
         </ul>
       </details>

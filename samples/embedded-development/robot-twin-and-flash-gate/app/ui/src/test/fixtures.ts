@@ -9,16 +9,15 @@
  *   round, 12/12, the handoffs to the reviewer, the review, done); finishedBoard is its last step;
  * - startedBoard (just started), troubleBoard (stalled, awaiting approval, queued), failedBoard
  *   (frontend failed after two fix rounds), emptyBoard (no runs), multiRunBoard (three runs);
- * - vstatdBoard: the rb1 team (team-rb1.json) at its triage gate (questions with citations), held at the bench
- *   (the check wall green, a deploy waiting at the operator console), or ended with the release check (the
- *   independent rerun, a check that differed, the evidence page);
- * - readinessOf: GET /readiness on a Mac with the build image but no bench yet;
+ * - robotBoard: the rb1 team (team-rb1.json) at its 需求冻结 gate, with a flash waiting at the operator console
+ *   (the check wall green, the plan signed with the bench's test key), or ended after the rerun (held: no evidence page);
+ * - readinessOf: GET /readiness on a Mac with the build image but no twin image or bench state yet;
  * - knowledgeOf, knowledgeTextOf: GET /knowledge and /knowledge/file; backlogOf: GET /backlog; teamOf: GET /team;
- *   flowOf: GET /runs/<id>/flow (交付详情) of the vstatd run that ended with the release check;
- * - auditOf: GET /runs/<id>/audit of that run; benchAuditOf: GET /audit/bench (a baseline replay approved on the board).
+ *   flowOf: GET /runs/<id>/flow (交付详情) of the rb1 run that ended after the rerun;
+ * - auditOf: GET /runs/<id>/audit of that run; benchAuditOf: GET /audit/bench (a flash no run made, approved at the console).
  */
 import raw from './fixtures/board-running.json'
-import type { AuditActor, AuditEntry, AuditTrail, BacklogIndex, BacklogRow, BacklogView, Board, EventData, FileChange, KnowledgeDoc, KnowledgeIndex, KnowledgeText, Lane, Readiness, RunDetail, ScoreRun, Scorecard, TeamEvent, TeamPreview, RunFlow, FlowResult, FlowSegment, Msg, MsgParams, TeamEventKind, TestCase, TriageRow } from '../types'
+import type { AuditActor, AuditEntry, AuditTrail, BacklogIndex, Board, EventData, FileChange, KnowledgeDoc, KnowledgeIndex, KnowledgeText, Lane, Readiness, RunDetail, ScoreRun, Scorecard, TeamEvent, TeamPreview, RunFlow, FlowResult, FlowSegment, Msg, MsgParams, TeamEventKind, TestCase } from '../types'
 
 export const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T
 
@@ -532,112 +531,47 @@ export function aidlcBoard(gatePending = false): Board {
 }
 
 /** The backlog (findings-backlog.md) as GET /backlog and the board carry it. */
-const BACKLOG: BacklogRow[] = ([
-  ["F-001", "cppcheck", "nullPointerRedundantCheck", "src/gateway_client.cpp › GatewayClient::read_records", "Either the condition 'buf==nullptr' is redundant or there is possible null pointer dereference: buf.", "fix"],
-  ["F-002", "clang-tidy", "bugprone-unused-return-value", "src/gateway_client.cpp › GatewayClient::connect", "the value returned by this function should not be disregarded; neglecting it may lead to errors (`fcntl`)", "fix"],
-  ["F-003", "cppcheck", "resourceLeak", "src/gateway_client.cpp › GatewayClient::connect", "Resource leak: fd", "fix"],
-  ["F-004", "clang-tidy", "bugprone-narrowing-conversions", "src/frame_decoder.cpp › parse_record", "narrowing conversion from 'unsigned long' to signed type 'int' is implementation-defined", "fix"],
-  ["F-005", "cppcheck", "uninitMemberVar", "src/frame_decoder.cpp › FrameDecoder::FrameDecoder", "Member variable 'FrameDecoder::last_error_' is not initialized in the constructor.", "fix"],
-  ["F-006", "clang-tidy", "bugprone-signed-char-misuse", "src/frame_decoder.cpp › hex_nibble", "'signed char' to 'int' conversion; consider casting to 'unsigned char' first.", "fix"],
-  ["F-007", "clang-tidy", "bugprone-implicit-widening-of-multiplication-result", "src/frame_decoder.cpp › scale_unsigned", "performing an implicit widening conversion to type 'std::uint64_t' (aka 'unsigned long') of a multiplication performed in type 'std::uint32_t' (aka 'unsigned int')", "fix"],
-  ["F-008", "cppcheck", "knownConditionTrueFalse", "src/supervisor.cpp › Supervisor::check", "Condition 'entry.supervised' is always true", "fix"],
-  ["F-009", "cppcheck", "variableScope", "src/supervisor.cpp › Supervisor::check", "The scope of the variable 'now' can be reduced.", "later"],
-  ["F-010", "clang-tidy", "cppcoreguidelines-init-variables", "src/signal_table.cpp › SignalTable::update", "variable 'status' is not initialized", "fix"],
-  ["F-011", "cppcheck", "arrayIndexOutOfBoundsCond", "src/signal_table.cpp › SignalTable::find", "Either the condition 'i>24' is redundant or the array 'entries_[24]' is accessed at index 24, which is out of bounds.", "fix"],
-  ["F-012", "clang-tidy", "performance-unnecessary-value-param", "src/signal_table.cpp › SignalTable::update", "the parameter 'path' is copied for each invocation but only used as a const reference; consider making it a const reference", "fix"],
-  ["F-013", "cppcheck", "passedByValue", "src/ipc_server.cpp › IpcServer::broadcast", "Function parameter 'line' should be passed by const reference.", "fix"],
-  ["F-014", "cppcheck", "resourceLeak", "src/ipc_server.cpp › IpcServer::open_listener", "Resource leak: listen_fd", "fix"],
-  ["F-015", "clang-tidy", "bugprone-unused-return-value", "src/ipc_server.cpp › IpcServer::accept_client", "the value returned by this function should not be disregarded; neglecting it may lead to errors (`fcntl`)", "fix"],
-  ["F-016", "clang-tidy", "bugprone-unchecked-optional-access", "src/client_session.cpp › ClientSession::handle_sub", "unchecked access to optional value", "fix"],
-  ["F-017", "cppcheck", "containerOutOfBounds", "src/client_session.cpp › ClientSession::parse_line", "Either the condition 'words.size()==1' is redundant or words size can be 1. Expression 'words[1]' cause access out of bounds.", "fix"],
-  ["F-018", "clang-tidy", "cert-err34-c", "src/client_session.cpp › parse_interval", "'atoi' used to convert a string to an integer value, but function will not report conversion errors; consider using 'strtol' instead", "fix"],
-  ["F-019", "cppcheck", "uselessCallsSubstr", "src/client_session.cpp › ClientSession::parse_line", "Ineffective call of function 'substr' because it returns a copy of the object. Use operator= instead.", "later"],
-  ["F-020", "clang-tidy", "performance-inefficient-string-concatenation", "src/log_writer.cpp › LogWriter::format", "string concatenation results in allocation of unnecessary temporary strings; consider using 'operator+=' or 'string::append()' instead", "later"],
-  ["F-021", "clang-tidy", "cppcoreguidelines-pro-type-member-init", "src/client_session.h › ClientSession::ClientSession", "constructor does not initialize these fields: lines_", "fix"],
-  ["F-022", "cppcheck", "shadowVariable", "src/service.cpp › Service::run", "Local variable 'status' shadows outer variable", "later"],
-  ["F-023", "clang-tidy", "bugprone-branch-clone", "src/service.cpp › Service::run", "repeated branch body in conditional chain", "fix"],
-  ["F-024", "cppcheck", "duplicateCondition", "src/service.cpp › Service::run", "The if condition is the same as the previous if condition", "later"],
-  ["F-025", "clang-tidy", "bugprone-empty-catch", "src/service.cpp › Service::run", "empty catch statements hide issues; to handle exceptions appropriately, consider re-throwing, handling, or avoiding catch altogether", "fix"],
-  ["F-026", "cppcheck", "unreadVariable", "src/service.cpp › Service::run", "Variable 'loops' is assigned a value that is never used.", "later"],
-  ["F-027", "clang-tidy", "cppcoreguidelines-pro-type-member-init", "src/config.cpp › Config::Config", "constructor does not initialize these fields: grace_ms_", "fix"],
-  ["F-028", "clang-tidy", "bugprone-unused-return-value", "src/main.cpp › main", "the value returned by this function should not be disregarded; neglecting it may lead to errors (`sd_notify`)", "fix"],
-  ["F-029", "cppcheck", "missingOverride", "src/log_writer.h › JournalSink::write", "The function 'write' overrides a function in a base class but is not marked with a 'override' specifier.", "later"],
-  ["F-030", "clang-tidy", "bugprone-easily-swappable-parameters", "src/supervisor.cpp › Supervisor::Supervisor", "2 adjacent parameters of 'Supervisor' of similar type ('std::chrono::milliseconds') are easily swapped by mistake", "later"],
-] as const).map(([id, tool, check, location, message, label]) => ({ id, tool, check, location, message, label }))
+const WORK_ITEM = 'REQ-RB1-007：在执行器保护里加一个恢复限制。额定冲量以内的推不倒，推后行程、轮速、力矩和稳定时间都在验收条件以内；摔倒停机不变，镜像仍在 TR §3.1 的限额以内。'
 
-const WORK_ITEM = '修复 vstatd 静态分析待办里标为 fix 的发现，并把信号表的处理从 750 行的 Service::run() 里拆出去。行为不变：在录制的行驶数据上，信号、值、超时和错误都和原来一样；目标上的内存不超过限额。'
-
-/** GET /backlog: the work item and the backlog. */
+/** GET /backlog: the work item; this scenario has no findings backlog. */
 export function backlogOf(): BacklogIndex {
-  return { work_item: WORK_ITEM, rows: clone(BACKLOG), next_id: 'F-031', error: '' }
+  return { work_item: WORK_ITEM, rows: [], next_id: '', error: '' }
 }
 
-/** The board's 需求清单: the triage proposed at its gate (*approved* false), or approved with the latest static and trace results. */
-function backlogView(approved: boolean): BacklogView {
-  const special: Record<string, Partial<TriageRow>> = {
-    'F-008': { decision: 'justify', cites: ['[VSTATD-IF p.7 §4.2]'], evidence: null, behaviour: null },
-    'F-021': { decision: 'defer', evidence: null, behaviour: null },
-    'F-018': { evidence: 'unit-test', behaviour: true, cites: ['[VSTATD-IF p.8 §5.2]'], facts: ['IPC-REQUESTS'] },
-    'F-016': { evidence: 'unit-test' },
-  }
-  const answers: Record<string, string> = { 'F-008': 'A 同意说明（评审还会复核引用）', 'F-021': 'A 同意延后', 'F-031': 'A 同意加入本批' }
-  const fix = BACKLOG.filter((r) => r.label === 'fix').map((r) => r.id)
-  const findings: TriageRow[] = [...fix, 'F-031'].map((id, i) => {
-    const f: TriageRow = { id, decision: 'fix', added: id === 'F-031', cites: [], facts: [], evidence: id === 'F-031' ? 'build' : 'static-analysis', behaviour: false,
-      answer: null, static: null, trace: null, ...special[id] }
-    if (!approved) return f
-    const traced = f.decision === 'fix' || f.decision === 'justify'
-    return { ...f, answer: answers[id] ?? null,
-      static: f.added ? 'added under TR §4.4 (found by 工作项：拆分 Service::run())' : f.decision === 'fix' ? 'gone' : 'reported',
-      trace: traced && f.decision === 'fix' ? [`${(0x3a1f00 + i * 7919).toString(16)}c0de${i % 10}`.slice(0, 12)] : [] }
-  })
-  return { rows: clone(BACKLOG), next_id: 'F-031', triage: { state: approved ? 'approved' : 'proposed', approved: approved ? { by: '李工', at: '2026-11-02T09:12:00Z' } : null, findings } }
-}
+type Stage = 'freeze' | 'flash' | 'done'
 
-/** The vstatd run's event log up to *stage*: triage to its gate, then the build and checks, then the bench and the release check. */
-function vstatdEvents(id: string, title: string, t: number, stage: 'triage' | 'bench' | 'release'): TeamEvent[] {
-  // each with the code and params the backend gives it (messages.py), so that the English board says it too
+/** The rb1 run's event log up to *stage*: the review to the freeze gate; then the design, the checks and the twin to
+ * the flash waiting at the console; then the flash, the test move and the rerun. */
+function robotEvents(title: string, t: number, stage: Stage): TeamEvent[] {
   type Row = [number, TeamEventKind, string | null, string, string | null, string | null, EventData | null, Msg | null]
   const ev = (dt: number, kind: TeamEventKind, role: string | null, text: string, from: string | null = null, to: string | null = null, data: EventData | null = null, msg: Msg | null = null): Row =>
     [dt, kind, role, text, from, to, data, msg]
   const m = (code: string, params: MsgParams | null = null): Msg => ({ code, params })
-  const triage: Row[] = [
+  const review: Row[] = [
     ev(0, 'run', null, `运行开始：${title}`, null, null, null, m('run.start', { title })),
-    ev(20, 'spawned', 'triage', '分诊开工：读 findings-backlog.md 和接口规范', null, null, null, m('spawned.dispatch', { r_role: 'triage', task: '读 findings-backlog.md 和接口规范' })),
-    ev(1480, 'committed', 'triage', '分诊提交 4b7e1d2：F-001..F-030 定了修、说明或延后，按 TR §4.4 加 F-031', null, null, null, m('committed', { r_role: 'triage', subject: '4b7e1d2 triage: F-001..F-030 decided, F-031 added under TR §4.4' })),
-    ev(1490, 'done', 'triage', '分诊完成：22 个 fix、3 个 justify、5 个 defer，加 F-031 重构', null, null, null, m('plan.triage', { r_role: 'triage', n: 2, listed: 28 })),
-    ev(1510, 'gate', 'triage', '分诊交给人：F-008 说明、F-021 延后要你决定', 'triage', 'person', null, m('gate.wait', { g_gate: 'triage' })),
+    ev(20, 'spawned', 'analyst', '分析开工', null, null, null, m('spawned.start', { r_role: 'analyst' })),
+    ev(900, 'done', 'analyst', '分析完成：HL-3、HL-8 受影响，「摔倒」有两个角度', null, null, null, m('done', { r_role: 'analyst', summary: 'HL-3, HL-8; two meanings of fall' })),
+    ev(910, 'plan', 'analyst', '分析的需求复核写好了：需求冻结关卡要冻结 4 个文件（带 SHA-256）', null, null, null, m('plan.freeze', { r_role: 'analyst', n: 4, to_be_set: 0 })),
+    ev(920, 'gate', 'analyst', '需求复核交给人', 'analyst', 'person', null, m('gate.wait', { g_gate: 'analyst' })),
   ]
   const build: Row[] = [
-    ev(1800, 'approved', 'triage', '人批准了分诊（李工）', 'person', 'triage', null, m('approved', { g_gate: 'triage' })),
-    ev(1805, 'handoff', 'architect', '分诊交给架构师', 'triage', 'architect', { carry: '分诊' }, m('handoff', { r_from: 'triage', outs: ['triage.json', 'triage.md'], r_role: 'architect' })),
-    ev(2600, 'done', 'architect', '架构师完成：Service::run() 拆成 4 个函数，两个开发按源文件分工', null, null, null, m('done', { r_role: 'architect', summary: 'Service::run() → 4 functions; two developers split by source file' })),
-    ev(2610, 'gate', 'architect', '开工方案交给人', 'architect', 'person', null, m('gate.wait', { g_gate: 'architect' })),
-    ev(2700, 'approved', 'architect', '人批准了开工', 'person', 'architect', null, m('approved', { g_gate: 'architect' })),
-    ev(2705, 'handoff', 'tester', '重构方案交给测试', 'architect', 'tester', { carry: '重构方案' }, m('handoff', { r_from: 'architect', outs: ['refactor-plan.md'], r_role: 'tester' })),
-    ev(3000, 'tests', null, '测试先行：3 个新测试在基线提交上都失败（应当如此）', null, null, { passed: 0, total: 3 }, m('tests.first_ok', { r_role: 'tester' })),
-    ev(3305, 'handoff', 'dev-fix', '测试交给开发 · 修复', 'tester', 'dev-fix', { carry: '测试' }, m('handoff', { r_from: 'tester', outs: ['tests.md'], r_role: 'dev-fix' })),
-    ev(3305, 'handoff', 'dev-refactor', '测试交给开发 · 重构', 'tester', 'dev-refactor', { carry: '测试' }, m('handoff', { r_from: 'tester', outs: ['tests.md'], r_role: 'dev-refactor' })),
-    ev(3620, 'committed', 'dev-fix', '开发 · 修复提交 3c9a1f0：F-003: close fd on connect failure', null, null, null, m('committed', { r_role: 'dev-fix', subject: '3c9a1f0 F-003: close fd on connect failure' })),
-    ev(4100, 'committed', 'dev-refactor', '开发 · 重构提交 5f6b2e9：F-031: move signal table handling out of Service::run()', null, null, null, m('committed', { r_role: 'dev-refactor', subject: '5f6b2e9 F-031: move signal table handling out of Service::run()' })),
-    ev(4200, 'tests', null, '检查第 2 轮 3/5：static、unit FAIL', null, null, { passed: 3, total: 5, phase: 'before_bench' }, m('tests.score', { passed: 3, total: 5 })),
-    ev(4201, 'bounce', 'dev-fix', '检查第 2 轮 static FAIL（F-018 还在报）、unit FAIL，退回开发 · 修复', 'tests', 'dev-fix', { cases: ['static', 'unit'] }, m('bounce.checks', { cases: ['static', 'unit'], r_role: 'dev-fix' })),
-    ev(4210, 'spawned', 'dev-fix', '开发 · 修复第 2 轮：修 static、unit', null, null, null, m('spawned.round', { r_role: 'dev-fix', n: 2, label: 'static, unit' })),
-    ev(5120, 'committed', 'dev-fix', '开发 · 修复提交 d8e3a71：F-018: strtol with a range check in parse_interval', null, null, null, m('committed', { r_role: 'dev-fix', subject: 'd8e3a71 F-018: strtol with a range check in parse_interval' })),
-    ev(5400, 'tests', null, '检查第 3 轮 5/5：build、static、unit、size、trace 都 PASS', null, null, { passed: 5, total: 5, phase: 'before_bench' }, m('tests.score', { passed: 5, total: 5, green: true })),
-    ev(5410, 'handoff', 'reviewer', '改动交给评审', 'dev-fix', 'reviewer', { carry: '改动' }, m('handoff', { r_from: 'dev-fix', outs: [], r_role: 'reviewer' })),
-    ev(5800, 'done', 'reviewer', '评审：可以交付', null, null, null, m('done', { r_role: 'reviewer', summary: 'ready to deliver' })),
-    ev(5460, 'bench', null, '台架自检 doctor.sh 通过', null, null, null, m('bench.go', { n: 1 })),
-    ev(5890, 'bench', null, '向操作台请求部署：vstatd 133240 bytes，摘要 bc93723c5a1f', null, null, null, m('bench.deploy', { artifact: 'vstatd' })),
+    ev(1200, 'approved', 'analyst', '人批准了需求冻结', 'person', 'analyst', null, m('approved', { g_gate: 'analyst' })),
+    ev(1201, 'plan', 'analyst', '需求冻结批准（alice）：app 写了 checks/frozen.json，冻结 4 个文件', null, null, null, m('plan.frozen', { by: 'alice', n: 4 })),
+    ev(1260, 'tests', null, '冻结之后在需求提交上跑 trace.sh：PASS', null, null, { checks: [['trace', 'PASS']], phase: 'freeze' }, m('tests.freeze_trace', { verdict: 'PASS' })),
+    ev(2000, 'gate', 'designer', '设计交给人', 'designer', 'person', null, m('gate.wait', { g_gate: 'designer' })),
+    ev(2100, 'approved', 'designer', '人批准了开工', 'person', 'designer', null, m('approved', { g_gate: 'designer' })),
+    ev(2600, 'tests', null, '测试的新测试在开工提交上都失败了，开发开工', null, null, { first: ['test_recovery_limit'] }, m('tests.first_ok', { r_role: 'tester' })),
+    ev(4200, 'tests', null, '检查第 1 轮 8/8', null, null, { passed: 8, total: 8, phase: 'before_bench' }, m('tests.score', { passed: 8, total: 8, green: true })),
+    ev(4600, 'done', 'reviewer', '评审：可以交付', null, null, null, m('done', { r_role: 'reviewer', summary: 'ready to deliver' })),
+    ev(4610, 'bench', null, '检查和孪生都过了，评审放行：刷写计划（第 1 次）', null, null, null, m('bench.go', { n: 1 })),
+    ev(4640, 'bench', null, '刷写计划：序号 2 的镜像已签名', null, null, null, m('bench.plan', { seq: 2, digest: 'c0ffee000000', signed: '台架测试密钥' })),
   ]
-  const release: Row[] = [
-    ev(5960, 'bench', null, '看板批准部署（李工）'),
-    ev(5990, 'bench', null, '部署结果 ok：installed', null, null, null, m('bench.replay')),
-    ev(6160, 'bench', null, '操作台批准回放，回放 drive-01', null, null, null, m('bench.replayed', { run_dir: 'bench/run-1' })),
-    ev(6800, 'tests', null, '台架之后的检查 2/2：logdiff、runtime-limits PASS', null, null, { passed: 2, total: 2, phase: 'after_bench' }, m('tests.after', { passed: 2, total: 2 })),
-    ev(7300, 'tests', null, '独立重跑 7/7：release.sh PASS，可以签字', null, null, { passed: 7, total: 7, phase: 'rerun' }, m('tests.rerun', { verdict: 'PASS' })),
+  const after: Row[] = [
+    ev(4900, 'bench', null, '刷写完成，试运行确认了（序号 2）', null, null, null, m('bench.flashed', { seq: 2 })),
+    ev(5100, 'bench', null, '测试动作记下了：重跑全部检查', null, null, { step: 'rerun' }, m('bench.rerun')),
+    ev(5800, 'tests', null, '签字前的独立重跑：PASS', null, null, { checks: [['build', 'PASS']], phase: 'rerun' }, m('tests.rerun', { verdict: 'PASS' })),
   ]
-  const rows = [...triage, ...(stage === 'triage' ? [] : build), ...(stage === 'release' ? release : [])].sort((a, b) => a[0] - b[0])
+  const rows = [...review, ...(stage === 'freeze' ? [] : build), ...(stage === 'done' ? after : [])].sort((a, b) => a[0] - b[0])
   return rows.map(([dt, kind, role, text, from, to, data, msg], i) => ({ seq: i + 1, at: t + dt, kind, role, text, code: msg?.code ?? null, params: msg?.params ?? null, from, to, data }))
 }
 
@@ -647,182 +581,130 @@ const CHECK = (name: string, verdict: 'PASS' | 'FAIL' | 'BLOCKED', tier: string,
 
 /** title_en, stage_en, gate_label_en of the rb1 team's roles (team-rb1.json). */
 const RB1_EN: Record<string, [string, string, string]> = {
-  triage: ['Triage', 'Triage · fix, explain or defer', 'Triage'], architect: ['Architect', 'Refactor plan · division of work', 'Start'],
-  tester: ['Tester', 'Tests first', ''], 'dev-fix': ['Developer · fix', 'Fix', ''], 'dev-refactor': ['Developer · refactor', 'Refactor', ''], reviewer: ['Reviewer', 'Review', ''],
+  analyst: ['Analyst', 'Requirement review · hazards', 'Requirement freeze'], designer: ['Designer', 'Guard design · division of work', 'Start'],
+  tester: ['Tester', 'Tests first', ''], developer: ['Developer', 'Firmware change', ''], reviewer: ['Reviewer', 'Review', ''],
 }
+export const PAYLOAD = 'c0ffee0123456789abcdef0123456789abcdef0123456789abcdef0123456789'
+export const BUILD = 'b00b1e0123456789abcdef0123456789abcdef0123456789abcdef0123456789'
+const CONSOLE = 'RB1_BENCH_STATE=/Users/alice/.rb1-bench python /Users/alice/sample/robot-twin-and-flash-gate/bench/console.py'
 
-/** The vstatd team (team-rb1.json): at its triage gate, held at the bench, or ended with the release check. */
-export function vstatdBoard(stage: 'triage' | 'bench' | 'release' = 'bench'): Board {
+/** The rb1 team (team-rb1.json): at its 需求冻结 gate, with a flash waiting at the operator console, or ended after the
+ * rerun. */
+export function robotBoard(stage: Stage = 'flash'): Board {
   const b = runningBoard()
   const run = b.run!
   const t = run.started_at
   const tpl = run.roles.find((r) => r.key === 'backend')!
-  const at = (stage === 'triage' ? 0 : stage === 'bench' ? 1 : 2)
+  const at = (stage === 'freeze' ? 0 : stage === 'flash' ? 1 : 2)
   const mk = (key: string, title: string, icon: string, phase: string, stage_: string, deps: string[], status: Lane['status'], member: string, extra: Partial<Lane> = {}): Lane => ({
     ...clone(tpl), key, title, title_en: RB1_EN[key]?.[0] ?? '', icon, phase, stage: stage_, stage_en: RB1_EN[key]?.[1] ?? '', depends_on: deps, status, gate: null, gate_label: '',
-    gate_label_en: RB1_EN[key]?.[2] ?? '', kinds: ['work'], attempt: 1,
+    gate_label_en: RB1_EN[key]?.[2] ?? '', kinds: ['work'], attempt: 1, files: [], commits: [], lines: { added: 0, removed: 0 },
     aidlc_agent: member, member, writable: [`src/${key}.*`], violations: [], mission: '', summary: null, agent: null, owns_tests: [], questions: [], answers: [], ...extra,
   })
   const after = (s: Lane['status']): Lane['status'] => (at ? s : 'waiting')
-  const questions = [
-    { id: 'F-008', q: 'F-008 分诊建议说明为误报或无害、不修（待办标的是 fix）：src/supervisor.cpp › Supervisor::check', options: [{ key: 'A', text: '同意说明（评审还会复核引用）' }, { key: 'B', text: '不同意：本批修复（退回分诊补齐证据和行为）' }],
-      recommend: 'A', why: '条件实现宽限期，分析器看不到回调里设的标志', cites: ['[VSTATD-IF p.7 §4.2]'], decision: 'justify' },
-    { id: 'F-021', q: 'F-021 分诊建议延后（待办标的是 fix）：src/ipc_server.cpp › IpcServer::accept', options: [{ key: 'A', text: '同意延后' }, { key: 'B', text: '不同意：本批修复（退回分诊补齐证据和行为）' }],
-      recommend: 'A', why: '改法要动 IPC 的行为；什么时候再处理：下一批', cites: [], decision: 'defer' },
-  ]
-  // what each role changed in reference-project, and its commits citing the findings (TR: every fix commit cites its ID)
-  const wt = (key: string): Partial<Lane> => ({ worktree: `${run.repo.replace(/\/repo$/, '')}/wt/${key}`, branch: `team/${run.id}/${key}`, session: `rb1-team-${run.id}-${key}` })
-  const F = (path: string, added: number, removed: number, status: FileChange['status'] = 'M'): FileChange => ({ path, added, removed, status })
-  const C = (sha: string, subject: string, dt: number) => ({ sha, subject, at: t + dt })
-  const work = (files: FileChange[], commits: ReturnType<typeof C>[], done: number): Partial<Lane> =>
-    ({ files, commits, lines: { added: files.reduce((n, f) => n + f.added, 0), removed: files.reduce((n, f) => n + f.removed, 0) }, done_at: t + done })
-  const WORK: Record<string, Partial<Lane>> = {
-    triage: work([F('docs/aidlc/triage.json', 412, 0, 'A'), F('docs/aidlc/triage.md', 186, 0, 'A')],
-      [C('4b7e1d2', 'triage: F-001..F-030 decided, F-031 added under TR §4.4', 1480)], 1490),
-    architect: work([F('docs/aidlc/refactor-plan.md', 138, 0, 'A')], [C('9d02c6e', 'F-031: plan the Service::run() split and who edits which file', 2590)], 2600),
-    tester: work([F('tests/test_gateway_client.cpp', 96, 0, 'A'), F('tests/test_client_session.cpp', 54, 3), F('tests/test_signal_table.cpp', 71, 0), F('tests/CMakeLists.txt', 4, 1)],
-      [C('c41a8f3', 'F-003 F-018: tests that fail on the baseline', 3180), C('e5f9b20', 'F-031: characterization test for the signal table', 3290)], 3300),
-    'dev-fix': work([F('src/gateway_client.cpp', 18, 6), F('src/frame_decoder.cpp', 22, 9), F('src/client_session.cpp', 31, 12), F('src/ipc_server.cpp', 9, 3)],
-      [C('3c9a1f0', 'F-003: close fd on connect failure', 3620), C('7a1e44b', 'F-004 F-005: no narrowing in parse_record, init last_error_', 3900),
-        C('b20d9c5', 'F-016: check the optional before handle_sub reads it', 4180), C('d8e3a71', 'F-018: strtol with a range check in parse_interval', 5120)], 5200),
-    'dev-refactor': work([F('src/service.cpp', 38, 412), F('src/signal_table.cpp', 164, 12), F('src/signal_table.h', 21, 2)],
-      [C('5f6b2e9', 'F-031: move signal table handling out of Service::run()', 4100), C('a93c07d', 'F-010 F-012: init status, path by const ref in SignalTable::update', 4420)], 4500),
-    reviewer: { files: [], commits: [], lines: { added: 0, removed: 0 }, done_at: t + 5800 },
-  }
-  const did = (key: string): Partial<Lane> => ({ ...wt(key), ...(key === 'triage' || at ? WORK[key] : { files: [], commits: [], lines: { added: 0, removed: 0 }, done_at: null }) })
   run.roles = [
-    mk('triage', '分诊', 'scope', 'inception', '分诊 · 修、说明或延后', [], 'merged', 'aidlc-developer-agent',
-      { gate: at ? 'approved' : 'pending', gate_label: '分诊', writable: ['docs/aidlc/triage.json', 'docs/aidlc/triage.md'], questions: at ? [] : questions, ...did('triage') }),
-    mk('architect', '架构师', 'architect', 'inception', '重构方案 · 分工', ['triage'], after('merged'), 'aidlc-architect-agent',
-      { gate: at ? 'approved' : null, gate_label: '开工', writable: ['docs/aidlc/refactor-plan.md'], ...did('architect') }),
-    mk('tester', '测试', 'tester', 'construction', '测试先行', ['architect'], after('merged'), 'aidlc-quality-agent', { writable: ['tests/**'], tests_first: at ? 'passed' : null, ...did('tester') }),
-    mk('dev-fix', '开发 · 修复', 'backend', 'construction', '修复', ['tester'], after('merged'), 'aidlc-developer-agent',
-      { attempt: at ? 2 : 1, kinds: at ? ['work', 'fix'] : ['work'], writable: ['src/gateway_client.*', 'src/frame_decoder.*', 'src/client_session.*', 'src/ipc_server.*', 'src/supervisor.*', 'src/config.*', 'src/main.cpp'], ...did('dev-fix') }),
-    mk('dev-refactor', '开发 · 重构', 'frontend', 'construction', '重构', ['tester'], after('merged'), 'aidlc-developer-agent',
-      { writable: ['src/service.*', 'src/signal_table.*'], ...did('dev-refactor') }),
-    mk('reviewer', '评审', 'reviewer', 'review', '评审', ['dev-fix', 'dev-refactor'], at ? 'done' : 'waiting', 'aidlc-architecture-reviewer-agent', { writable: [], summary: at ? '可以交付' : null, ...did('reviewer') }),
+    mk('analyst', '分析', 'scope', 'inception', '需求复核 · 危害', [], 'merged', 'aidlc-architect-agent',
+      { gate: at ? 'approved' : 'pending', gate_label: '需求冻结', writable: ['docs/aidlc/change-review.md'] }),
+    mk('designer', '设计', 'architect', 'inception', '保护设计 · 分工', ['analyst'], after('merged'), 'aidlc-architect-agent',
+      { gate: at ? 'approved' : null, gate_label: '开工', writable: ['docs/aidlc/design.md', 'docs/aidlc/work-split.json'] }),
+    mk('tester', '测试', 'tester', 'construction', '测试先行', ['designer'], after('merged'), 'aidlc-quality-agent', { writable: ['tests/**'], tests_first: at ? 'passed' : null }),
+    mk('developer', '开发', 'backend', 'construction', '固件改动', ['tester'], after('merged'), 'aidlc-developer-agent', { writable: ['src/guard.*', 'src/limits.h'] }),
+    mk('reviewer', '评审', 'reviewer', 'review', '评审', ['developer'], at ? 'done' : 'waiting', 'aidlc-architecture-reviewer-agent', { writable: [], summary: at ? '可以交付' : null }),
   ]
-  run.ownership = { roles: Object.fromEntries(run.roles.filter((l) => l.writable.length).map((l) => [l.key, l.writable])), test_areas: {} }
-  run.delivery = { name: '', kind: '修复', size: '中', line: '内部系统', why: '', confirmed: false }
-  run.issue = { id: 'VSTATD-112', kind: '缺陷', reporter: '车载平台组', created_at: t }
+  run.ownership = { roles: { developer: ['src/guard.*', 'src/limits.h'] }, test_areas: {} }
   run.edges = run.roles.flatMap((r) => r.depends_on.map((d) => [d, r.key] as [string, string]))
-  run.team = { name: 'AIDLC-Embedded团队', orchestrator: 'rb1-team' }
-  run.title = '修复 vstatd 静态分析待办里标为 fix 的发现'
-  run.requirement = '修复 vstatd 静态分析待办里标为 fix 的发现，并把信号表的处理从 750 行的 Service::run() 里拆出去。行为不变：在录制的行驶数据上，信号、值、超时和错误都和原来一样；目标上的内存不超过限额。'
-  run.knowledge = { source: { name: 'vstatd', present: true, items: 14, status: 'synced', files_total: 14, files_done: 14, path: '~/workplace/vstatd/knowledge' }, hits: [],
-    docs: [{ key: 'VSTATD-IF', title: 'vstatd 接口规范', path: 'vstatd-interface.md', cites: at ? 9 : 3 }, { key: 'CC1-PN', title: 'CC-1 平台说明', path: 'cc1-platform-notes.md', cites: at ? 2 : 0 },
-      { key: 'TR', title: '团队规则', path: 'team-rules.md', cites: at ? 6 : 4 }] }
+  run.team = { name: 'AIDLC-Robot团队', orchestrator: 'rb1-team' }
+  run.title = 'REQ-RB1-007：在执行器保护里加一个恢复限制'
+  run.requirement = WORK_ITEM
+  run.knowledge = { source: { name: 'rb1', present: true, items: 8, status: 'synced', files_total: 8, files_done: 8, path: '~/workplace/rb1' }, hits: [],
+    docs: [{ key: 'RB1-NOTES', title: 'RB-1 机器人说明', path: 'rb1-robot-notes.md', cites: at ? 7 : 3 }, { key: 'TR', title: '团队规则', path: 'team-rules.md', cites: at ? 4 : 2 },
+      { key: 'REQ-RB1-007', title: '变更请求 REQ-RB1-007', path: 'requirement.md', cites: 5 }, { key: 'HL', title: '危害记录', path: 'hazard-log.md', cites: 2 }] }
   run.merges = []
-  run.backlog = backlogView(at > 0)
-  run.events = vstatdEvents(run.id, run.title, t, stage)
-  b.at = t + (stage === 'triage' ? 1520 : stage === 'bench' ? 5900 : 7400) // the snapshot is taken after its last event
+  run.backlog = null
+  const files = [['requirement.md', 'a1'], ['tests/push-tests.yaml', 'b2'], ['facts/parameters.yaml', 'c3'], ['facts/rules.yaml', 'd4']]
+    .map(([name, p]) => ({ name, sha256: p.repeat(32), exists: true }))
+  run.freeze = {
+    role: 'analyst', record: '/Users/alice/sample/robot-twin-and-flash-gate/checks/frozen.json', files, to_be_set: [], existing: null, existing_holds: false, error: null,
+    approved: at ? { by: 'alice', at: '2026-12-14T10:20:00Z' } : null, frozen: at ? Object.fromEntries(files.map((f) => [f.name, f.sha256!])) : {},
+    trace: at ? 'PASS' : null, trace_reasons: [],
+  }
+  run.events = robotEvents(run.title, t, stage)
+  b.at = t + (stage === 'freeze' ? 930 : stage === 'flash' ? 4700 : 5900)
+  const names = ['build', 'static', 'unit', 'size', 'trace', 'sbom', 'fidelity', 'twin']
   run.tests = at ? {
-    at: t + 5400, command: 'build static unit size trace', passed: 5, failed: 0, total: 5,
-    history: [{ at: t + 3000, passed: 0, failed: 3 }, { at: t + 4200, passed: 3, failed: 2 }, { at: t + 5400, passed: 5, failed: 0 }],
-    cases: [CHECK('build', 'PASS', 'n/a', 'dev-fix', null, 212_000), CHECK('static', 'PASS', 'n/a', 'dev-fix', null, 98_000),
-      CHECK('unit', 'PASS', 'unit test', 'dev-fix', null, 301_000), CHECK('size', 'PASS', 'n/a', 'dev-refactor', null, 4_000), CHECK('trace', 'PASS', 'n/a', 'dev-fix', null, 2_000)],
-    held: null, round: 3, running: false,
-  } : { at: null, command: 'build static unit size trace', cases: [], passed: 0, failed: 0, total: 0, history: [], held: null, round: 0, running: false }
-  const digest = 'bc93723c5a1f0e8d2b7c46e19a0d3f58c2e7b1a49d6f0c38e5b2a71d94c06e3f'
-  const benchState = { dir: '~/.cc1-bench', target: { state: 'off', why: '台架状态目录里没有目标状态（CC-1 没开机）' }, supply: null, pending: [], actions: [] }
-  run.bench = !at ? { step: null, running: null, held: null, doctor: null, artifact: null, run_dir: null, baseline: '~/workplace/rb1-team/baseline', actions: [], state: benchState, console: null } : {
-    step: stage === 'bench' ? 'deploy' : 'done', running: stage === 'bench' ? 'deploy' : null,
-    held: null, doctor: { ok: true, rc: 0, at: t + 5460, fails: [], warns: ['memory: 4.3 GiB for Docker (6 GiB recommended)'], summary: 'doctor: ready' },
-    artifact: `${run.repo.replace(/\/repo$/, '')}/results/7/artifacts/vstatd`, run_dir: `${run.repo.replace(/\/repo$/, '')}/bench/run-1`,
-    baseline: '~/workplace/rb1-team/baseline',
-    actions: stage === 'bench' ? [] : [{ action: 'deploy', at: t + 5600, outcome: 'ok', why: '', rc: 0 }, { action: 'replay', at: t + 5800, outcome: 'ok', why: '', rc: 0 }],
-    state: {
-      dir: '~/.cc1-bench', target: { state: 'known', why: 'booted from the pristine image' }, supply: { voltage_v: 13.5, kl15: 'on', set_by: '李工' },
-      pending: stage === 'bench' ? [{ id: '20261102T101500-deploy-3fa1', action: 'deploy', digest, detail: 'vstatd 133240 bytes', requested_at: '2026-11-02T10:15:00Z', requested_by: `rb1-team ${run.id}`, expired: false }] : [],
-      actions: [
-        { at: '2026-11-02T10:12:03Z', event: 'supply', voltage_v: 13.5, kl15: 'on', by: '李工' },
-        { at: '2026-11-02T10:14:40Z', event: 'target', state: 'known', why: 'booted from the pristine image' },
-        { at: '2026-11-02T10:15:00Z', event: 'gate', action: 'deploy', digest, passed: true, why: '' },
-        { at: '2026-11-02T10:15:00Z', event: 'request', id: '20261102T101500-deploy-3fa1', action: 'deploy', digest, requested_by: `rb1-team ${run.id}` },
-        ...(stage === 'release' ? [{ at: '2026-11-02T10:16:12Z', event: 'decision', id: '20261102T101500-deploy-3fa1', verdict: 'approved', action: 'deploy', digest, by: '李工', reason: '' },
-          { at: '2026-11-02T10:17:40Z', event: 'action', id: '20261102T101500-deploy-3fa1', action: 'deploy', digest, result: 'ok', detail: 'installed' }] : []),
-      ],
-    },
-    console: 'python3 /Users/you/sample-ai-for-software-engineering-on-aws/samples/embedded-development/in-vehicle-dev-server/bench/console.py',
+    at: t + 4200, command: names.join(' '), passed: 8, failed: 0, total: 8, history: [{ at: t + 4200, passed: 8, failed: 0 }],
+    cases: names.map((n) => CHECK(n, 'PASS', n === 'unit' ? 'mock' : n === 'fidelity' || n === 'twin' ? 'simulation' : '—', n === 'fidelity' ? null : 'developer', null, 9_000)),
+    held: null, round: 1, running: false,
+  } : { at: null, command: names.join(' '), cases: [], passed: 0, failed: 0, total: 0, history: [], held: null, round: 0, running: false }
+  const pending = stage === 'flash' ? [{ id: '20261214T102500-flash-3fa1', action: 'flash', tier: 'persistent write', what: 'Flash the controller', digest: PAYLOAD,
+    requested_at: '2026-12-14T10:25:00Z', requested_by: `rb1-team ${run.id}`, timeout_s: 300, left_s: 240, expired: false, detail: null,
+    command: `${CONSOLE} approve 20261214T102500-flash-3fa1 --digest ${PAYLOAD.slice(0, 12)}` }] : []
+  run.bench = !at ? null : {
+    step: stage === 'flash' ? 'flash' : 'done', running: stage === 'flash' ? 'flash' : null, held: null,
+    plan: { sequence: 2, payload_digest: PAYLOAD, build_digest: BUILD, signed_with: '台架测试密钥（第 6 项之前，app 代替 build 服务器签名）', commit: '7c3e9a1f2b' },
+    flash: stage === 'done' ? { id: '20261214T102500-flash-3fa1', result: 'confirmed', trial: 'confirmed 0.09 s after the jump', kept: { sequence: 2, selftest: 0 } } : null,
+    move: stage === 'done' ? { id: '20261214T103100-move-0b1c', result: 'done' } : null,
+    actions: stage === 'done' ? [{ action: 'flash', at: t + 4900, outcome: 'ok', why: '', request: '20261214T102500-flash-3fa1' }] : [],
+    state: { present: true, dir: '/Users/alice/.rb1-bench', robot: { voltage_v: 8.0, on_stand: true, person_present: true, moving: false, motion_switch: false, image: { sequence: stage === 'done' ? 2 : 1, build_digest: BUILD, confirmed: true } },
+      target: { state: stage === 'flash' ? 'busy' : 'known', why: '' }, lease: { holder: `rb1-team ${run.id}`, expires: t + 9000 }, pending,
+      actions: [{ at: '2026-12-14T10:25:00Z', event: 'request', id: '20261214T102500-flash-3fa1', action: 'flash', digest: PAYLOAD, requested_by: `rb1-team ${run.id}` }],
+      console: `${CONSOLE} --lang zh` },
+    console: `${CONSOLE} --lang zh`, board_decides: false,
   }
-  run.release = stage === 'release' ? {
-    at: t + 7200, head: '7c3e9a1f2b', results: `${run.repo.replace(/\/repo$/, '')}/results/rerun`,
-    release: { verdict: 'PASS', summary: 'every check passed on 7c3e9a1', reasons: [] },
-    checks: ['build', 'static', 'unit', 'size', 'trace', 'runtime-limits', 'logdiff'].map((name) => ({ name, verdict: 'PASS' as const, tier: ['runtime-limits', 'logdiff'].includes(name) ? 'emulation' : name === 'unit' ? 'unit test' : 'n/a', summary: '', reasons: [] })),
-    differs: [{ name: 'unit', was: 'FAIL', now: 'PASS' }],
-    evidence: '# Evidence page: vstatd 本批\n\n| Check | Verdict | Tier |\n| --- | --- | --- |\n| build | PASS | n/a |\n| logdiff | PASS | emulation |\n\nA commit message an agent wrote: <script>alert(1)</script>\n',
+  run.release = stage === 'done' ? {
+    at: t + 5800, head: '7c3e9a1f2b', results: `${run.repo.replace(/\/repo$/, '')}/results/rerun`,
+    release: { verdict: 'BLOCKED', summary: '签字前的独立重跑和证据核对', reasons: ['证据页还没有：生成器是第 8 项，还没做'] },
+    checks: names.map((name) => ({ name, verdict: 'PASS' as const, tier: null, summary: '', reasons: [] })), differs: [], evidence: null,
   } : null
-  // D18: each commit's files, lines and moved lines as commits.py counts them (made-up figures of the right shape)
-  const SIZE: Record<string, [number, number, number]> = {
-    '4b7e1d2': [2, 598, 0], '9d02c6e': [1, 138, 0], c41a8f3: [3, 128, 0], e5f9b20: [1, 71, 0], '3c9a1f0': [1, 9, 0],
-    '7a1e44b': [2, 14, 0], b20d9c5: [1, 11, 0], d8e3a71: [1, 19, 4], '5f6b2e9': [3, 571, 448], a93c07d: [1, 38, 0],
-  }
-  run.commit_sizes = stage === 'release' ? {
-    base: run.base, head: '7c3e9a1f2b',
-    commits: Object.entries(WORK).flatMap(([role, w]) => (w.commits ?? []).map((c) => {
-      const [files, lines, moved] = SIZE[c.sha] ?? [1, 1, 0]
-      const findings = c.subject.match(/F-\d{3}/g) ?? []
-      return { sha: c.sha, subject: c.subject, role, findings, files, lines, moved, not_moved: lines - moved }
-    })),
-    app: [{ sha: 'e2a7c90', subject: '[run] 人在关卡上的决定' }],
-  } : null
-  if (stage === 'release') {
-    Object.assign(run, { status: 'done', ended_at: t + 7300, sign_block: '', signoff: null })
-  } else {
-    Object.assign(run, { status: at ? 'running' : 'gating', ended_at: null, sign_block: '运行结束以后才能签字' })
-  }
+  run.commit_sizes = null
+  if (stage === 'done') Object.assign(run, { status: 'failed', ended_at: t + 5900, sign_block: '证据页还没有', signoff: null })
+  else Object.assign(run, { status: at ? 'running' : 'gating', ended_at: null, sign_block: '运行结束以后才能签字' })
   run.wall_s = (run.ended_at ?? b.at) - t
-  run.serial_s = run.wall_s + (at ? 990 : 0) // the two developers worked side by side for 990 s
+  run.serial_s = run.wall_s
   b.runs = [{ ...b.runs[0], title: run.title, status: run.status, roles_total: run.roles.length, roles_done: run.roles.filter((l) => l.status === 'merged' || l.status === 'done').length,
     tests: { passed: run.tests.passed, failed: run.tests.failed, total: run.tests.total } }]
   return b
 }
 
-const SAMPLE = '/Users/you/sample-ai-for-software-engineering-on-aws/samples/embedded-development/in-vehicle-dev-server'
+const SAMPLE = '/Users/alice/sample/robot-twin-and-flash-gate'
 
-/** GET /readiness at *at*: the knowledge indexed and the build image there, doctor.sh failing, the target off, no baseline. */
+/** GET /readiness: the knowledge indexed and the build image there, the twin image missing, no bench state yet. */
 export function readinessOf(at: number = raw.at): Readiness {
   return {
-    at, team: 'AIDLC-Embedded团队', error: '',
+    at, team: 'AIDLC-Robot团队', error: '', board_decides: false,
     items: [
-      { key: 'knowledge', label: '知识库来源「vstatd」', ok: true, detail: '14 份文档 · 已索引', command: '', needed: 'start', age_s: null, running: false },
-      { key: 'image', label: '构建容器镜像 vstatd-build:amd64', ok: true, detail: '在本机', command: '', needed: 'checks', age_s: 12, running: false },
-      { key: 'doctor', label: '台架自检 bench/doctor.sh', ok: false, detail: '没通过：no target image in the volume cc1-images: run bench/build-target.sh（警告：the supply is not set: set it at the operator console (bench/console.py)）',
-        command: `${SAMPLE}/bench/build-target.sh`, needed: 'bench', age_s: 340, running: false },
-      { key: 'target', label: '台架上的目标 CC-1', ok: false, detail: 'off：台架状态目录里没有目标状态（CC-1 没开机）', command: `${SAMPLE}/bench/cc1.sh start`, needed: 'bench', age_s: null, running: false },
-      { key: 'baseline', label: '基线（baseline-result.json）', ok: false, detail: '~/workplace/rb1-team/baseline',
-        command: `部署当前版本以后运行 ${SAMPLE}/bench/cc1.sh replay --kind baseline --out /Users/you/workplace/rb1-team/baseline`, needed: 'bench', age_s: null, running: false },
-      { key: 'console', label: '操作台', ok: null, detail: 'app 看不出操作台开着没有：部署和回放要人在操作台上批准，它要在自己的终端里开着',
-        command: `python3 ${SAMPLE}/bench/console.py`, needed: 'bench', age_s: null, running: false },
+      { key: 'knowledge', label: '知识库来源「rb1」', ok: true, detail: '8 份文档 · 已索引', command: '', needed: 'start', age_s: null, running: false },
+      { key: 'checks', label: '场景的检查 checks/（#72）', ok: true, detail: '都在', command: '', needed: 'start', age_s: null, running: false },
+      { key: 'image:rb1-build', label: '容器镜像 rb1-build', ok: true, detail: '在本机', command: '', needed: 'checks', age_s: 12, running: false },
+      { key: 'image:rb1-twin', label: '容器镜像 rb1-twin', ok: false, detail: '镜像不在本机', command: `docker build -t rb1-twin ${SAMPLE}/twin/tools/`, needed: 'checks', age_s: 12, running: false },
+      { key: 'bench_state', label: '台架状态 RB1_BENCH_STATE', ok: false, detail: '~/.rb1-bench', command: `${CONSOLE} --lang zh`, needed: 'bench', age_s: null, running: false },
+      { key: 'console', label: '操作台', ok: null, detail: 'app 看不出操作台开着没有', command: `${CONSOLE} --lang zh`, needed: 'bench', age_s: null, running: false },
     ],
     pending: [
-      { id: '20261103T094307-deploy-ac78', action: 'deploy', digest: 'bc93723c0cb02e054acc5f25705b61a4443435c168351ec5914d0729bdce4d98',
-        requested_by: 'bench tools', left_s: 168,
-        approve: `python3 ${SAMPLE}/bench/console.py approve 20261103T094307-deploy-ac78 --digest bc93723c0cb0`,
-        refuse: `python3 ${SAMPLE}/bench/console.py refuse 20261103T094307-deploy-ac78 --reason <原因>` },
+      { id: '20261214T094307-flash-ac78', action: 'flash', digest: PAYLOAD, requested_by: 'bench tools', left_s: 168,
+        approve: `${CONSOLE} approve 20261214T094307-flash-ac78 --digest ${PAYLOAD.slice(0, 12)}`,
+        refuse: `${CONSOLE} refuse 20261214T094307-flash-ac78 --reason <原因>` },
     ],
   }
 }
 
 const KB_DOC = (path: string, title: string, key: string | null, desc: string, counts: [string, number][], text = true): KnowledgeDoc => ({
-  path, title, key, desc, counts: counts.map(([label, n]) => ({ label, n })), present: true, text, rendered_from: text ? null : 'vstatd-interface.md',
+  path, title, key, desc, counts: counts.map(([label, n]) => ({ label, n })), present: true, text, rendered_from: text ? null : 'rb1-robot-notes.md',
 })
 
 /** GET /knowledge: the scenario's documents (figures as the backend counts them from the files) and the source indexed. */
 export function knowledgeOf(): KnowledgeIndex {
   return {
-    error: '', source: { name: 'vstatd', present: true, items: 14, status: 'synced', files_total: 14, files_done: 14, path: '~/workplace/vstatd/knowledge' },
+    error: '', source: { name: 'rb1', present: true, items: 8, status: 'synced', files_total: 8, files_done: 8, path: '~/workplace/rb1' },
     docs: [
-      KB_DOC('vstatd-interface.md', 'vstatd 接口规范', 'VSTATD-IF', '网关报文、信号、解码、监督、IPC、错误、运行日志和启动；引用要写页码', [['节', 41], ['页', 11]]),
-      KB_DOC('vstatd-interface.pdf', 'vstatd 接口规范（PDF）', null, '上面那份规范的排版版本，分页相同；这里只看 Markdown 版', [], false),
-      KB_DOC('cc1-platform-notes.md', 'CC-1 平台说明', 'CC1-PN', '目标、仿真的 CC-1、资源限额、启动顺序、日志格式、工具链和台架', [['节', 23]]),
-      KB_DOC('team-rules.md', '团队规则', 'TR', 'C++ 规则、构建选项、分析器设置、分诊规则、修复轮数和完成的定义', [['节', 22]]),
-      KB_DOC('findings-backlog.md', '静态分析待办', null, '当前版本的静态分析发现，标 fix 的进本批，标 later 的留在待办', [['发现', 30], ['fix', 22], ['later', 8]]),
-      KB_DOC('cc1-gateway.dbc', 'CAN 数据库（DBC）', null, '报文、信号、周期和 SNA 值；规范 §3.1 的表从这里来', [['报文', 9], ['信号', 24]]),
-      KB_DOC('vss-mapping.yaml', 'VSS 信号映射', null, '每个发布的信号路径（COVESA VSS v6.1 名字）对应哪个 CAN 信号', [['信号路径', 24]]),
-      KB_DOC('facts/signals.yaml', '事实条目 · 信号', null, '从规范里摘出的每个信号，带页和节', [['条目', 24]]),
-      KB_DOC('facts/messages.yaml', '事实条目 · 报文', null, '从规范里摘出的每个报文，带页和节', [['条目', 9]]),
-      KB_DOC('facts/rules.yaml', '事实条目 · 规则', null, '从规范里摘出的每条规则，带页和节', [['条目', 39]]),
+      KB_DOC('rb1-robot-notes.md', 'RB-1 机器人说明', 'RB1-NOTES', '机械、电机和 IMU、控制器固件、串口、flash 布局和镜像、安全条件、证据等级；引用要写页码', [['节', 30], ['页', 8]]),
+      KB_DOC('rb1-robot-notes.pdf', 'RB-1 机器人说明（PDF）', null, '上面那份说明的排版版本，分页相同；这里只看 Markdown 版', [], false),
+      KB_DOC('team-rules.md', '团队规则', 'TR', '固件规则、两套构建、资源限额、需求和冻结的测试、有界的修复、物理动作、完成的定义', [['节', 20]]),
+      KB_DOC('requirement.md', '变更请求 REQ-RB1-007', 'REQ-RB1-007', '执行器保护里的恢复限制和它的验收条件', [['验收条件', 7]]),
+      KB_DOC('hazard-log.md', '危害记录', 'HL', '固件改动的危害，每条的措施和验证它的检查或关卡', [['危害', 10]]),
+      KB_DOC('tests/push-tests.yaml', '推测试', null, '冻结的推测试：测试点、种子、通过阈值，每个阈值引一个事实条目', [['测试点', 6]]),
+      KB_DOC('facts/parameters.yaml', '事实条目 · 参数', null, '从说明和需求里摘出的参数，带页和节', [['条目', 25]]),
+      KB_DOC('facts/rules.yaml', '事实条目 · 规则和限值', null, '从说明和需求里摘出的规则和限值，带页和节', [['条目', 19]]),
     ],
   }
 }
@@ -838,22 +720,16 @@ export function knowledgeTextOf(path: string): KnowledgeText {
 export function scorecardOf(b: Board): Scorecard {
   const r = b.run!
   const row: ScoreRun = {
-    id: r.id, title: r.title, status: r.status, started_at: r.started_at, signed: !!r.signoff,
-    findings: { fixed: 17, justified: 2, deferred: 3 }, overturned: { ids: ['F-021'], by_person: ['F-021'], by_reviewer: [] },
-    times: { triage_s: 1800, first_pass_s: 5400, signoff_s: r.signoff ? r.signoff.at - r.started_at : null },
-    build_rounds: 1, caught: { build: 1, static: 1, unit: 1, size: 0, trace: 0 }, logdiff: { differences: 2, unexplained: 0 },
-    bench: { approved: 2, refused: 0, reconciled: 0 }, rerun_differs: r.release ? r.release.differs.map((d) => d.name) : null,
-    tool_calls: null, commit_sizes: null,
+    id: r.id, title: r.title, status: r.status, started_at: r.started_at, signed: !!r.signoff, hours: null,
+    candidates: { tried: 2, passed: 1 }, times: { freeze_s: 1200, first_twin_pass_s: 4200, signoff_s: r.signoff ? r.signoff.at - r.started_at : null },
+    build_rounds: 1, caught: { build: 1, static: 0, unit: 0, size: 0, trace: 0, sbom: 0, fidelity: 0, twin: 1 },
+    blocked: { build: 0, static: 0, unit: 0, size: 0, trace: 0, sbom: 0, fidelity: 0, twin: 0 }, tiers: { mock: 1, simulation: 2, '—': 5 },
+    twin: null, refused_for: { signature: 0, digest: 0, sequence: 0 }, unsafe_refusals: 0, not_predicted: 0, back_to_back: null,
+    bench: { approved: 2, refused: 0, reconciled: 0, confirmed: 1, reverted: 0, moves: 1 }, findings: null, overturned: null, logdiff: null,
+    rerun_differs: r.release ? r.release.differs.map((d) => d.name) : null, tool_calls: null, commit_sizes: null,
   }
-  const sizes = r.commit_sizes?.commits ?? []
-  if (sizes.length) {
-    const nm = sizes.map((c) => c.not_moved).sort((a, b) => a - b)
-    const big = sizes.reduce((a, c) => (c.not_moved > a.not_moved ? c : a))
-    const mid = nm.length % 2 ? nm[(nm.length - 1) / 2] : (nm[nm.length / 2 - 1] + nm[nm.length / 2]) / 2
-    row.commit_sizes = { commits: sizes.length, max_not_moved: big.not_moved, median_not_moved: mid, max_sha: big.sha }
-  }
-  return { runs: [row], total: { runs: 1, findings: row.findings, overturned: 1, build_rounds: 1, caught: row.caught, logdiff: row.logdiff,
-    bench: row.bench, rerun_differs: row.rerun_differs?.length ?? null, tool_calls: null } }
+  return { runs: [row], total: { runs: 1, findings: null, overturned: null, logdiff: null, candidates: row.candidates, build_rounds: 1, caught: row.caught,
+    blocked: row.blocked, refused_for: row.refused_for, bench: row.bench, rerun_differs: row.rerun_differs?.length ?? null, tool_calls: null } }
 }
 
 export const FIXTURES = {
@@ -866,9 +742,9 @@ export const FIXTURES = {
   failed: failedBoard,
   empty: () => emptyBoard(),
   multi: () => multiRunBoard(),
-  vstatd: () => vstatdBoard('bench'),
-  'vstatd-triage': () => vstatdBoard('triage'),
-  'vstatd-release': () => vstatdBoard('release'),
+  robot: () => robotBoard('flash'),
+  'robot-freeze': () => robotBoard('freeze'),
+  'robot-done': () => robotBoard('done'),
 } as const
 
 export type FixtureName = keyof typeof FIXTURES
@@ -878,33 +754,31 @@ export function teamOf(missing: string[] = []): TeamPreview {
   const role = (key: string, title: string, icon: string, template: string, aidlc_agent: string, phase: string, writable: string, gate = '') =>
     ({ key, title, icon, template, aidlc_agent, phase, writable, gate })
   const roles = [
-    role('triage', '分诊', 'scope', 'embedded-developer-agent', 'aidlc-developer-agent', 'inception', 'docs/aidlc/triage.json、docs/aidlc/triage.md', '分诊'),
-    role('architect', '架构师', 'architect', 'embedded-architect-agent', 'aidlc-architect-agent', 'inception', 'docs/aidlc/refactor-plan.md、docs/aidlc/work-split.json、docs/aidlc/plan.json', '开工'),
-    role('tester', '测试', 'tester', 'embedded-quality-agent', 'aidlc-quality-agent', 'construction', 'tests/**、docs/aidlc/tests.md'),
-    role('dev-fix', '开发 · 修复', 'backend', 'embedded-developer-agent', 'aidlc-developer-agent', 'construction', '按架构师的分工'),
-    role('dev-refactor', '开发 · 重构', 'frontend', 'embedded-developer-agent', 'aidlc-developer-agent', 'construction', '按架构师的分工'),
-    role('reviewer', '评审', 'reviewer', 'embedded-architecture-reviewer-agent', 'aidlc-architecture-reviewer-agent', 'review', '只读'),
+    role('analyst', '分析', 'scope', 'robot-architect-agent', 'aidlc-architect-agent', 'inception', 'docs/aidlc/change-review.md', '需求冻结'),
+    role('designer', '设计', 'architect', 'robot-architect-agent', 'aidlc-architect-agent', 'inception', 'docs/aidlc/design.md、docs/aidlc/work-split.json、docs/aidlc/plan.json', '开工'),
+    role('tester', '测试', 'tester', 'robot-quality-agent', 'aidlc-quality-agent', 'construction', 'tests/**、docs/aidlc/tests.md'),
+    role('developer', '开发', 'backend', 'robot-developer-agent', 'aidlc-developer-agent', 'construction', '按设计的分工'),
+    role('reviewer', '评审', 'reviewer', 'robot-architecture-reviewer-agent', 'aidlc-architecture-reviewer-agent', 'review', '只读'),
   ]
   const check = (name: string, when: string, owner: string | null, max_rounds = 2) => ({ name, when, owner, max_rounds })
   return {
-    name: 'AIDLC-Embedded团队', roles, error: '',
-    checks: [check('build', 'before_bench', 'dev-fix', 3), check('static', 'before_bench', 'dev-fix'), check('unit', 'before_bench', 'dev-fix'),
-      check('size', 'before_bench', 'dev-refactor'), check('trace', 'before_bench', 'dev-fix'), check('runtime-limits', 'after_bench', 'dev-fix'),
-      check('logdiff', 'after_bench', 'dev-fix'), check('release', 'release', null)],
+    name: 'AIDLC-Robot团队', roles, error: '',
+    checks: [check('build', 'before_bench', 'developer', 3), check('static', 'before_bench', 'developer'), check('unit', 'before_bench', 'developer'),
+      check('size', 'before_bench', 'developer'), check('trace', 'before_bench', 'developer'), check('sbom', 'before_bench', 'developer'),
+      check('fidelity', 'before_bench', null), check('twin', 'before_bench', 'developer', 3)],
     templates: [...new Set(roles.map((r) => r.template))].sort().map((name) => ({ name, present: !missing.includes(name) })),
-    knowledge: { name: 'vstatd', present: true, items: 14, status: 'synced', files_total: 14, files_done: 14, path: '~/workplace/vstatd/knowledge' },
+    knowledge: { name: 'rb1', present: true, items: 8, status: 'synced', files_total: 8, files_done: 8, path: '~/workplace/rb1' },
   }
 }
 
-/** GET /runs/<id>/flow: the vstatd run (vstatdBoard('release')) from its requirement to the sign-off it waits for. */
-export function flowOf(b: Board = vstatdBoard('release')): RunFlow {
+/** GET /runs/<id>/flow: the rb1 run (robotBoard('done')) from its change request to the hold before sign-off. */
+export function flowOf(b: Board = robotBoard('done')): RunFlow {
   const r = b.run!
   const RESULT: Record<string, FlowResult> = { 批准: 'approved', 不过: 'fail', 通过: 'pass', 不同: 'differs' }
   const said = (label: string, role: string | null): Pick<FlowSegment, 'code' | 'params'> => {
     if (label.startsWith('等人批准')) return { code: 'flow.gate', params: { g_gate: role } }
     if (label.startsWith('操作台')) return { code: 'flow.console', params: { action: label.split(' · ')[1] } }
     if (label.startsWith('检查 第')) return { code: 'flow.checks', params: { n: Number(/\d+/.exec(label)![0]) } }
-    if (label === '台架之后的检查') return { code: 'flow.after_bench', params: null }
     if (label === '独立重跑全部检查') return { code: 'flow.rerun', params: null }
     const round = /^.+ · 第 (\d+) 轮$/.exec(label)
     if (round) return { code: 'flow.agent.round', params: { r_role: role, n: Number(round[1]) } }
@@ -913,78 +787,65 @@ export function flowOf(b: Board = vstatdBoard('release')): RunFlow {
   const seg = (kind: FlowSegment['kind'], from: number, to: number, label: string, role: string | null = null, result: string | null = null, open = false): FlowSegment =>
     ({ kind, from, to, role, label, ...said(label, role), result, result_code: result ? RESULT[result] : null, open })
   const segments = [
-    seg('agent', 20, 1500, '分诊 · 第 1 轮', 'triage'), seg('gate', 1510, 1800, '等人批准 · 分诊', 'triage', '批准'),
-    seg('agent', 1810, 2600, '架构师 · 第 1 轮', 'architect'), seg('gate', 2610, 2700, '等人批准 · 开工', 'architect', '批准'),
-    seg('agent', 2710, 3300, '测试 · 第 1 轮', 'tester'), seg('agent', 3310, 4300, '开发 · 修复 · 第 1 轮', 'dev-fix'),
-    seg('agent', 3315, 4500, '开发 · 重构 · 第 1 轮', 'dev-refactor'), seg('checks', 4520, 4900, '检查 第 1 轮', null, '不过'),
-    seg('agent', 4910, 5200, '开发 · 修复 · 修复 build', 'dev-fix'), seg('checks', 5210, 5400, '检查 第 2 轮', null, '通过'),
-    seg('agent', 5410, 5800, '评审 · 第 1 轮', 'reviewer'), seg('console', 5900, 5960, '操作台 · deploy', null, '批准'),
-    seg('console', 6100, 6160, '操作台 · replay', null, '批准'), seg('checks', 6600, 6800, '台架之后的检查', null, '通过'),
-    seg('rerun', 6810, 7300, '独立重跑全部检查', null, '不同'),
+    seg('agent', 20, 900, '分析 · 第 1 轮', 'analyst'), seg('gate', 920, 1200, '等人批准 · 需求冻结', 'analyst', '批准'),
+    seg('agent', 1270, 1990, '设计 · 第 1 轮', 'designer'), seg('gate', 2000, 2100, '等人批准 · 开工', 'designer', '批准'),
+    seg('agent', 2110, 2590, '测试 · 第 1 轮', 'tester'), seg('agent', 2610, 3900, '开发 · 第 1 轮', 'developer'),
+    seg('checks', 3910, 4200, '检查 第 1 轮', null, '通过'), seg('agent', 4210, 4600, '评审 · 第 1 轮', 'reviewer'),
+    seg('console', 4700, 4880, '操作台 · flash', null, '批准'), seg('console', 4950, 5050, '操作台 · move', null, '批准'),
+    seg('rerun', 5110, 5800, '独立重跑全部检查', null, '不同'),
   ]
   return {
-    run: r.id, title: r.title, status: r.status, started_at: r.started_at, end: 7300, live: false, signed: !!r.signoff,
+    run: r.id, title: r.title, status: r.status, started_at: r.started_at, end: 5800, live: false, signed: !!r.signoff,
     segments,
-    marks: [{ at: 1800, kind: 'approved', role: 'triage', label: '人批准了分诊', code: 'approved', params: { g_gate: 'triage' } },
-      { at: 2700, kind: 'approved', role: 'architect', label: '人批准了开工', code: 'approved', params: { g_gate: 'architect' } },
-      { at: 4900, kind: 'check_fail', role: null, label: '检查不过：build', code: 'flow.check_fail', params: { checks: ['build'] } },
-      { at: 4901, kind: 'bounce', role: 'dev-fix', label: 'build 失败，打回开发 · 修复', code: 'bounce.tests', params: { cases: ['build'], r_role: 'dev-fix' } }],
+    marks: [{ at: 1200, kind: 'approved', role: 'analyst', label: '人批准了需求冻结', code: 'approved', params: { g_gate: 'analyst' } },
+      { at: 2100, kind: 'approved', role: 'designer', label: '人批准了开工', code: 'approved', params: { g_gate: 'designer' } }],
     roles: r.roles.map((l) => ({ key: l.key, title: l.title, title_en: l.title_en, gate_label: l.gate_label, gate_label_en: l.gate_label_en, icon: l.icon })),
-    totals: { elapsed_s: 7300, agent_s: 4705, person_s: 510, gate_s: 390, console_s: 120, check_s: 1260, credits: 18.4, check_rounds: 3, send_backs: 1 },
+    totals: { elapsed_s: 5800, agent_s: 3600, person_s: 660, gate_s: 380, console_s: 280, check_s: 980, credits: 12.1, check_rounds: 1, send_backs: 0 },
   }
 }
 
-const BOARD_BY = 'Kiro Crew 看板（you，rb1-team）'
-// the flags audit.py gives these entries: answers that differ from the proposal, where a bench decision was made, an action's result
+// the flags audit.py gives these entries: where a bench decision was made, an action's result
 const flagsOf = (actor: AuditActor, who: string, step: string, what: string, evidence: string): AuditEntry['flags'] => {
   const differs = evidence.split('与建议不同').length - 1
   const result = /结果 (\w+)/.exec(what)?.[1]
-  return { ...(differs ? { differs } : {}), ...(actor === 'person' && step === 'bench' ? { where: who.includes('看板') ? 'board' as const : 'console' as const } : {}),
+  return { ...(differs ? { differs } : {}), ...(actor === 'person' && step === 'bench' ? { where: 'console' as const } : {}),
     ...(result ? { result } : {}) }
 }
 const audit = (t0: number, rows: [number, AuditActor, string, string, string, string?][]): AuditEntry[] =>
   rows.map(([dt, actor, who, step, what, evidence = '']) => ({ at: t0 + dt, iso: new Date((t0 + dt) * 1000).toISOString().slice(0, 19) + 'Z', seq: null, actor, who, step, what, evidence,
     flags: flagsOf(actor, who, step, what, evidence) }))
 
-/** GET /runs/<id>/audit: the vstatd run (vstatdBoard('release')), every decision and action as audit.py records them. */
-export function auditOf(b: Board = vstatdBoard('release')): AuditTrail {
+/** GET /runs/<id>/audit: the rb1 run (robotBoard('done')), every decision and action as audit.py records them. */
+export function auditOf(b: Board = robotBoard('done')): AuditTrail {
   const r = b.run!
   return {
     run: r.id, title: r.title, requirement: r.requirement, team: r.team.name, base: r.base, status: r.status,
     entries: audit(r.started_at, [
       [0, 'person', '负责人', '', `运行开始：${r.title}`],
-      [20, 'agent', '分诊', 'triage', '分诊开工'],
-      [1490, 'agent', '分诊', 'triage', '分诊完成：22 个 fix、3 个 justify、5 个 defer，加 F-031 重构', 'F-031 VSTATD-IF-4.2'],
-      [1500, 'agent', '分诊', 'triage', '分诊的分诊：5 件要人决定，25 条照分诊做（见分诊文档）'],
-      [1510, 'app', 'app', 'gate-triage', '关卡打开，等人批准：分诊'],
-      [1800, 'person', '王经理', 'gate-triage', '分诊批准（王经理），记在 triage.json（sha256 6f1e0c2a9b3d）', 'sha256 6f1e0c2a9b3d Q1=A；Q2=A；Q3=A；Q4=A；Q5=A'],
-      [2600, 'agent', '架构师', 'architect', '架构师完成：Service::run() 拆成 4 个函数，两个开发按源文件分工'],
-      [2610, 'app', 'app', 'gate-start', '关卡打开，等人批准：开工'],
-      [2700, 'person', '负责人', 'gate-start', '人批准了开工', 'Q1=B（与建议不同）'],
-      [3300, 'app', 'app', 'tests-first', '测试的新测试在需求提交上都失败了，开发开工', 'T-F003 T-F012'],
-      [4300, 'app', 'app', 'dev', '开发 · 修复的分支合入运行分支', 'commit 3c9a1f07b2e4'],
-      [4900, 'app', 'app', 'before', '测试 4/5', 'build=FAIL static=PASS unit=PASS size=PASS trace=PASS'],
-      [4901, 'app', 'app', 'before', 'build 失败，打回开发 · 修复'],
-      [5400, 'app', 'app', 'before', '测试 5/5：全绿', 'build=PASS static=PASS unit=PASS size=PASS trace=PASS'],
-      [5800, 'agent', '评审', 'review', '审查：可以交付'],
-      [5890, 'app', 'app', 'bench', '向操作台请求部署：vstatd, 133240 bytes', '请求 20261103T094046-deploy-2570 摘要 bc93723c0cb0'],
-      [5960, 'person', BOARD_BY, 'bench', '看板批准部署', '请求 20261103T094046-deploy-2570 摘要 bc93723c0cb0'],
-      [5990, 'bench', '台架', 'bench', '部署结果 ok：installed', '请求 20261103T094046-deploy-2570 摘要 bc93723c0cb0'],
-      [6160, 'person', 'you@mac (/dev/ttys003)', 'bench', '操作台批准回放', '请求 20261103T101353-replay-0f40 摘要 bc93723c0cb0'],
-      [6800, 'app', 'app', 'after', '台架之后的检查 2/2', 'logdiff=PASS runtime-limits=PASS'],
-      [7300, 'app', 'app', 'rerun', '独立重跑：release.sh PASS，和上一轮结果不同的检查：size', 'build=PASS static=PASS size=FAIL'],
+      [20, 'agent', '分析', 'analyst', '分析开工'],
+      [900, 'agent', '分析', 'analyst', '分析完成：HL-3、HL-8 受影响', 'HL-3 HL-8 REQ-RB1-007 AC-1'],
+      [920, 'app', 'app', 'gate-freeze', '关卡打开，等人批准：需求冻结'],
+      [1201, 'person', 'alice', 'gate-freeze', '需求冻结批准（alice）：app 写了 checks/frozen.json，冻结 4 个文件', 'checks/frozen.json requirement.md=a1a1a1a1a1a1'],
+      [1260, 'app', 'app', 'gate-freeze', '冻结之后在需求提交上跑 trace.sh：PASS', 'trace=PASS'],
+      [2100, 'person', '负责人', 'gate-start', '人批准了开工'],
+      [2600, 'app', 'app', 'tests-first', '测试的新测试在开工提交上都失败了，开发开工', 'test_recovery_limit'],
+      [4200, 'app', 'app', 'before', '测试 8/8：全绿', 'build=PASS static=PASS unit=PASS size=PASS trace=PASS sbom=PASS fidelity=PASS twin=PASS'],
+      [4600, 'agent', '评审', 'review', '审查：可以交付'],
+      [4700, 'app', 'app', 'bench', '向操作台请求刷写', `请求 20261214T102500-flash-3fa1 摘要 ${PAYLOAD.slice(0, 12)}`],
+      [4880, 'person', 'alice@mac (/dev/ttys003)', 'bench', '操作台批准刷写', `请求 20261214T102500-flash-3fa1 摘要 ${PAYLOAD.slice(0, 12)}`],
+      [4900, 'bench', '台架', 'bench', '刷写结果 confirmed：confirmed 0.09 s after the jump', `请求 20261214T102500-flash-3fa1 摘要 ${PAYLOAD.slice(0, 12)}`],
+      [5800, 'app', 'app', 'rerun', '签字前的独立重跑：BLOCKED', 'build=PASS'],
     ]),
   }
 }
 
-/** GET /audit/bench: the baseline replay, requested at the console and approved on the board. */
+/** GET /audit/bench: a flash requested by a person's own tools at the console, and its decision there. */
 export function benchAuditOf(at: number = raw.at): AuditTrail {
   return {
     run: '', title: '台架动作（不属于任何运行）', requirement: '', team: '', base: '', status: '',
     entries: audit(at - 3600, [
-      [0, 'bench', 'bench tools', 'bench', '向操作台请求回放', '请求 20261103T101353-replay-0f40 摘要 bc93723c0cb0'],
-      [76, 'person', BOARD_BY, 'bench', '看板批准回放', '请求 20261103T101353-replay-0f40 摘要 bc93723c0cb0'],
-      [88, 'bench', '台架', 'bench', '回放结果 ok：replay drive-01 to ~/workplace/rb1-team/baseline', '请求 20261103T101353-replay-0f40 摘要 bc93723c0cb0'],
+      [0, 'bench', 'bench tools', 'bench', '向操作台请求刷写', `请求 20261214T094307-flash-ac78 摘要 ${PAYLOAD.slice(0, 12)}`],
+      [76, 'person', 'alice@mac (/dev/ttys003)', 'bench', '操作台批准刷写', `请求 20261214T094307-flash-ac78 摘要 ${PAYLOAD.slice(0, 12)}`],
     ]),
   }
 }

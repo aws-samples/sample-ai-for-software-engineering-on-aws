@@ -165,16 +165,19 @@ export function SettingsView() {
         <PathField id="st-build-config" label={tr('settings.servers.build')} help={tr('settings.servers.build.hint')}
           value={draft.server_configs.build} dflt={d.server_configs.build}
           onChange={(v) => set({ server_configs: { ...draft.server_configs, build: v } })} />
-        <PathField id="st-bench-config" label={tr('settings.servers.bench')} help={tr('settings.servers.bench.hint')}
-          value={draft.server_configs.bench} dflt={d.server_configs.bench}
-          onChange={(v) => set({ server_configs: { ...draft.server_configs, bench: v } })} />
+        <PathField id="st-twin-config" label={tr('settings.servers.twin')} help={tr('settings.servers.twin.hint')}
+          value={draft.server_configs.twin} dflt={d.server_configs.twin}
+          onChange={(v) => set({ server_configs: { ...draft.server_configs, twin: v } })} />
+        <PathField id="st-robot-config" label={tr('settings.servers.robot')} help={tr('settings.servers.robot.hint')}
+          value={draft.server_configs.robot} dflt={d.server_configs.robot}
+          onChange={(v) => set({ server_configs: { ...draft.server_configs, robot: v } })} />
       </section>
 
       <section className="kt-card" data-testid="st-direct">
         <h3>{tr('settings.direct')}</h3>
         <p className="st-why">{servers ? tr('settings.direct.off') : tr('settings.direct.why')}</p>
-        <PathField id="st-baseline" label={tr('settings.direct.baseline')} help={tr('settings.direct.baseline.hint')}
-          value={draft.baseline} dflt={d.baseline} onChange={(v) => set({ baseline: v })} />
+        <PathField id="st-twin-version" label={tr('settings.direct.twinVersion')} help={tr('settings.direct.twinVersion.hint')}
+          value={draft.twin_version} dflt={d.twin_version} onChange={(v) => set({ twin_version: v })} />
         <PathField id="st-docker-runner" label={tr('settings.direct.runner')} help={tr('settings.direct.runner.hint')}
           value={draft.docker.runner} dflt={d.docker.runner} guard
           onChange={(v) => set({ docker: { ...draft.docker, runner: v } })} />
@@ -184,14 +187,8 @@ export function SettingsView() {
       </section>
 
       <section className="kt-card" data-testid="st-approve">
-        <h3>{tr('settings.approve')} <span className="st-guard">{tr('settings.approve.guard')}</span></h3>
-        <p className="st-why">{tr('settings.approve.why')}</p>
-        <div className="st-field st-check">
-          <input id="st-board-decides" type="checkbox" checked={draft.board_decides}
-            onChange={(e) => set({ board_decides: e.target.checked })} />
-          <label htmlFor="st-board-decides">{tr('settings.approve.label')}</label>
-        </div>
-        <small className="st-off">{tr('settings.approve.hint')}</small>
+        <h3>{tr('settings.approve')}</h3>
+        <p className="st-why">{tr('settings.Robot.approve')}</p>
       </section>
 
       {release && (

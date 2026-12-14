@@ -9,7 +9,7 @@
 import { optionText, questionText } from '../i18n/events'
 import { useEffect, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
 import { useAppApi } from '../api'
-import type { Board, Delivery, GateDecision, GateQuestion, RunDetail, TalkLine, TeamPreview, TestWall } from '../types'
+import type { Board, Delivery, FreezeView, GateDecision, GateQuestion, RunDetail, TalkLine, TeamPreview, TestWall } from '../types'
 import { AIDLC_AGENTS, BASE, FINISHED, PHASES, expertsOf, LIVE, WORKING, aidlcUse, fmtAgo, fmtClock, fmtCredits, fmtSpan, isRunActive, laneMeta, runMeta, saving } from './format'
 import { useChangeCount, useServerNow, useSinceSnapshot, useTween } from './hooks'
 import { groupByAc } from './TestWall'
@@ -20,7 +20,7 @@ import { FlowSteps } from './DivisionGrid'
 import { ReadinessPanel, ReadinessSummary, useReadiness } from './FlowStrip'
 import { BenchAudit } from './Audit'
 import { KnowledgeHome } from './Knowledge'
-import { BacklogHome } from './Backlog'
+import { FreezeFiles } from './Freeze'
 import { fileApp, t as tr, thisHost } from '../i18n'
 
 // ---------------------------------------------------------------------------------------------
@@ -582,15 +582,19 @@ export type GateRisk = { what: string; amount: number | null }
 
 /** A gate: 批准 (with an answer for each question the role put to the person), 讨论 (it answers; the gate stays open),
  * or 退回. What was said in a 讨论 so far is shown in all three; at a writing role's gate, the stage's documents too. */
-export function GateDialog({ label, who = '', decision, preset, presetRisk, askRisk = false, split, skips, report, onReport, overrule = false, delivery, questions = [], talk = [], outputs = [], replay = false, onConfirm, onCancel }: {
+export function GateDialog({ label, who = '', decision, preset, presetRisk, askRisk = false, split, skips, report, onReport, overrule = false, delivery, questions = [], talk = [], outputs = [], replay = false, freeze, onConfirm, onCancel }: {
   label: string; who?: string; decision: GateDecision; preset?: string; presetRisk?: GateRisk | null; askRisk?: boolean; split?: { key: string; title: string; icon: string; assignment: string }[]
+  /** 需求冻结 (D4, D5): the files and their SHA-256; approving needs the person's name, which the app writes into
+   * checks/frozen.json; 退回 here is changing the requirement, which ends the run. */
+  freeze?: FreezeView | null
   /** A replay: the gate's questions as they were asked, nothing answered or sent. */
   replay?: boolean
   skips?: { key: string; title: string; why: string }[]; report?: string; onReport?: () => void; overrule?: boolean; delivery?: Delivery
   questions?: GateQuestion[]; talk?: TalkLine[]; outputs?: { key: string; title: string; icon: string; onOpen: () => void }[]
-  onConfirm: (note: string, delivery?: DeliveryPick, answers?: GateAnswers, risk?: GateRisk) => Promise<void>; onCancel: () => void
+  onConfirm: (note: string, delivery?: DeliveryPick, answers?: GateAnswers, risk?: GateRisk, by?: string) => Promise<void>; onCancel: () => void
 }) {
   const [note, setNote] = useState('')
+  const [by, setBy] = useState(() => (freeze ? localStorage.getItem('rb1-team:signer') || '' : ''))
   const [risk, setRisk] = useState({ what: '', wan: '' }) // 退回: what it keeps from going live, the amount in 万元
   const [pick, setPick] = useState<DeliveryPick | null>(delivery ? { name: delivery.name, kind: delivery.kind, size: delivery.size, line: delivery.line } : null)
   const [answers, setAnswers] = useState<GateAnswers>(() => Object.fromEntries(questions.map((q) => [q.id, { choice: q.recommend || q.options[0]?.key || '', text: '' }])))
@@ -614,6 +618,10 @@ export function GateDialog({ label, who = '', decision, preset, presetRisk, askR
       setErr(tr('board.Header.130'))
       return
     }
+    if (freeze && approve && !by.trim()) {
+      setErr(tr('board.Freeze.needName'))
+      return
+    }
     if (!approve && !discuss && !overrule && !note.trim()) {
       setErr(tr('board.Header.131'))
       return
@@ -627,15 +635,19 @@ export function GateDialog({ label, who = '', decision, preset, presetRisk, askR
     setErr('')
     try {
       const r = riskOut()
-      await (asking ? onConfirm(note.trim(), pick ?? undefined, answers) : approve && pick ? onConfirm(note.trim(), pick) : r ? onConfirm(note.trim(), undefined, undefined, r) : onConfirm(note.trim()))
+      if (freeze && approve) localStorage.setItem('rb1-team:signer', by.trim())
+      await (freeze ? onConfirm(note.trim(), undefined, undefined, undefined, approve ? by.trim() : undefined)
+        : asking ? onConfirm(note.trim(), pick ?? undefined, answers) : approve && pick ? onConfirm(note.trim(), pick) : r ? onConfirm(note.trim(), undefined, undefined, r) : onConfirm(note.trim()))
     } catch (x) {
       setErr(errorText(x))
       setBusy(false)
     }
   }
-  const title = replay ? tr('board.Header.replayTitle', { p0: label }) : discuss ? tr('board.Header.133', { p0: label }) : overrule ? (approve ? tr('board.Header.134', { p0: label }) : tr('board.Header.135', { p0: label })) : approve ? tr('board.Header.136', { p0: label }) : tr('board.Header.137', { p0: label })
+  const title = replay ? tr('board.Header.replayTitle', { p0: label }) : freeze && back ? tr('board.Freeze.changeTitle') : discuss ? tr('board.Header.133', { p0: label }) : overrule ? (approve ? tr('board.Header.134', { p0: label }) : tr('board.Header.135', { p0: label })) : approve ? tr('board.Header.136', { p0: label }) : tr('board.Header.137', { p0: label })
   const lead = replay
     ? tr('board.Header.replayLead')
+    : freeze && back ? tr('board.Freeze.changeLead')
+    : freeze && approve ? tr('board.Freeze.approveLead')
     : discuss
     ? tr('board.Header.138', { p0: who || tr('common.it') })
     : overrule ? (approve ? tr('board.Header.139') : tr('board.Header.140'))
@@ -646,6 +658,12 @@ export function GateDialog({ label, who = '', decision, preset, presetRisk, askR
     <div className={`kt-confirm kt-gate-dialog${approve ? ' is-approve' : ''}${discuss ? ' is-discuss' : ''}`} role="dialog" aria-labelledby="kt-gate-title" data-testid="kt-gate-dialog">
       <strong id="kt-gate-title">{title}</strong>
       <span>{lead}</span>
+      {freeze && !discuss && <FreezeFiles freeze={freeze} />}
+      {freeze && approve && !replay && (
+        <label className="kt-gate-by" data-testid="kt-freeze-by">
+          {tr('board.Freeze.by')} <input aria-label={tr('board.Freeze.by')} value={by} maxLength={60} onChange={(e) => setBy(e.target.value)} />
+        </label>
+      )}
       {outputs.length > 0 && (
         <p className="kt-gate-docs" data-testid="kt-gate-docs">
           <span className="kt-dim">{tr('board.Header.146')}</span>
@@ -777,7 +795,7 @@ export function GateDialog({ label, who = '', decision, preset, presetRisk, askR
           </button>
         )}
         <button type="button" className={`kt-btn is-solid${approve || discuss ? ' is-primary' : ' is-danger'}`} onClick={confirm} disabled={busy}>
-          {busy ? tr('board.Header.192') : discuss ? tr('board.Header.193') : overrule && approve ? tr('board.Header.194') : approve ? tr('board.Header.195') : tr('board.Header.196')}
+          {busy ? tr('board.Header.192') : discuss ? tr('board.Header.193') : overrule && approve ? tr('board.Header.194') : freeze && approve ? tr('board.Freeze.approveButton') : approve ? tr('board.Header.195') : freeze ? tr('board.Freeze.changeButton') : tr('board.Header.196')}
         </button>
         <button type="button" className="kt-btn" onClick={onCancel}>
           {tr('board.Header.110')}
@@ -811,7 +829,6 @@ export function EmptyStart({ onStart }: { onStart: StartFn }) {
       <ReadinessPanel state={ready} />
       <FlowSteps />
       <KnowledgeHome />
-      <BacklogHome />
       <BenchAudit />
     </section>
   )

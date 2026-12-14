@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { diffRuns } from '../board/diff'
-import { FIXTURES, failedBoard, finishedBoard, scenario, startedBoard, troubleBoard, vstatdBoard } from './fixtures'
+import { FIXTURES, failedBoard, finishedBoard, scenario, startedBoard, troubleBoard, robotBoard } from './fixtures'
 
 describe('the preview fixtures', () => {
   it('scenario() plays forward: one run, seq only grows, tests go 6 → 12, it ends done', () => {
@@ -44,20 +44,18 @@ describe('the preview fixtures', () => {
     expect(FIXTURES.multi().runs).toHaveLength(3)
   })
 
-  it('the vstatd boards show vstatd work: reference-project paths, commits citing findings, events up to the snapshot', () => {
-    for (const stage of ['triage', 'bench', 'release'] as const) {
-      const b = vstatdBoard(stage)
+  it('the robot boards show the rb1 team: its five roles, the freeze, the eight checks, events up to the snapshot', () => {
+    for (const stage of ['freeze', 'flash', 'done'] as const) {
+      const b = robotBoard(stage)
       const r = b.run!
-      const text = JSON.stringify([r.roles, r.events, r.ownership, r.delivery, r.issue])
-      expect(text).not.toMatch(/backend\/|frontend\/|AC-\d|活动报名|前端|后端/)
-      for (const l of r.roles) {
-        for (const f of l.files) expect(f.path).toMatch(/^(src|tests|docs\/aidlc)\//)
-        for (const c of l.commits) expect(c.subject).toMatch(/F-0\d\d/)
-      }
+      expect(r.roles.map((l) => l.key)).toEqual(['analyst', 'designer', 'tester', 'developer', 'reviewer'])
+      const text = JSON.stringify([r.roles, r.events, r.ownership])
+      expect(text).not.toMatch(/vstatd|F-0\d\d|triage|backend\/|frontend\//)
+      expect(r.freeze?.files.map((f) => f.name)).toEqual(['requirement.md', 'tests/push-tests.yaml', 'facts/parameters.yaml', 'facts/rules.yaml'])
       expect(Math.max(...r.events.map((e) => e.at))).toBeLessThanOrEqual(b.at)
     }
-    expect(vstatdBoard('bench').run!.events.map((e) => e.text)).toEqual(expect.arrayContaining([
-      '分诊交给人：F-008 说明、F-021 延后要你决定', '检查第 2 轮 static FAIL（F-018 还在报）、unit FAIL，退回开发 · 修复']))
-    expect(vstatdBoard('release').run!.events.map((e) => e.text)).toContain('看板批准部署（李工）')
+    expect(robotBoard('freeze').run!.freeze?.approved).toBeNull()
+    expect(robotBoard('flash').run!.tests.cases.map((c) => c.ac)).toEqual(['build', 'static', 'unit', 'size', 'trace', 'sbom', 'fidelity', 'twin'])
+    expect(robotBoard('flash').run!.bench?.board_decides).toBe(false)
   })
 })

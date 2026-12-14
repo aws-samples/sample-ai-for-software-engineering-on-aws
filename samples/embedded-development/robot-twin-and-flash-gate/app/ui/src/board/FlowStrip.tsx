@@ -2,16 +2,16 @@
  * The flow of flow.ts as the strip above the team graph during a run (the current step highlighted, done steps
  * checked, failed or held ones marked, and one line saying who must do what next); the home page draws the flow as
  * the 人机分工 grid (DivisionGrid.tsx). The strip is the overview; the graph, the lanes, the check wall
- * and the bench panel keep the details. Also the 准备情况 checklist of the empty state (GET /readiness).
+ * and the robot panel keep the details. Also the 准备情况 checklist of the empty state (GET /readiness). Neither
+ * approves a flash or a test move: those wait at the operator console only, and the board shows the command (D5).
  */
 import { useCallback, useEffect, useState } from 'react'
 import { useAppApi } from '../api'
 import type { Readiness, ReadinessItem, RunDetail } from '../types'
-import { Cmd, DecideRequest, Digest } from './Bench'
+import { Cmd, Digest } from './Bench'
 import { BASE, fmtAgo } from './format'
 import { WHO_LABEL, flowOf, type StepState } from './flow'
 import { errorText } from './useBoard'
-import { goneFinding, SuggestAgree, type Confirm } from './Finding'
 import { ReviewRedoBox } from './ReviewRedo'
 import { t as tr } from '../i18n'
 
@@ -19,9 +19,8 @@ const STATE_ICON: Record<StepState, string> = { todo: '', current: '●', done: 
 const STATE_LABEL: Record<StepState, string> = { todo: tr('board.FlowStrip.1'), current: tr('board.FlowStrip.2'), done: tr('board.FlowStrip.3'), failed: tr('board.FlowStrip.4'), held: tr('board.FlowStrip.5') }
 
 /** During a run: the steps in one row, and 现在：… */
-export function FlowStrip({ run, onFinding, onAgree, onRedo }: { run: RunDetail; onFinding?: () => void; onAgree?: Confirm; onRedo?: (b: { note: string; by: string }) => Promise<void> }) {
+export function FlowStrip({ run, onRedo }: { run: RunDetail; onRedo?: (b: { note: string; by: string }) => Promise<void> }) {
   const f = flowOf(run)
-  const gone = goneFinding(run.tests.held) // nothing a person fills in here can clear it: the panel says so instead
   return (
     <section className="kt-flow" aria-label={tr('board.FlowStrip.6')} data-testid="kt-flow">
       <ol className="kt-flow-row">
@@ -33,7 +32,7 @@ export function FlowStrip({ run, onFinding, onAgree, onRedo }: { run: RunDetail;
           </li>
         ))}
       </ol>
-      {onFinding && run.tests.held && f.steps.some((s) => s.state === 'held') ? (
+      {run.tests.held && f.steps.some((s) => s.state === 'held') ? (
         <div className="kt-ready-pending" role="status" data-testid="kt-flow-held">
           <b>{tr('board.FlowStrip.8')}</b>
           <ul>
@@ -45,27 +44,7 @@ export function FlowStrip({ run, onFinding, onAgree, onRedo }: { run: RunDetail;
               <ul>{run.tests.held.commands.map((c) => <li key={c}><code>{c}</code></li>)}</ul>
             </div>
           )}
-          {gone ? (
-            <p className="kt-warn" data-testid="kt-flow-held-gone">
-              {gone.commit ? tr('board.FlowStrip.45', { p0: gone.id, p1: gone.commit })
-                : gone.decision === 'defer' ? tr('board.FlowStrip.44', { p0: gone.id }) // fix in the backlog already
-                  : tr('board.FlowStrip.43', { p0: gone.id, p1: gone.decision })}
-            </p>
-          ) : (
-            <>
-              {onAgree && <SuggestAgree run={run} onConfirm={onAgree} />}
-              <span className="kt-dim">{tr('board.FlowStrip.9')}</span>
-              <span className="kt-start-actions">
-                <button
-                  type="button"
-                  className={`kt-btn${run.tests.held.suggest?.length ? '' : ' is-solid is-primary'}`}
-                  onClick={onFinding}
-                >
-                  {run.tests.held.suggest?.length ? tr('board.FlowStrip.10') : tr('board.FlowStrip.11')}
-                </button>
-              </span>
-            </>
-          )}
+          <span className="kt-dim">{tr('board.Robot.heldRetry')}</span>
         </div>
       ) : onRedo && run.review_redo ? (
         <ReviewRedoBox key={run.id} run={run} onConfirm={onRedo} />
@@ -78,7 +57,7 @@ export function FlowStrip({ run, onFinding, onAgree, onRedo }: { run: RunDetail;
 
 const NEEDED: Record<ReadinessItem['needed'], string> = { start: tr('board.FlowStrip.13'), checks: tr('board.FlowStrip.14'), bench: tr('board.FlowStrip.15') }
 const POLL_READY_MS = 5000
-const ACTION: Record<string, string> = { deploy: tr('board.FlowStrip.16'), restart: tr('board.FlowStrip.17'), replay: tr('board.FlowStrip.18') }
+const ACTION: Record<string, string> = { flash: tr('board.Robot.act.flash'), move: tr('board.Robot.act.move'), recover: tr('board.Robot.act.recover') }
 
 function itemState(i: ReadinessItem): { icon: string; tone: string; text: string } {
   if (i.running && i.ok === null) return { icon: '…', tone: 'run', text: tr('board.FlowStrip.19') }
@@ -124,24 +103,12 @@ export function ReadinessSummary({ r }: { r: Readiness | null }) {
 
 /** 准备情况: what a run needs on this Mac, each with its state and, when not ready, the command for it. */
 export function ReadinessPanel({ state }: { state: ReadinessState }) {
-  const { r, err, load } = state
-  const [asking, setAsking] = useState(false)
-  const doctor = r?.items.find((i) => i.key === 'doctor')
-  const redo = async () => {
-    setAsking(true)
-    await load(true)
-    setAsking(false)
-  }
+  const { r, err } = state
   return (
     <section className="kt-ready" id="kt-ready" aria-label={tr('board.FlowStrip.26')} data-testid="kt-ready">
       <header className="kt-ready-head">
         <h3>{tr('board.FlowStrip.26')}</h3>
         <span className="kt-dim">{tr('board.FlowStrip.27')}</span>
-        {doctor && (
-          <button type="button" className="kt-btn" onClick={() => void redo()} disabled={asking || doctor.running} title={tr('board.FlowStrip.28')}>
-            {doctor.running ? tr('board.FlowStrip.29') : tr('board.FlowStrip.30')}
-          </button>
-        )}
       </header>
       {err && <p className="kt-error" role="alert">{tr('board.FlowStrip.31')}{err}</p>}
       {r?.error && <p className="kt-warn" role="status">{r.error}</p>}
@@ -150,7 +117,7 @@ export function ReadinessPanel({ state }: { state: ReadinessState }) {
         <div className="kt-ready-pending" role="status" data-testid="kt-ready-pending">
           <b>{tr('board.FlowStrip.33')} {r.pending.length} {tr('board.FlowStrip.34')}</b>
           <span className="kt-dim">
-            {tr(r.board_decides === false ? 'board.FlowStrip.consoleOnly' : 'board.FlowStrip.35')}
+            {tr('board.Robot.consoleOnly')}
           </span>
           <ul>
             {r.pending.map((p) => (
@@ -162,10 +129,9 @@ export function ReadinessPanel({ state }: { state: ReadinessState }) {
                     {p.left_s !== null && tr('board.FlowStrip.36', { p0: Math.max(0, p.left_s) })}
                   </small>
                 </span>
-                {r.board_decides !== false && <DecideRequest id={p.id} digest={p.digest} onDone={() => void load()} />}
+                <Cmd cmd={p.approve} />
                 <details className="kt-ready-cli">
                   <summary>{tr('board.FlowStrip.37')}</summary>
-                  <Cmd cmd={p.approve} />
                   <Cmd cmd={p.refuse} />
                 </details>
               </li>

@@ -1,7 +1,7 @@
 /**
  * 设置 (settings/SettingsView.tsx): the page reads `GET /settings`, sends only what the person changed, puts a field
- * back to the team file's value with 恢复默认, says what the backend refused, and shows the build server's own
- * `bench_*` paths read only, with the lines to paste.
+ * back to the team file's value with 恢复默认, and says what the backend refused. It has no switch that lets the
+ * board approve a flash or a test move (D5).
  */
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -9,7 +9,7 @@ import { describe, expect, test } from 'vitest'
 
 import { apiCalls, setApiRoutes, StubApiError } from '../test/stubs/app-sdk'
 import { parseView, searchOf } from '../nav'
-import VstatdTeamApp from '../main'
+import Rb1TeamApp from '../main'
 import { SettingsView } from './SettingsView'
 import type { SettingsPage } from '../types'
 
@@ -17,23 +17,22 @@ const API = '/api/apps/rb1-team'
 
 const CONFIGS = {
   build: '~/workplace/rb1-team/server/build.toml',
-  bench: '~/workplace/rb1-team/server/bench.toml',
+  twin: '~/workplace/rb1-team/server/twin.toml',
+  robot: '~/workplace/rb1-team/server/robot.toml',
 }
 
 const DIRECT: SettingsPage = {
   settings: {
     mode: 'direct',
     server_configs: { ...CONFIGS },
-    baseline: '${sample}/bench/baseline',
+    twin_version: '',
     docker: { runner: '', host: '' },
-    board_decides: false,
   },
   defaults: {
     mode: 'direct',
     server_configs: { ...CONFIGS },
-    baseline: '${sample}/bench/baseline',
+    twin_version: '',
     docker: { runner: '', host: '' },
-    board_decides: false,
   },
   release: null,
 }
@@ -45,7 +44,7 @@ describe('设置', () => {
     expect(parseView('?view=settings')).toEqual({ kind: 'settings' })
     expect(searchOf({ kind: 'settings' })).toBe('?view=settings')
     setApiRoutes({ [`GET ${API}/settings`]: () => clone(DIRECT) })
-    render(<VstatdTeamApp pollMs={60_000} />)
+    render(<Rb1TeamApp pollMs={60_000} />)
     await userEvent.click(await screen.findByRole('tab', { name: '设置' }))
     expect(await screen.findByTestId('st-root')).toBeInTheDocument()
     expect(window.location.search).toBe('?view=settings')
@@ -57,9 +56,11 @@ describe('设置', () => {
     render(<SettingsView />)
     const mode = (await screen.findByLabelText('连接方式')) as HTMLSelectElement
     expect(mode.value).toBe('direct')
-    expect((screen.getByLabelText('基线目录') as HTMLInputElement).value).toBe('${sample}/bench/baseline')
+    expect((screen.getByLabelText('当前孪生版本（RB1_TWIN_VERSION）') as HTMLInputElement).value).toBe('')
     expect((screen.getByLabelText('Docker 命令') as HTMLInputElement).value).toBe('')
-    expect((screen.getByLabelText('servers 模式下看板上也能批准、拒绝（board_decides）') as HTMLInputElement).checked).toBe(false)
+    // D5: no switch lets the board approve a flash or a test move
+    expect(screen.queryByRole('checkbox')).toBeNull()
+    expect(screen.getByTestId('st-approve')).toHaveTextContent('只在操作台 bench/console.py 上批准')
     expect(screen.getByTestId('st-save')).toBeDisabled()
     expect(screen.queryByTestId('st-release')).not.toBeInTheDocument() // direct mode reads no server configuration
     // nothing differs from the team file, so no field offers 恢复默认
@@ -107,40 +108,15 @@ describe('设置', () => {
     expect(screen.queryByTestId('st-saved')).not.toBeInTheDocument()
   })
 
-  test('in servers mode the build server\'s bench paths are shown read only, with the lines to paste', async () => {
-    const page: SettingsPage = {
-      ...clone(DIRECT),
-      settings: { ...clone(DIRECT.settings), mode: 'servers' },
-      release: {
-        ok: false,
-        detail: '缺 bench_results、bench_runs、bench_baseline，build 服务器判不了 release 检查：把下面三行加到 build.toml 的 [paths] 里',
-        missing: ['bench_results', 'bench_runs', 'bench_baseline'],
-        paste_lines: ['bench_results = "/srv/bench/state/results"', 'bench_runs = "/srv/bench/state/runs"',
-          'bench_baseline = "/srv/bench/baseline"'],
-        config: '~/workplace/rb1-team/server/build.toml',
-      },
-    }
-    setApiRoutes({ [`GET ${API}/settings`]: () => clone(page) })
-    render(<SettingsView />)
-    const block = await screen.findByTestId('st-release')
-    expect(within(block).getByTestId('st-release-state')).toHaveTextContent('没配好')
-    expect(within(block).getByTestId('st-release-lines').textContent).toBe(page.release!.paste_lines.join('\n'))
-    expect(block).toHaveTextContent('app 只读这个文件')
-    // the page never offers to write the server's file: the only write it has is 保存 of the app's own settings
-    expect(within(block).queryAllByRole('button')).toHaveLength(0)
-    // and direct mode's fields say they are not used now
-    expect(screen.getByTestId('st-direct')).toHaveTextContent('现在是 servers 模式')
-  })
-
   test('every field has an id of its own, not its translated label', async () => {
     // a label's text holds spaces (and an apostrophe in English), which an HTML id may not, and it changes with
     // the language: each field carries a written-out id instead, as the board_decides checkbox does
     setApiRoutes({ [`GET ${API}/settings`]: () => clone(DIRECT) })
     render(<SettingsView />)
-    const baseline = (await screen.findByLabelText('基线目录')) as HTMLInputElement
-    expect(baseline.id).toBe('st-baseline')
-    for (const [label, id] of [['build 服务器的配置文件', 'st-build-config'], ['Docker 主机', 'st-docker-host'],
-      ['servers 模式下看板上也能批准、拒绝（board_decides）', 'st-board-decides']]) {
+    const twin = (await screen.findByLabelText('当前孪生版本（RB1_TWIN_VERSION）')) as HTMLInputElement
+    expect(twin.id).toBe('st-twin-version')
+    for (const [label, id] of [['build 服务器的配置文件', 'st-build-config'], ['twin 服务器的配置文件', 'st-twin-config'],
+      ['robot 服务器的配置文件', 'st-robot-config'], ['Docker 主机', 'st-docker-host']]) {
       const field = screen.getByLabelText(label) as HTMLInputElement
       expect(field.id).toBe(id)
       expect(document.querySelector(`label[for="${id}"]`)).toHaveTextContent(label)
@@ -172,8 +148,8 @@ describe('设置', () => {
   })
 
   test('a stored setting the backend dropped is said, and a save that stores it again clears the note', async () => {
-    // #64: settings.json held a baseline that no longer passes; the team file's value is used, and the page says so
-    const said = '「基线目录」要在 ${sample}/…、~/workplace/rb1-team/… 或 app 的数据目录下面（它会被只读挂进跑检查的容器）'
+    // settings.json held a twin version that no longer passes; the team file's value is used, and the page says so
+    const said = '「孪生版本」要写成 rb1-twin- 加 12 位十六进制（第 3B 项给出的版本）'
     setApiRoutes({
       [`GET ${API}/settings`]: () => ({ ...clone(DIRECT), dropped: [said] }),
       [`POST ${API}/settings`]: (body) => {
@@ -185,7 +161,7 @@ describe('设置', () => {
     const note = await screen.findByTestId('st-dropped')
     expect(note).toHaveTextContent('不再通过检查，现在用的是团队文件的默认值')
     expect(within(note).getByRole('listitem')).toHaveTextContent(said)
-    await userEvent.click(screen.getByLabelText('servers 模式下看板上也能批准、拒绝（board_decides）'))
+    await userEvent.type(screen.getByLabelText('当前孪生版本（RB1_TWIN_VERSION）'), 'rb1-twin-cc98108e344d')
     await userEvent.click(screen.getByTestId('st-save'))
     await waitFor(() => expect(screen.queryByTestId('st-dropped')).not.toBeInTheDocument())
   })
@@ -193,7 +169,7 @@ describe('设置', () => {
   test('with a dropped setting the page may be saved untouched, which takes it out of settings.json', async () => {
     // #68 review Y1: the dropped value comes back as the default, so the form is unchanged; the save must not be shut
     setApiRoutes({
-      [`GET ${API}/settings`]: () => ({ ...clone(DIRECT), dropped: ['「基线目录」不再通过检查'] }),
+      [`GET ${API}/settings`]: () => ({ ...clone(DIRECT), dropped: ['「孪生版本」不再通过检查'] }),
       [`POST ${API}/settings`]: (body) => {
         const b = body as { settings: SettingsPage['settings'] }
         return { ok: true, settings: b.settings, defaults: clone(DIRECT.defaults), release: null, dropped: [] }

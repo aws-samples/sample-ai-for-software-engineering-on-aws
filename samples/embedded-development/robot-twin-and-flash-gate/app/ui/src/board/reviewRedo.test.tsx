@@ -3,39 +3,36 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, test } from 'vitest'
 import type { Board } from '../types'
 import { apiCalls, setApiRoutes } from '../test/stubs/app-sdk'
-import { clone, vstatdBoard } from '../test/fixtures'
+import { clone, robotBoard } from '../test/fixtures'
 import { TeamPage } from '../main'
 
 const API = '/api/apps/rb1-team'
-const SAID = '要改：上一轮的 F-1 没改，F-028 说明的提交 `89e8c21` 还是没引任何规范页'
+const SAID = '要改：上一轮的 R-1 没改，src/limits.h 的 GUARD-SPEED 没引事实条目'
 
-/** The vstatd run ended on a 要改 review after its rounds; F-028 is a justification with its citations. */
+/** The rb1 run ended on a 要改 review after its rounds. */
 function endedBoard(): Board {
-  const b = vstatdBoard('bench')
+  const b = robotBoard('flash')
   const run = b.run!
   run.status = 'failed'
   b.runs[0].status = 'failed'
   run.bench = { ...run.bench!, step: null, running: null }
-  run.review_redo = { role: 'reviewer', summary: SAID, targets: ['dev-fix'] }
-  const f = run.backlog!.triage!.findings.find((x) => x.id === 'F-028')!
-  Object.assign(f, { decision: 'justify', cites: ['[VSTATD-IF p.9 §6.4]', '[CC1-PN §4.2]'] })
+  run.review_redo = { role: 'reviewer', summary: SAID, targets: ['developer'] }
   return b
 }
 
 describe('按评审意见再改一轮', () => {
-  test('the decision is prefilled for the justification the review names; 同意 sends it with the name', async () => {
+  test('the person writes the decision; 同意 sends it with the name', async () => {
     const user = userEvent.setup()
     localStorage.setItem('rb1-team:signer', '王工')
     setApiRoutes({
       [`GET ${API}/board*`]: () => clone(endedBoard()),
-      [`POST ${API}/runs/r1006a/retry`]: () => ({ ok: true, run: 'r1006a', roles: ['dev-fix'], status: 'fixing' }),
+      [`POST ${API}/runs/r1006a/retry`]: () => ({ ok: true, run: 'r1006a', roles: ['developer'], status: 'fixing' }),
     })
     render(<TeamPage pollMs={60_000} />)
     const box = within(await screen.findByTestId('kt-review-redo'))
     expect(box.getByText(`评审：${SAID}`)).toBeInTheDocument()
     const note = box.getByLabelText('你的决定') as HTMLTextAreaElement
-    expect(note.value).toContain('不改写已经合入运行分支的提交')
-    expect(note.value).toContain('F-028：追加一个空提交（git commit --allow-empty），提交说明写 F-028 和分诊里它的引用 [VSTATD-IF p.9 §6.4] [CC1-PN §4.2]')
+    await user.type(note, 'R-1：GUARD-SPEED 引事实条目')
     await user.click(box.getByRole('button', { name: '同意，按评审意见再改一轮' }))
     await waitFor(() => expect(apiCalls.filter((c) => c.method === 'POST').map((c) => [c.path, c.body])).toEqual([
       [`${API}/runs/r1006a/retry`, { note: note.value.trim(), by: '王工' }],
@@ -44,9 +41,9 @@ describe('按评审意见再改一轮', () => {
   test('a held bench step has its own 重试 button that carries on from it', async () => {
     const user = userEvent.setup()
     localStorage.setItem('rb1-team:signer', '王工')
-    const b = vstatdBoard('bench')
+    const b = robotBoard('flash')
     b.run!.status = 'failed'
-    b.run!.bench = { ...b.run!.bench!, step: 'rerun', running: null, held: { step: 'rerun', why: '独立重跑后 release.sh 没通过', commands: [], at: 0 } }
+    b.run!.bench = { ...b.run!.bench!, step: 'rerun', running: null, held: { step: 'rerun', why: '签字前的独立重跑没过', commands: [], at: 0 } }
     setApiRoutes({
       [`GET ${API}/board*`]: () => clone(b),
       [`POST ${API}/runs/r1006a/retry`]: () => ({ ok: true, run: 'r1006a', roles: ['bench'], status: 'running' }),
@@ -61,7 +58,7 @@ describe('按评审意见再改一轮', () => {
 
   test('a run a build or bench server held has a 重试 in the top bar that asks the servers again (D17)', async () => {
     const user = userEvent.setup()
-    const b = vstatdBoard('bench')
+    const b = robotBoard('flash')
     b.run!.status = 'failed'
     b.run!.servers_held = 'checks'
     setApiRoutes({

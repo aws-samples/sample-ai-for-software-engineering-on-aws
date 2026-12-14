@@ -11,7 +11,6 @@
  */
 import { useState } from 'react'
 import type { Lane, TestCase, TestWall as Wall } from '../types'
-import { goneFinding } from './Finding'
 import { acNumber, caseGroup, caseMeta, CASE_GROUPS, fmtAgo } from './format'
 import { useServerNow } from './hooks'
 import { RoleIcon } from './RoleIcon'
@@ -23,8 +22,6 @@ export interface TestWallProps {
   focus: string | null
   onRole: (key: string) => void
   flips: Record<string, number>
-  /** 补登发现并交给角色, on a run held for a person after the checks (absent: not offered, e.g. in a replay) */
-  onFinding?: () => void
 }
 
 export interface AcGroup {
@@ -57,7 +54,7 @@ export function groupLabel(g: AcGroup, prev: AcGroup | undefined, multi: boolean
   return CASE_GROUPS[k].label
 }
 
-export function TestWall({ tests, roles, focus, onRole, flips, onFinding }: TestWallProps) {
+export function TestWall({ tests, roles, focus, onRole, flips }: TestWallProps) {
   const [inspect, setInspect] = useState<string | null>(null)
   const byRole = new Map(roles.map((l) => [l.key, l]))
   const groups = groupByAc(tests.cases)
@@ -93,9 +90,6 @@ export function TestWall({ tests, roles, focus, onRole, flips, onFinding }: Test
       {tests.held && (
         <div className="kt-bench-held" role="status" data-testid="kt-wall-held">
           <b>{tr('board.TestWall.11')}</b>{tests.held.why}
-          {onFinding && !goneFinding(tests.held) && (
-            <span><button type="button" className="kt-btn" onClick={onFinding}>{tr('board.TestWall.12')}</button></span>
-          )}
         </div>
       )}
       {checked ? (

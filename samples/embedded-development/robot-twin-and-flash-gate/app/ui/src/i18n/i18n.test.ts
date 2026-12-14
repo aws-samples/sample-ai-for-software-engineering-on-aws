@@ -104,7 +104,7 @@ describe('messages by code', () => {
     expect(msgText('handoff', { r_from: 'triage', outs: [], r_role: 'dev-fix' }, roles)).toBe('分诊把 产出 交给开发 · 修复')
     expect(msgText('approved', { g_gate: 'triage', note: '' }, roles)).toBe('人批准了分诊')
     expect(msgText('plan.split', { r_role: 'triage', plan: [{ r_role: 'dev-fix', what: 'x' }], skip: [] }, roles)).toBe('分诊提议分工：开发 · 修复 · x')
-    expect(msgText('failed.bench', { why: { code: 'hold.no_artifact', params: { artifact: 'vstatd' } } })).toBe('台架要人处理：没有要部署的构建 vstatd（build.sh 的产物）')
+    expect(msgText('failed.bench', { why: { code: 'hold.flash', params: { kind: 'refused', why: 'battery below 50 %' } } })).toBe('机器人这一步要人处理：刷写没做成（refused）：battery below 50 %')
     for (const k of Object.keys(zh).filter((x) => x.startsWith('ev.') && !x.startsWith('ev.sep.'))) {
       const code = k.slice(3)
       const p = Object.fromEntries(params(zh[k as keyof typeof zh]).map((n) => [n, n.startsWith('r_') || n.startsWith('g_') ? 'dev-fix' : 1]))
