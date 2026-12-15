@@ -457,6 +457,12 @@ class BootloaderSbom(Tmp):
         self.assertEqual(len(problems), 4)
         self.assertTrue(all("ext/tinycrypt/" in p and "no component" in p for p in problems))
 
+    def test_a_listed_component_that_claims_nothing_fails(self):
+        self.assertEqual([x["links"] for x in self.comps if x["name"] == "cmsis_6"], [[]])  # and passes above
+        unused = self.comps + [{"name": "unused", "version": "1", "licence": "MIT", "links": ["modules/unused/"]}]
+        _, problems = check_sbom.boot_owners(self.inputs, unused, self.entries)
+        self.assertEqual(problems, ["component unused has links but claims no input of the link map; a stale entry?"])
+
     def test_what_cannot_be_told_apart_is_refused(self):
         e = [dict(x) for x in self.entries]
         twin = next(x for x in e if x["file"].endswith("tinycrypt/lib/source/utils.c"))

@@ -217,21 +217,26 @@ def boot_owners(inputs, components, entries):
     roots, why = boot_roots(entries)
     if why:
         return {}, [f"{why}; cannot tell what was linked"]
-    claimed, problems = {}, []
+    claimed, problems, claimers, untraced = {}, [], set(), False
     for item in sorted(inputs):
         path, why = boot_where(item, entries, roots)
         if path is None:
             problems.append(f"{item}: {why}; cannot tell what was linked")
+            untraced = True
             continue
         got = [comp["name"] for comp in components
                if any(path == str(link) or str(link).endswith("/") and path.startswith(str(link))
                       for link in comp.get("links", []))]
+        claimers.update(got)
         if not got:
             problems.append(f"{item} ({path}) is in the image but no component of the dependency list claims it")
         elif len(got) > 1:
             problems.append(f"{item} ({path}) is claimed by {' and '.join(got)}; it must belong to one component")
         else:
             claimed[item] = got[0]
+    if not untraced:  # with an input not traced, a component could claim it unseen
+        problems += [f"component {comp['name']} has links but claims no input of the link map; a stale entry?"
+                     for comp in components if comp.get("links") and comp["name"] not in claimers]
     return claimed, problems
 
 

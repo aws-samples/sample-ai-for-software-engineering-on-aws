@@ -37,6 +37,14 @@ Each source check copies the committed tree (`git archive HEAD`) to `<results>/w
 written into the project. `build.sh` empties `<results>/artifacts/` first. `--local` judges uncommitted changes, for
 iterating; the result is marked `local`.
 
+`sbom.sh` reads what `build.sh` left in `<results>`: `build.json` (a PASS of the same commit), the committed tree's
+`work/build/tree/dependencies.yaml` and the controller build's `work/build/controller/compile_commands.json`, and in
+`artifacts/` the controller's image, link map and SBOM with the digests `build.json` recorded. The bootloader's five
+files come from its own build: for `sbom.sh`, after `build.sh`, copy `bootloader.bin`, `.map`,
+`.compile_commands.json` and `bootloader-record.json` from the bootloader build into `<results>/artifacts/` and write
+`bootloader.spdx.json` there with `tools/make-sbom.py --image bootloader` from the same `dependencies.yaml`
+(`bench/README.md` of build plan item 4, "Hand-over to the sbom check", gives the commands).
+
 ## Verdict rules
 
 As for the in-vehicle checks: the exit status is the verdict (0 PASS, 1 FAIL, 3 BLOCKED, 2 a usage or configuration
@@ -57,13 +65,14 @@ this scenario on top:
    the dependency list claims fails the SBOM, even when the SBOM matches the list. `sbom.sh` reads the bootloader's
    link map the same way: `bootloader-record.json` must give the SHA-256 of the image, map and compile database that
    are there, and every input of the map must belong to exactly one bootloader component, so TinyCrypt linked but
-   left out of the list (and so of the SBOM) fails. The bootloader's `links` are in the notation of its build
-   (`bench/tools/Dockerfile.mcuboot`): `<folder>/` of the west workspace at `/ws`, `build:<path>` for a file or folder
-   its build generates (under the one build folder of the compile database), and `lib<name>.a` for an archive of the
-   toolchain (under the folder of the one compiler the database names). An archive member is traced to its source
-   through the database by its CMake target (`lib<target>.a`, `CMakeFiles/<target>.dir/`) and file name. A link-map
-   input whose source the database does not give exactly once, a source or archive outside those folders, and a
-   `links` entry of another form fail with the reason; the check does not guess.
+   left out of the list (and so of the SBOM) fails. A component with `links` that claims no input fails too (a stale
+   entry); one with `links: []`, such as cmsis_6 (headers only), claims nothing on purpose. The bootloader's `links` are
+   in the notation of its build (`bench/tools/Dockerfile.mcuboot`): `<folder>/` of the west workspace at `/ws`,
+   `build:<path>` for a file or folder its build generates (under the one build folder of the compile database), and
+   `lib<name>.a` for an archive of the toolchain (under the folder of the one compiler the database names). An archive
+   member is traced to its source through the database by its CMake target (`lib<target>.a`, `CMakeFiles/<target>.dir/`)
+   and file name. A link-map input whose source the database does not give exactly once, a source or archive outside
+   those folders, and a `links` entry of another form fail with the reason; the check does not guess.
 
 ## The freeze record
 
