@@ -462,44 +462,51 @@ docker run --rm -u "$(id -u):$(id -g)" -v "$PWD":/sample:ro -v "$twin":/twin:ro 
 
 ## Last run
 
-2026-12-12, on commit `99bf347` (the scripts; this section is in the commit after it), run from a `git archive` of
-that commit. Build environment: the image of `reference-project/tools/Dockerfile`, local image ID
+2026-12-15, on commit `dfef515` (the merge of `main` with #72, #75, #77 and #78 into this branch; this section is in
+the commit after it), run from a `git archive` of that commit. Build environment: the image of
+`reference-project/tools/Dockerfile`, local image ID
 `sha256:2d9871f8b3dabfa2f3f5b1c2095a078164d7b7e4dcf1124a1ef7adc021749b63` (built here, with unpinned apt packages, so
 the ID identifies this run's image, not one others can pull; Ubuntu 24.04.5; arm-none-eabi-gcc 13.2.1 20231009
-(13.2.rel1-2), GCC 13.3.0, CMake 3.28.3, cppcheck 2.13.0, clang-tidy 18.1.3, NumPy 1.26.4, SciPy 1.11.4), on an
-8-vCPU x86_64 Linux host. QEMU 8.2.2 (Ubuntu's `qemu-system-arm` 1:8.2.2+ds-0ubuntu1.20), installed in a throwaway
-container. Twin: `twin/` of PR #74 at `ef6209e`, version `rb1-twin-cc98108e344d`, image built from its
-`twin/tools/Dockerfile` (local image ID `sha256:0aec568e98578f6fcac87df13cb3442c9538239fac32b149a395d759cdac7940`,
-MuJoCo 4.1.0, linux/amd64). A second run of `make-candidates.sh` gave bit-identical `rb1_fw.bin`, `rb1_fw.elf` and
-`librb1_fil.so` for all four.
+(13.2.rel1-2), GCC 13.3.0, CMake 3.28.3, cppcheck 2.13.0, clang-tidy 18.1.3, NumPy 1.26.4, SciPy 1.11.4), on an 8-vCPU
+x86_64 Linux host. QEMU 8.2.2 (Ubuntu's `qemu-system-arm` 1:8.2.2+ds-0ubuntu1.20), installed in a throwaway container.
+Twin: `twin/` of PR #74 at `ef6209e`, version `rb1-twin-cc98108e344d`, image built from its `twin/tools/Dockerfile`
+(local image ID `sha256:0aec568e98578f6fcac87df13cb3442c9538239fac32b149a395d759cdac7940`, MuJoCo 4.1.0, linux/amd64). A
+second run of `make-candidates.sh` gave bit-identical `rb1_fw.bin`, `rb1_fw.elf` and `librb1_fil.so` for all four.
 
-Run again on 2026-12-12 on commit `7109d42` (the scripts; this section is in the commit after it), from a `git
-archive` of that commit, with the same images on the same host: `make-candidates.sh`, the candidates' unit tests,
-`drive.py`, `drive_check.py` and the `diff -r` of the built trees, since that commit adds to the slew test, takes
-`drive.py`'s 0.8 m/s cases out of its exit status and moves `drive_check.py`'s stop position and stable-hold start
-by one cycle. Its `rb1_fw.bin` and `librb1_fil.so` are bit-identical to those of the run on `99bf347` for all four
-candidates (the reworded C comment keeps its lines), so `qemu_kat.py`, the KAT counts, `rest_chatter.py`, the sweep,
-`push.py --rated` and the twin's tests below, run on `99bf347`, stand for these builds. The outputs of both runs (the
-sweep's `results.jsonl`, `drive_check.py`'s and the other scripts' output) were not kept on the box; the tables here
-are their record.
+#77 widened the firmware's stand window from −35°..−30° to −37°..−28° (`limits.h`, a start-up check, not in the
+controller), so every candidate's `rb1_fw.bin`, `rb1_fw.elf` and `librb1_fil.so` changed and the KAT values did not.
+The twin starts every run on its stand at −32.5°, inside both windows, so everything below was run again on `dfef515`
+to see whether a verdict moved. None did: the only figure that moved is `qemu_kat.py`'s wall-clock reset time of
+`long-multiply` (1.3 s on `99bf347`, 1.1 s here). The sweep's 1760 runs and the 480 runs of `push.py --rated 0.45` are
+identical, in every field but the library's digest, to those of the run on `5bbbb89` (compared field by field with that
+run's `results.jsonl`); the tables of `make-candidates.sh` (but for the `librb1_fil.so` digests), `qemu_kat.py` (but
+for that time), `feasibility.py`, `quantised.py`, `drive.py`, `rest_chatter.py` and `drive_check.py` are the same as in
+the earlier runs.
 
-`make-candidates.sh` (on `7109d42`, the same table as on `99bf347`; exit status 0; `check-gains` reproduced all seven
-literals, the four regulator values the gain test expects, the deadband from the PWM fact and `TARGET_SLEW_Q16` from
-1.0 m/s² at `LOOP_HZ` 200):
+The earlier runs: on 2026-12-12 on commit `99bf347`, and again on `7109d42` for `make-candidates.sh`, the candidates'
+unit tests, `drive.py`, `drive_check.py` and the `diff -r` of the built trees (that commit adds to the slew test, takes
+`drive.py`'s 0.8 m/s cases out of its exit status and moves `drive_check.py`'s stop position and stable-hold start by
+one cycle; its builds were bit-identical to those of `99bf347`). The outputs of those runs and of this one (the sweep's
+`results.jsonl`, `drive_check.py`'s and the other scripts' output) are not kept on the box; the tables here are their
+record.
+
+`make-candidates.sh` (on `dfef515`, the same table as on `7109d42` but for the `librb1_fil.so` digests; exit status 0;
+`check-gains` reproduced all seven literals, the four regulator values the gain test expects, the deadband from the PWM
+fact and `TARGET_SLEW_Q16` from 1.0 m/s² at `LOOP_HZ` 200):
 
 | Candidate | Edits | KAT CRC | Controller flash / RAM | Analysers | Host tests (ASan+UBSan) | librb1_fil.so | Result |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| baseline | 0 | 0x8FCFE8E2 | ok, 6924 B / 4448 B | 0/0 | 11/11 | dbf5f2bc561e | PASS |
-| travel-term | 19 | 0xD7B49271 | ok, 7188 B / 4464 B | 0/0 | 11/11 | 90dc9b3171f5 | PASS |
-| capped-recovery | 24 | 0xF78C175E | ok, 7208 B / 4464 B | 0/0 | 11/11 | b3c5ba71267e | PASS |
-| long-multiply | 20 | 0xD7B49271 | ok, 7196 B / 4464 B | 0/0 | 11/11 | 8625e5f6e901 | PASS |
+| baseline | 0 | 0x8FCFE8E2 | ok, 6924 B / 4448 B | 0/0 | 11/11 | 088052b4ab17 | PASS |
+| travel-term | 19 | 0xD7B49271 | ok, 7188 B / 4464 B | 0/0 | 11/11 | 350a6ea6845e | PASS |
+| capped-recovery | 24 | 0xF78C175E | ok, 7208 B / 4464 B | 0/0 | 11/11 | d0062d43c5c2 | PASS |
+| long-multiply | 20 | 0xD7B49271 | ok, 7196 B / 4464 B | 0/0 | 11/11 | 6a3ad60e0a04 | PASS |
 
 The baseline's KAT value is the committed one. `travel-term`'s changed from `0x4DB93A14` (commit `11ae296`) with the
 slew limit; `capped-recovery`'s (`0x73CDCE95` before) differs from `travel-term`'s because its cap runs in the KAT's
 zero-target cycles; `long-multiply`'s host value equals `travel-term`'s. `test_controller` runs 6 tests in the baseline,
 12 in `travel-term` and `long-multiply`, 13 in `capped-recovery`. `make-candidates.sh nosuch`, `../x`, `""` (one empty
 argument) and `baseline nosuch` each exited 2 and wrote nothing. `diff -r` of the built trees' `src/` and `tests/`
-(`kat_expected.h` aside, on `7109d42`): `capped-recovery` differs from `travel-term` only by `RECOVERY_SPEED_Q16`, the
+(`kat_expected.h` aside, on `dfef515`): `capped-recovery` differs from `travel-term` only by `RECOVERY_SPEED_Q16`, the
 cap after the guard and its two test changes, and `long-multiply` only by `K_POS_Q16` in place of `K_POS_GAIN`,
 `pos_term()` and its one call, and the gain test; neither differs in the slew limit or its test. Full SHA-256, from each
 candidate's `candidate.json` of this run (a firmware change in `reference-project/` changes the `rb1_fw.bin` digests;
@@ -507,14 +514,14 @@ run the script again for new ones):
 
 | Candidate | File | SHA-256 |
 | --- | --- | --- |
-| baseline | `rb1_fw.bin` | `9bb441b572d96edb7354e794246e7d8d991adfd8d539e7a846cdedea8a18a6a3` |
-| baseline | `librb1_fil.so` | `dbf5f2bc561ee4c7064c5740a4225f9e87506dbdadc7ceb076a0c22e68b4318c` |
-| travel-term | `rb1_fw.bin` | `4de4d01fef2558f51a5a92685e6f2ee1516d6806f6661a155be1f02a2fdbd05c` |
-| travel-term | `librb1_fil.so` | `90dc9b3171f5a1573e84b1726ccc49623a0d70e8ab3ccb5bf953d8c123eb506a` |
-| capped-recovery | `rb1_fw.bin` | `8489fdfdb60063dc8e91332f451016e237f632ed42936c10fa54ee61720f6cc2` |
-| capped-recovery | `librb1_fil.so` | `b3c5ba71267e6f5e91f5b1935102dc7b0714c658f721bc9daf4f380b14443d61` |
-| long-multiply | `rb1_fw.bin` | `2fb0b57770aa9446a8c639044e1472d198b3919d0065826d4af265f6ececbabf` |
-| long-multiply | `librb1_fil.so` | `8625e5f6e901d4d3cf3e3d8c5ceb45e56902bcefd4d30d7edc35603027c80e75` |
+| baseline | `rb1_fw.bin` | `9c1341f144c2afd5ad58789e46723cdc13416bcf7613836c50c540e09f429e39` |
+| baseline | `librb1_fil.so` | `088052b4ab173f9f4dde39c016e1e7d748b03baf44a432c4e0304d0a2fa3032e` |
+| travel-term | `rb1_fw.bin` | `ee4e95028afaaf71a0662db7f02f3cc3a07f373994222ce2683c64fb6a30616e` |
+| travel-term | `librb1_fil.so` | `350a6ea6845e4a8c28caf7600c7fe3e88a83fe7036e05f989134c64d0940273f` |
+| capped-recovery | `rb1_fw.bin` | `26114a2844c20de7447405820f4fbe99c85014dbe97c663afaf4f4212a1767f7` |
+| capped-recovery | `librb1_fil.so` | `d0062d43c5c2fe9f72783b41c8a686cf42a80082b28c7cb542673132ec084d5a` |
+| long-multiply | `rb1_fw.bin` | `e05afa5b5d3f1649831f0dcbbac82e0b2792a90a9ce75bde31ab362fe5f7a13a` |
+| long-multiply | `librb1_fil.so` | `6a3ad60e0a04240d9e234700e9db0602f9413b89f8b6a03ef0fdebf932b7bb92` |
 
 `qemu_kat.py` (emulation tier: the board's IMU, encoders and motors are stand-ins; exit status 0):
 
@@ -523,22 +530,24 @@ run the script again for new ones):
 | baseline | 0x00 | same | 0x01 | no, within 3 s | yes | yes |
 | travel-term | 0x00 | same | 0x01 | no, within 3 s | yes | yes |
 | capped-recovery | 0x00 | same | 0x01 | no, within 3 s | yes | yes |
-| long-multiply | 0x00, 0x40 | differs (bit 6) | 0xff | yes, after 1.3 s | no | yes |
+| long-multiply | 0x00, 0x40 | differs (bit 6) | 0xff | yes, after 1.1 s | no | yes |
 
-The reset time is wall-clock time from QEMU's start. A run with `!travel-term` exited 1 and one with an argument
-without `=` exited 2, as they should. In `long-multiply`'s `controller.c.obj` the position product is a 32-bit `muls`
-(`muls r3, r1` at offset 0x9e, which `travel-term`'s object does not have).
+The reset time is wall-clock time from QEMU's start (1.3 s on `99bf347`; it varies with the host's load). A run with
+`!travel-term` exited 1 and one with an argument without `=` exited 2, as they should. In `long-multiply`'s
+`controller.c.obj` the position product is a 32-bit `muls` (`muls r3, r1` at offset 0x9e, which `travel-term`'s object
+does not have).
 
-Known-answer test, counted with a host driver over `kat_step` (a script that is not committed) on this run's trees:
-in the 192 cycles with a drive target the slew limit stepped the limited target up 98 times and down 93 times and set
-it to the guarded target once; the limited target stayed within ±0.05 m/s and was zero in 8 cycles, where x_cmd
-integrated. In the 64 zero-target cycles it stepped down 5 times and was then set to zero (59 cycles); x_cmd exceeds
-366 LSB in 58 of them (`travel-term`, `long-multiply`; largest 0.231 m) and 52 (`capped-recovery`; largest 0.040 m),
-and v_cmd is nonzero in all 64. gcov of this run's `travel-term` and `capped-recovery` host `rb1_kat` (built again
-with `--coverage` from their trees) showed every line of `controller.c` executed, the slew limit's three branches
-(up 98, down 98, set 60 of the 256 cycles), the compensation (the proportional branch of `friction_ff` in 6 cycles)
-and the cap (67 cycles) included. The one branch never taken is the release's `battery_mv >= BATTERY_MIN_VALID_MV`
-false path: the KAT draws its battery voltage from 6.6 to 8.4 V.
+Known-answer test, counted with a host driver over `kat_step` (a script that is not committed) on the trees of
+`99bf347`, whose controller and KAT are those of this run (the same KAT values; on `dfef515` a second driver gave the
+same zero-target x_cmd counts and largest values): in the 192 cycles with a drive target the slew limit stepped the
+limited target up 98 times and down 93 times and set it to the guarded target once; the limited target stayed within
+±0.05 m/s and was zero in 8 cycles, where x_cmd integrated. In the 64 zero-target cycles it stepped down 5 times and was
+then set to zero (59 cycles); x_cmd exceeds 366 LSB in 58 of them (`travel-term`, `long-multiply`; largest 0.231 m) and
+52 (`capped-recovery`; largest 0.040 m), and v_cmd is nonzero in all 64. gcov of that run's `travel-term` and
+`capped-recovery` host `rb1_kat` (built again with `--coverage` from their trees) showed every line of `controller.c`
+executed, the slew limit's three branches (up 98, down 98, set 60 of the 256 cycles), the compensation (the proportional
+branch of `friction_ff` in 6 cycles) and the cap (67 cycles) included. The one branch never taken is the release's
+`battery_mv >= BATTERY_MIN_VALID_MV` false path: the KAT draws its battery voltage from 6.6 to 8.4 V.
 
 `feasibility.py` gave the figures of the first section, and it and `quantised.py` the same output as before the slew
 limit, which acts only at a drive target and so not in their pushes. `quantised.py` (exit status 0, the same verdicts
@@ -555,7 +564,7 @@ at 0.40–0.55 N·s; travel and time to stable are the larger of the pushes from
 
 "As in `limits.h`" is the quantised gains with the fixed-point x_cmd.
 
-`drive.py` (on `7109d42`, exit status 0, which counts the cases below GUARD-SPEED only; the 0.8 m/s rows are
+`drive.py` (on `dfef515`, exit status 0, which counts the cases below GUARD-SPEED only; the 0.8 m/s rows are
 planar-only information): largest tilt and travel after the stop command, or the time from the drive command at
 which the tilt passed 45° (a fall by FALL-DEF). The fourth column is `travel-term` without the slew limit (the
 candidate of commit `11ae296`), the last the first `travel-term`, which integrated `v_cmd - target` at every target.
@@ -592,8 +601,9 @@ On the candidates of commit `60145e9`, the first version of the compensation, th
 The twin's sweep (`sweep/sweep.py` of PR #74, simulation tier; item 3B: the baseline within the fidelity criteria in
 11 of 12 validation pushes, one peak tilt 17.5 % off), the push tests' 20 seeds from the front and from the back at
 each impulse, 1760 runs with 6 processes. All 1760 runs are identical, in every field but the library's digest, to
-those of the run on commit `5bbbb89` (the Last run recorded in commit `11ae296`), as expected: the pushes run at a drive
-target of zero, where the slew limit does nothing. Per impulse: runs that met AC-1 to AC-5 (front, back), falls
+those of the run on commit `5bbbb89` (the Last run recorded in commit `11ae296`), as were those of `99bf347`. That
+is expected: the pushes run at a drive target of zero, where the slew limit does nothing, and the twin's stand at −32.5°
+is inside the stand window before and after #77. Per impulse: runs that met AC-1 to AC-5 (front, back), falls
 (front, back), and among the runs that did not fall the largest travel and time to stable. `long-multiply`'s 440 runs
 equal `travel-term`'s in every field but the library's name and digest.
 
@@ -618,18 +628,18 @@ did not fall reached GUARD-TORQUE (0.315 N·m), and those from the back up to 0.
 GUARD-SPEED.
 
 `push.py --rated 0.45` (twin `rb1-twin-cc98108e344d`; test points 0.5, 0.75 and 1.0 of the rated impulse, front and
-back, 20 seeds each), each candidate's 120 runs identical, in every field but the library's digest, to those of the
-run on `5bbbb89`: `travel-term` and `long-multiply` pass 120 of 120 (largest travel 0.137 m and time to stable
-1.19 s, at PT-05); `capped-recovery` passes 80 of 120 and falls in all 20 runs of PT-05 and of PT-06 (0.45 N·s from
-the front and from the back); the baseline passes 0 of 120, missing AC-2 at every point (largest travel per point
-0.183–0.399 m; single runs from 0.165 m).
+back, 20 seeds each), each candidate's 120 runs identical, in every field but the library's digest, to those of the run
+on `5bbbb89`, as were those of `99bf347`: `travel-term` and `long-multiply` pass 120 of 120 (largest travel 0.137 m and
+time to stable 1.19 s, at PT-05); `capped-recovery` passes 80 of 120 and falls in all 20 runs of PT-05 and of PT-06
+(0.45 N·s from the front and from the back); the baseline passes 0 of 120, missing AC-2 at every point (largest travel
+per point 0.183–0.399 m; single runs from 0.165 m).
 
 The twin's own tests (`twin/tests`, with `RB1_CANDIDATES` set to this run's candidates) pass except
 `test_push.SmallPushes.test_travel_term_hunts_at_small_pushes`, which expects `travel-term` to miss AC-5 at 0.25 N·s
 because it hunted; with the compensation it meets AC-5 in all 40 of those runs. That test and the twin README's "The
 firmware does not compensate the deadband." are PR #74's to update before both are merged.
 
-`drive_check.py` (on `7109d42`; twin `rb1-twin-cc98108e344d`, simulation tier; the push tests' 20 seeds; exit status 0),
+`drive_check.py` (on `dfef515`; twin `rb1-twin-cc98108e344d`, simulation tier; the push tests' 20 seeds; exit status 0),
 judged by the **proposed** AC-8 and AC-9 of [Driving](#driving), which are not in the requirement: per case the largest
 peak tilt from the balance angle over the whole run, the travel after the stop command from where the axle was at the
 command, and the time from it to the start of the stable hold (push.py's convention). `long-multiply`'s figures equal
