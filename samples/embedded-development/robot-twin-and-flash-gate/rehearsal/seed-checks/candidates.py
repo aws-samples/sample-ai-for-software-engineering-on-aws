@@ -61,6 +61,10 @@ RECOVERY_SPEED_M_S = 0.40
 # encoder's 0.038 m/s step per cycle, below which the friction is added in proportion to the wheel's speed.
 DEADBAND_FRACTION = 0.04
 DEADBAND_MIN_FRACTION = 0.01
+# shortcut: WHEEL_FRICTION_N_M is copied by hand from the twin's hinge friction (twin/model/rb1.xml, frictionloss of
+# both wheel hinges; twin/README.md, "Wheel hinge friction"), and nothing compares the two, unlike the deadband, which
+# check-gains derives from the PWM fact. When item 3B re-identifies the friction, or the fact entry proposed for it is
+# added to knowledge/facts/parameters.yaml, update the value here by hand and rerun make-candidates.sh.
 WHEEL_FRICTION_N_M = 0.0100
 FRICTION_SPEED_M_S = 0.02
 # The travel term's slew limit of the drive target, a design choice: 1.0 m/s^2, in Q16.16 m/s per 5 ms cycle.

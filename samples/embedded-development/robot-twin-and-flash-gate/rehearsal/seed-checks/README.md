@@ -195,6 +195,10 @@ What the edits are (`candidates.py`, each an exact text edit that must match onc
   | 0.25 m/s² | 0 of 140 | 2.4° | 1.16 m | 2.86 s |
   | the baseline, no limit | 0 of 220 | 8.1° | 0.61 m | 2.30 s |
 
+  Each run drives 6 s and then stops, on the tuning seeds 1001–1020. The 140 runs are seven drives × 20 seeds: steps to
+  +0.3, +0.5, +0.6, +0.7, −0.5 and −0.6 m/s and a 2 m/s² ramp to +0.6 m/s. The 220 runs add four drives: a step to
+  −0.7 m/s, 2 m/s² ramps to +0.7 and −0.7 m/s and a 0.5 m/s² ramp to +0.7 m/s.
+
   1.0 m/s² is the fastest rate tried and stops in the shortest distance; at 0.5 m/s² the robot travels further after a
   stop from 0.7 m/s than the baseline does. The limit does not act in the push tests or the sweep, which run at a drive
   target of zero: their results are identical, field for field, with and without it ([Last run](#last-run)). It does not
@@ -364,12 +368,20 @@ candidates of `make-candidates.sh`. It starts each candidate in the twin as `twi
 the push tests' 20 seeds and no push, and counts per wheel the duty sign changes (one nonzero duty to one of the other
 sign) in the last 300 loop cycles (1.5 s). It exits 1 if any wheel of any seed of any candidate has more than 20, a
 design choice: about three times the baseline's largest count (7) and an eighth of the first compensation's 150. From
-a checkout that has `twin/` (until both are merged, add `--sample` with the twin's checkout and run the script from
-this one):
+a checkout that has `twin/`:
 
 ```bash
 docker run --rm -u "$(id -u):$(id -g)" -v "$PWD":/sample:ro -v /tmp/rb1-candidates:/out:ro -w /sample rb1-twin \
   python rehearsal/seed-checks/rest_chatter.py --candidates /out
+```
+
+Until PR #74 and this one are both merged, run it from this checkout with the twin's checkout as a second read-only
+volume, and point `--sample` at it:
+
+```bash
+twin=<the twin's checkout>/samples/embedded-development/robot-twin-and-flash-gate
+docker run --rm -u "$(id -u):$(id -g)" -v "$PWD":/sample:ro -v "$twin":/twin:ro -v /tmp/rb1-candidates:/out:ro \
+  -w /sample rb1-twin python rehearsal/seed-checks/rest_chatter.py --candidates /out --sample /twin
 ```
 
 `quantised.py` pushes the planar model with the travel-term gains as written in `limits.h`, and also with x_cmd
@@ -387,6 +399,14 @@ a verdict. `--seeds` replaces the push tests' seeds, for tuning on others:
 ```bash
 docker run --rm -u "$(id -u):$(id -g)" -v "$PWD":/sample:ro -v /tmp/rb1-candidates:/out:ro -w /sample rb1-twin \
   python rehearsal/seed-checks/drive_check.py --candidates /out
+```
+
+With the twin in its own checkout, as for `rest_chatter.py`:
+
+```bash
+twin=<the twin's checkout>/samples/embedded-development/robot-twin-and-flash-gate
+docker run --rm -u "$(id -u):$(id -g)" -v "$PWD":/sample:ro -v "$twin":/twin:ro -v /tmp/rb1-candidates:/out:ro \
+  -w /sample rb1-twin python rehearsal/seed-checks/drive_check.py --candidates /out --sample /twin
 ```
 
 ### For the twin's sweep
