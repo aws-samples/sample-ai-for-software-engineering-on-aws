@@ -65,7 +65,7 @@ regenerated from the host build and committed with the change: `build-host/tests
 
 The controller image is linked to run in place from the primary slot after the 512-byte header that the signing step
 adds [RB1-NOTES p.6 §5.1, §5.3]. On the emulated board flash offset 0 is the file-backed PSRAM at `0x21000000`
-(`-DRB1_FLASH_BASE` changes it), so the image starts at `0x21010200`. At this release it uses 6.7 KiB (6900 B) of the
+(`-DRB1_FLASH_BASE` changes it), so the image starts at `0x21010200`. At this release it uses 6.8 KiB (6924 B) of the
 184 KiB of flash and 4.3 KiB (4448 B, 4 KiB of it the stack) of the 64 KiB of RAM [TR §3.1].
 
 ## How it works

@@ -239,8 +239,9 @@ static void test_the_stand_and_the_upright_hold_times(void)
     TEST_ASSERT_TRUE(host_io.motors_enabled);
 }
 
-/* On the stand at either end of STAND-TILT, with the accelerometer's noise: the tilt estimate wanders across the
- * stand's own limits, so the window needs a margin [RB1-NOTES p.2 §1.4]. */
+/* On the stand at either end of STAND-TILT, with the accelerometer's noise: the lean flips by 0.3 deg each way every
+ * 50 cycles (the complementary filter's time constant), so the tilt estimate wanders by a few tenths of a degree
+ * across the stand's own limits, and the window needs a margin [RB1-NOTES p.2 §1.4]. */
 static void on_the_stand_at(double deg)
 {
     setup_io(1.5, deg);
@@ -248,7 +249,7 @@ static void on_the_stand_at(double deg)
     fw_init(&fw);
     pass_selftest(&fw);
     for (int i = 0; i < 3 * STAND_HOLD_TICKS; i++) {
-        set_tilt(deg + ((i / 3) % 2 ? 0.3 : -0.3));
+        set_tilt(deg + ((i / 50) % 2 ? 0.3 : -0.3));
         step(&fw, 1);
     }
     TEST_ASSERT_TRUE(fw.flags & FLAG_ON_STAND);
