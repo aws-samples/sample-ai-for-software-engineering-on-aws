@@ -10,7 +10,7 @@ RB-1 describes no real robot, supplier or product.
 | [`hazard-log.md`](hazard-log.md) | The hazards of a firmware change, each with its measure and the check or gate that verifies it | `HL-4` |
 | [`requirement.md`](requirement.md) | The change request REQ-RB1-007, a recovery limit in the actuator guard, with its acceptance criteria | `REQ-RB1-007 AC-2` |
 | [`tests/push-tests.yaml`](tests/push-tests.yaml) | The frozen push tests: points, seeds, pass thresholds, each pass threshold a fact entry | `PT-05` |
-| [`facts/`](facts/) | Fact entries extracted from RB1-NOTES and the requirement: 26 parameters (`parameters.yaml`) and 19 rules and limits (`rules.yaml`), each with its page and section | the entry's `source` |
+| [`facts/`](facts/) | Fact entries extracted from RB1-NOTES and the requirement: 28 parameters (`parameters.yaml`) and 19 rules and limits (`rules.yaml`), each with its page and section | the entry's `source` |
 
 Two values are *to be set*: the rated push impulse (`PUSH-RATED`) and the confirmation of the travel limit
 (`TRAVEL-LIMIT`). They are frozen, with the push tests, after the twin's sweep of build plan item 3 and before any

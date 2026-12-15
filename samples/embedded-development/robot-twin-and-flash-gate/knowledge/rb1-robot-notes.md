@@ -32,7 +32,7 @@ forward.
 | Revision | Change |
 | --- | --- |
 | 1.0 | First release |
-| 1.1 | §2.3: added the IMU’s output latency, 2 ms from its digital low-pass filter. Revision 1.0 gave none, so a twin built from these notes had no IMU delay. §6.5: defined which way a push from the front or the back acts |
+| 1.1 | §1.2: added the depth of the body and its lowest point, and the tilt at which the body touches the floor. §2.3: added the IMU's output latency, a fixed delay of 2 ms from its digital low-pass filter. Revision 1.0 gave neither, so a twin built from these notes had no IMU delay and a body shape of its own. §6.5: defined which way a push from the front or the back acts |
 
 RB1-NOTES rev 1.1 · page 1 of 8
 
@@ -57,6 +57,10 @@ does; the main computer never drives the motors directly.
 | Height of the body's centre of mass above the wheel axle | 0.090 m |
 | Body moment of inertia about the axle (pitch), its own inertia included | 0.0147 kg·m² |
 | Height of the top of the body above the floor | 0.200 m |
+| Depth of the body, front to back | 0.060 m |
+| Lowest point of the body below the wheel axle | 0.030 m (0.010 m above the floor when upright) |
+
+Tilted about 25° from upright either way, the body's lower edge touches the floor.
 
 **§1.3 The body as an inverted pendulum.** With the values of §1.2 and no motor torque, the tilt grows with a time
 constant of about 66 ms (about 110 ms if the axle were held). The controller's loop period (§3.1) is chosen well below
@@ -99,7 +103,7 @@ wheel turns in the direction that drives the robot forward.
 | Gyroscope range and scale | ±2000 °/s, 16.4 LSB per °/s |
 | Accelerometer range and scale | ±8 g, 4096 LSB per g |
 | Output data rate | 1,000 Hz |
-| Output latency | 2 ms: each output sample describes the motion about 2 ms before it is available (digital low-pass filter) |
+| Output latency | 2 ms: each output sample is the motion 2 ms before it is available, a fixed delay of two samples at the output data rate (digital low-pass filter) |
 | Gyroscope noise density | 0.007 °/s/√Hz |
 | Gyroscope bias at power-on | within ±0.5 °/s |
 | Accelerometer noise density | 150 µg/√Hz |

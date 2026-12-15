@@ -34,6 +34,15 @@ facts:
   statement: Height of the top of the body above the floor.
   values: {m: 0.200}
   source: '[RB1-NOTES p.2 §1.2]'
+- id: BODY-DEPTH
+  statement: Depth of the body, front to back.
+  values: {m: 0.060}
+  source: '[RB1-NOTES p.2 §1.2]'
+- id: BODY-BOTTOM
+  statement: Lowest point of the body below the wheel axle, 0.010 m above the floor when upright; tilted about 25
+    degrees from upright either way, the body's lower edge touches the floor.
+  values: {m_below_axle: 0.030, m_above_floor: 0.010}
+  source: '[RB1-NOTES p.2 §1.2]'
 - id: STAND-TILT
   statement: On its stand the robot leans back by 30 to 35 degrees with its wheels off the floor.
   values: {deg_min: 30, deg_max: 35}
@@ -80,7 +89,8 @@ facts:
   values: {hz: 1000}
   source: '[RB1-NOTES p.3 §2.3]'
 - id: IMU-LATENCY
-  statement: IMU output latency; each output sample describes the motion about 2 ms before it is available.
+  statement: IMU output latency; each output sample is the motion 2 ms before it is available (a fixed delay of two
+    samples at IMU-RATE).
   values: {ms: 2}
   source: '[RB1-NOTES p.3 §2.3]'
 - id: LINK
