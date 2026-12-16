@@ -107,6 +107,12 @@ class Flash(fx.GateCase):
         self.assertEqual(self.events("flash")[-1]["result"], "reverted")
         self.assertEqual(board.slot_state(self.flash, board.SECONDARY_OFF)["sequence"], 3)
         self.assertRuns(1)
+        # The image that just failed is not offered as the previous one (review of 49c1355, S3).
+        with self.assertRaisesRegex(rs.GateError, r"the secondary slot's image \(sequence 3\) is not older"):
+            console.recover("previous", None, mf.sha256(fx.ENV["bin"]["long-multiply"].read_bytes())[:6],
+                            "alice (test)")
+        self.assertFalse(self.events("recover"))
+        self.assertRuns(1)
 
     def test_the_gates_time_out_resets_through_the_monitor(self):
         """The trial image is held where it would confirm itself (a hardware breakpoint through QEMU's gdbstub, as in
@@ -315,6 +321,41 @@ class Flash(fx.GateCase):
         self.assertLess(time.time() - t0, 10)
         self.assertTrue(entry["answer"]["motion_disabled_after"])
         self.assertCalibration()
+
+
+class Board(fx.GateCase):
+    """The running board as the gate reads it (review of 49c1355, S1, S4, S6)."""
+
+    def test_power_on_with_a_failing_trial_pending_records_the_image_that_runs(self):
+        """long-multiply (sequence 3) pending as a test image: it starts, fails its self-test, the board resets and
+        MCUboot goes back. The record is the image that runs, sequence 1, read after the self-test's wait."""
+        board.write_slot(self.flash, board.SECONDARY_OFF, fx.signed("long-multiply", 3))
+        img = gate.power(True, self.token)
+        self.assertEqual((img["sequence"], img["slot_sequence"], img["selftest"], img["confirmed"]), (1, 1, 0, True))
+        self.assertEqual(img["build_digest"], mf.sha256(fx.ENV["bin"]["baseline"].read_bytes()))
+        self.assertEqual(rs.robot()["image"]["sequence"], 1)
+
+    def test_a_qemu_started_through_a_symbolic_link_is_stopped(self):
+        link = self.dir / "flash-link.bin"
+        link.symlink_to(self.flash)
+        b = board.Board(link, gate.bootloader())
+        self.addCleanup(b.kill)
+        b.cont()
+        b.wait_boots(1, gate.BOOT_WAIT_S)
+        self.assertIn(b.proc.pid, gate._strays(self.flash))
+        gate.stop_qemu(self.flash)
+        self.assertFalse(board.pid_alive(b.proc.pid), "the QEMU on the link still runs")
+        self.assertEqual(gate._strays(self.flash), {})
+
+    def test_a_reconcile_of_the_running_board_is_known(self):
+        gate.power(True, self.token)
+        rs.set_target("unknown", "flash of abababababab was interrupted (request r0)")
+        out = subprocess.run([sys.executable, str(BENCH / "console.py"), "reconcile", "--yes"], capture_output=True,
+                             text=True, timeout=60)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(rs.target()["state"], "known")
+        facts = self.events("reconcile")[-1]["facts"]
+        self.assertEqual((facts["link"]["sequence"], facts["link"]["selftest"], facts["other_qemu"]), (1, 0, []))
 
 
 class ConfirmedImageWithAFailingSelfTest(fx.GateCase):
