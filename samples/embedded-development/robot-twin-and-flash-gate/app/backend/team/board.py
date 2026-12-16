@@ -163,8 +163,9 @@ def question(q: dict[str, Any]) -> dict[str, Any]:
 def bench_history(run: TeamRun) -> list[dict[str, Any]]:
     """The bench's action record as it concerns this run, for its replay: the requests the run made and every record
     that names one of them (at most 200, oldest first)."""
+    from .scorecard import records  # the whole record, read only (read_state keeps only its last 40 lines)
     me = servers_mod.ours(run.rid, run.s.get("repo"))
-    recs = robot_mod.read_state(run.team.get("robot")).get("actions") or []
+    recs = records(run.team.get("robot"))
     mine = {str(r.get("id")) for r in recs if r.get("event") == "request" and r.get("requested_by") in me}
     return [r for r in recs if str(r.get("id") or r.get("request") or "") in mine][-200:]
 

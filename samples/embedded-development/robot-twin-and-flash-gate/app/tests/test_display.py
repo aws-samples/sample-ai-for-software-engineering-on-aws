@@ -161,6 +161,23 @@ def test_the_replays_bench_history_is_the_runs_requests_and_what_names_them(tmp_
     assert [(r["event"], r["id"]) for r in got] == [("request", "q1"), ("decision", "q1"), ("flash", "q1")]
 
 
+def test_the_replays_bench_history_reads_the_whole_record_up_to_200_entries(tmp_path, monkeypatch):
+    """A long run: its records are not only the last 40 lines of actions.jsonl (what the bench panel shows now)."""
+    svc, routes, run = robot_run(tmp_path, monkeypatch)
+    state, me = Path(run.team["robot"]["state"]), f"{constants.APP_NAME} {run.rid}"
+    with open(state / "actions.jsonl", "a", encoding="utf-8") as f:
+        for i in range(60):
+            f.write(json.dumps({"at": "2026-12-14T10:00:00Z", "event": "request", "id": f"m{i}", "requested_by": me}) + "\n")
+            f.write(json.dumps({"at": "2026-12-14T10:00:01Z", "event": "target", "state": "known"}) + "\n")
+    got = mod("board").bench_history(run)
+    assert [r["id"] for r in got] == ["q1", "q1", "q1"] + [f"m{i}" for i in range(60)]
+    with open(state / "actions.jsonl", "a", encoding="utf-8") as f:
+        for i in range(60, 250):
+            f.write(json.dumps({"at": "2026-12-14T11:00:00Z", "event": "request", "id": f"m{i}", "requested_by": me}) + "\n")
+    got = mod("board").bench_history(run)
+    assert len(got) == 200 and got[-1]["id"] == "m249" and got[0]["id"] == "m50"  # the newest 200, oldest first
+
+
 def test_a_name_inside_a_word_or_a_path_is_left_alone():
     v = display.View("en", ["ann"])
     assert v.text("ann补登 F-032") == "Release owner补登 F-032"
