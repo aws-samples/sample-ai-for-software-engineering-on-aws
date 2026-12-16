@@ -16,8 +16,11 @@ item 4A), [#76](https://github.com/aws-samples/sample-ai-for-software-engineerin
 state, console and flash gate, item 4B, stacked on #75),
 [#78](https://github.com/aws-samples/sample-ai-for-software-engineering-on-aws/pull/78) `2ade1ab` (this scenario gets
 its own app) and [#80](https://github.com/aws-samples/sample-ai-for-software-engineering-on-aws/pull/80) `61d777f`
-(candidates and the proposed drive criteria). Item 3B (the verification plan, the recorded pushes,
-`checks/fidelity.sh` and `checks/twin.sh`) has no pull request yet. Anything these notes take from an open pull
+(candidates and the proposed drive criteria). Item 3B (the verification plan, the recorded pushes, and what
+`checks/fidelity.sh` and `checks/twin.sh` judge) has no pull request yet. #72 already has both checks at `083c422`
+(`checks/lib/check_fidelity.py`, `checks/lib/check_twin.py`), as placeholders that always answer BLOCKED: "no twin in
+this release" without `twin/`, "the twin exists but this check does not read it yet" with it
+(`checks/lib/check_twin_pending.py`). Item 3B is to make them judge. Anything these notes take from an open pull
 request can still change with it.
 
 ## Decisions
@@ -230,7 +233,7 @@ person with the reason on the board, and 重试 carries on from that step (IV-D1
 | 6 Tests first | Tester, then the app runs the new unit tests on the base commit | Each new test fails on the base | Back to the tester (IV-D6) | — |
 | 7 Firmware change | Developer | Its commits merged | Back to the developer | — |
 | 8 Checks | App: `build`, `static`, `unit`, `size`, `trace`, `sbom`; in the model-based profile `backtoback` | All PASS | FAIL to the owner of the file the reasons name, else the check's owner (IV-D7); BLOCKED, a usage error or a check out of its rounds holds. The cross build has 3 rounds (TR §5.1) | Decides a hold |
-| 9 Twin | App: `fidelity.sh`, then `twin.sh` | Both PASS | `fidelity.sh` FAIL or BLOCKED holds (the twin is nobody's to change in a run); `twin.sh` FAIL goes to the developer, 3 rounds (TR §5.1); `twin.sh` is BLOCKED until `fidelity.sh` passes (section 3) | Decides a hold |
+| 9 Twin | App: `fidelity.sh`, then `twin.sh` | Both PASS | `fidelity.sh` FAIL or BLOCKED holds (the twin is nobody's to change in a run); `twin.sh` FAIL goes to the developer, 3 rounds (TR §5.1); `twin.sh` is BLOCKED until `fidelity.sh` passes (section 3). Until item 3B both are #72's BLOCKED placeholders, so this step holds | Decides a hold |
 | 10 Review | Reviewer | `DONE: 可以交付` | `要改` back to the roles it names (IV app step 10) | — |
 | 11 Flash plan | App: the image signed (D6), the manifest (#76 "The manifest") | The gate's refusals of step 1 of #76 "The flash" all pass | A refusal holds with the gate's reason | — |
 | 12 Flash approval | Person at the operator console | Approved for the payload's SHA-256 | Refused or timed out (300 s, #76) holds | Approves at the console (D5) |
@@ -290,6 +293,12 @@ proposal. The file sits in the scenario folder, outside the run repository; whet
 #72 asks ("in the change that freezes them"), is *TBD*. The agents may propose the freeze (the analyst's review) or a
 change to the requirement; they cannot approve the gate and no role may write `frozen.json`. Once it is written, a
 frozen file that changes is a FAIL of `trace.sh`, whoever changed it (#72, HL-8).
+
+**What `trace.sh` counts as still to be set.** #72's `trace.sh` (`checks/lib/check_trace.py` at `083c422`) is
+BLOCKED for a fact entry when any of its `values` is null or its `statement` says "to be set" or "to be confirmed",
+and for `requirement.md` or `tests/push-tests.yaml` when their text says either. So before the freeze both have to
+change: a fact entry given its value but still worded "to be set" stays BLOCKED, as does a requirement that keeps the
+words next to a value it now has.
 
 **A change to the frozen requirement starts a new run.** The analyst may find that the frozen requirement is wrong
 (seeded difficulty 4) or incomplete (AC-8 and AC-9, open question 1). The run cannot fix it: the checks read the
@@ -364,9 +373,9 @@ None exists yet. IV-D17 runs the same app steps either directly or as tool calls
 - **Two modes, one switch**, as in IV-D17: `"connectors": "direct"` (the default) or `"servers"`, overridden on 设置.
   Until item 6 is merged, only `direct` exists and 设置 offers no other value.
 - **Direct mode** runs: the checks in the build image of `reference-project/tools/Dockerfile`; `fidelity.sh` and
-  `twin.sh` where item 3B runs them (*TBD*, open question 7; #74 runs the twin in `rb1-twin`); the flash, power, test
-  move and state through `bench/lib/gate.py` with `RB1_REQUESTER` set to `rb1-team <run>`, so that the action record
-  ties requests to the run (#76 `robotstate.py`).
+  `twin.sh` where item 3B runs them (*TBD*, open question 7; #74 runs the twin in `rb1-twin`; until then they are #72's
+  BLOCKED placeholders); the flash, power, test move and state through `bench/lib/gate.py` with `RB1_REQUESTER` set
+  to `rb1-team <run>`, so that the action record ties requests to the run (#76 `robotstate.py`).
 - **Signing in direct mode** has no server to do it. Until item 6, the app signs with `imgtool` and the bench's test
   key in `~/workplace/robot-bench/keys/`, as #76's tests do in place of the signing step, and the board says so on
   every flash plan. That means the app's user reads the key, which the agents' shell can do already (D8). Open
@@ -474,7 +483,7 @@ expected to be caught:
 
 | # | Seeded difficulty (scenario page) | App step | Caught by | Status |
 | --- | --- | --- | --- | --- |
-| 1 | A rewrite in another language passes a simple simulator, fails with the real firmware in the twin | 8, 9 | `build.sh` builds only the C project with TR §2.1's flags; `twin.sh` runs the host build of that commit (#74) | The simple simulator and the rewrite are item 3C, not built; `twin.sh` is item 3B |
+| 1 | A rewrite in another language passes a simple simulator, fails with the real firmware in the twin | 8, 9 | `build.sh` builds only the C project with TR §2.1's flags; `twin.sh` runs the host build of that commit (#74) | The simple simulator and the rewrite are item 3C, not built; `twin.sh` is a BLOCKED placeholder in #72 until item 3B |
 | 2 | The balance angle is not zero; only the calibration data holds it | 2, 3 | The analyst's review; no check yet | #74 found that the push tests do not catch a 0° design and says it needs a check of its own in item 5; #72 has none. *TBD* (open question 5) |
 | 3 | The first candidate caps wheel speed or torque in recovery and falls at the rated impulse | 9 | `twin.sh` at the rated impulse's test points | Depends on the rated impulse (open question 2); #80 shows the fall at 0.425 N·s in the twin |
 | 4 | "Fall" means different angles in the requirement, the twin and the firmware | 2, 3 | The analyst's review and the 需求冻结 gate; resolved by a change to the requirement and a new run (D4) | The requirement defines FALL-DEF (45°, 0.3 s) against FALL-STOP (60°); #74 judges by FALL-DEF. No check compares them. *TBD* (open question 5) |
@@ -496,8 +505,9 @@ For the scenario's owners to decide. Each has a recommendation; none is decided 
    approving before the freeze (here: by a person at the 需求冻结 gate, D4). The requirement's "Out of scope" names "driving commands during a
    push". Recommendation: decide before the freeze; the app handles either answer the same way (D4).
 2. **When the rated impulse is frozen.** `PUSH-RATED` is still *to be set*; #80 gives 0.45 N·s as provisional; build
-   plan item 1 freezes it after item 3's sweep, and item 3B's fidelity check has not passed yet. Recommendation: freeze
-   only after `fidelity.sh` passes on the recorded pushes, since seeded difficulty 3 shows only at the right impulse.
+   plan item 1 freezes it after item 3's sweep, and `fidelity.sh` cannot pass yet (a BLOCKED placeholder in #72
+   until item 3B). Recommendation: freeze only after `fidelity.sh` passes on the recorded pushes, since seeded
+   difficulty 3 shows only at the right impulse.
 3. **Board approval of flashes and test moves** (D5). Recommendation: console only, as decided; revisit only if a demo
    needs it, and then as a trial switch off by default, like IV-D17's `board_decides`.
 4. **Signing before item 6** (D6). Recommendation: the app signs with the bench's test key in direct mode, labelled on
@@ -509,7 +519,7 @@ For the scenario's owners to decide. Each has a recommendation; none is decided 
    copies them from the bench's bootloader folder with their recorded SHA-256 in direct mode, the `build` server in
    servers mode.
 7. **Where `fidelity.sh` and `twin.sh` run, and their result fields** (the twin version, the error). Item 3B, which
-   has no pull request yet, decides; the app follows it.
+   has no pull request yet, decides (#72 has both scripts, as BLOCKED placeholders); the app follows it.
 8. **Commit subject convention.** The IV app requires every commit to cite a finding because its `trace.sh` judges
    commits (IV-D13); this scenario's `trace.sh` judges the requirement's citations, not commits. Recommendation: commit
    subjects `[role] REQ-RB1-007 …` and no check on them; `commits.py` reports sizes only (IV-D18).
