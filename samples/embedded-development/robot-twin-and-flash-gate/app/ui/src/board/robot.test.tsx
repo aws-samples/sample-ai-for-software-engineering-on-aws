@@ -64,6 +64,17 @@ describe('机器人 (D5): approved at the operator console only', () => {
     expect(within(panel).getByTestId('kt-bench-signed')).toHaveTextContent('台架测试密钥')
   })
 
+  test('the panel says the gates are no boundary against the agents, and what their shell can do (D8)', () => {
+    render(<BenchPanel bench={robotBoard('flash').run!.bench!} />)
+    const trust = screen.getByTestId('kt-bench-trust')
+    expect(trust).toHaveTextContent('这些关卡不是对 agent 的边界（D8）')
+    expect(trust).toHaveTextContent('agent 的 shell 和 Kiro Crew 是同一个用户')
+    for (const what of ['~/workplace/robot-bench/keys/', '~/.rb1-bench', '~/workplace/rb1-team/runs/<run>/results/',
+      'settings.json', 'checks/frozen.json', 'rehearsal/']) expect(trust).toHaveTextContent(what)
+    expect(within(trust).getAllByRole('listitem')).toHaveLength(5)
+    expect(trust).toHaveTextContent('真正的边界是 agent 碰不到的单独用户或容器')
+  })
+
   test('on the board the whole page offers no way to approve a flash, and posts nothing to approve one', async () => {
     const b = robotBoard('flash')
     setApiRoutes({ [`GET ${API}/board*`]: () => clone(b) })

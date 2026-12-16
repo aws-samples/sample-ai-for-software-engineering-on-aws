@@ -2,7 +2,8 @@
  * 机器人: the robot's steps of a run (D4 steps 11–15), read only: the flash plan (the image signed, with which key), the
  * flash and its trial start, the test move, the rerun; what holds a step for a person with the commands they run; the
  * emulated board, the robot's inputs and the motion switch; each request waiting at the operator console with its
- * digest and the console command that decides it; and the end of the action record.
+ * digest and the console command that decides it; what an agent's shell can do around these gates on one machine (D8);
+ * and the end of the action record.
  *
  * The board approves nothing here: flashes, test moves and recoveries are approved at the operator console only
  * (bench/console.py, D5). There is no 批准 or 拒绝 button in this file, and no call to a decide route.
@@ -59,6 +60,8 @@ const STEP: Record<string, string> = {
 }
 const TARGET: Record<string, string> = { known: tr('board.Bench.23'), off: tr('board.Bench.24'), busy: tr('board.Bench.25'), unknown: tr('board.Bench.26') }
 const ACTION_SHOWN = 8
+/** What an agent's shell can do on one machine (D8), in the design page's order. */
+const TRUST = ['key', 'bench', 'results', 'frozen', 'rehearsal']
 
 const str = (x: unknown) => (x === null || x === undefined ? '' : String(x))
 const yes = (x: unknown) => (x ? tr('board.Robot.yes') : tr('board.Robot.no'))
@@ -189,6 +192,14 @@ export function BenchPanel({ bench, live, onRetry }: {
         <summary>{tr('board.Robot.openConsole')}</summary>
         <Cmd cmd={bench.console} />
       </details>
+      <div className="kt-bench-trust" data-testid="kt-bench-trust">
+        <b className="kt-warn">{tr('board.Robot.trust.title')}</b>
+        <p className="kt-dim">{tr('board.Robot.trust.intro')}</p>
+        <ul className="kt-dim">
+          {TRUST.map((k) => <li key={k}>{tr(`board.Robot.trust.${k}`)}</li>)}
+        </ul>
+        <p>{tr('board.Robot.trust.boundary')}</p>
+      </div>
       {live && (
         <div data-testid="kt-bench-live">
           <b>{tr('board.Bench.live')}</b> <span className="kt-dim">{tr('board.Bench.liveNote')}</span>
