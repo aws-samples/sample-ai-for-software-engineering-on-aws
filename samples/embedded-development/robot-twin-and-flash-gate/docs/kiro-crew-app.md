@@ -16,8 +16,9 @@ item 4A), [#76](https://github.com/aws-samples/sample-ai-for-software-engineerin
 state, console and flash gate, item 4B, stacked on #75),
 [#78](https://github.com/aws-samples/sample-ai-for-software-engineering-on-aws/pull/78) `2ade1ab` (this scenario gets
 its own app) and [#80](https://github.com/aws-samples/sample-ai-for-software-engineering-on-aws/pull/80) `61d777f`
-(candidates and the proposed drive criteria). Item 3B (the verification plan, the recorded pushes, and what
-`checks/fidelity.sh` and `checks/twin.sh` judge) has no pull request yet. #72 already has both checks at `083c422`
+(candidates and the proposed drive criteria). Of these, #72, #75, #78 and #80 were merged on 2026-12-15 (#72 as
+`aed0891`). Item 3B (the verification plan, the recorded pushes, and what `checks/fidelity.sh` and `checks/twin.sh`
+judge) has no pull request yet. #72, on main since `aed0891`, already has both checks
 (`checks/lib/check_fidelity.py`, `checks/lib/check_twin.py`), as placeholders that always answer BLOCKED: "no twin in
 this release" without `twin/`, "the twin exists but this check does not read it yet" with it
 (`checks/lib/check_twin_pending.py`). Item 3B is to make them judge. Anything these notes take from an open pull
@@ -294,11 +295,11 @@ proposal. The file sits in the scenario folder, outside the run repository; whet
 change to the requirement; they cannot approve the gate and no role may write `frozen.json`. Once it is written, a
 frozen file that changes is a FAIL of `trace.sh`, whoever changed it (#72, HL-8).
 
-**What `trace.sh` counts as still to be set.** #72's `trace.sh` (`checks/lib/check_trace.py` at `083c422`) is
-BLOCKED for a fact entry when any of its `values` is null or its `statement` says "to be set" or "to be confirmed",
-and for `requirement.md` or `tests/push-tests.yaml` when their text says either. So before the freeze both have to
-change: a fact entry given its value but still worded "to be set" stays BLOCKED, as does a requirement that keeps the
-words next to a value it now has.
+**What `trace.sh` counts as still to be set.** #72's `trace.sh` (`checks/lib/check_trace.py`, on main since
+`aed0891`) is BLOCKED for a fact entry when any of its `values` is null or its `statement` says "to be set" or "to be
+confirmed", and for `requirement.md` or `tests/push-tests.yaml` when their text says either. So before the freeze both
+have to change: a fact entry given its value but still worded "to be set" stays BLOCKED, as does a requirement that
+keeps the words next to a value it now has.
 
 **A change to the frozen requirement starts a new run.** The analyst may find that the frozen requirement is wrong
 (seeded difficulty 4) or incomplete (AC-8 and AC-9, open question 1). The run cannot fix it: the checks read the
