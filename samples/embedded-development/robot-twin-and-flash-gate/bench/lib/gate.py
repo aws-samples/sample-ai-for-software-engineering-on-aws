@@ -9,9 +9,14 @@ robot state and asks for approvals, which only a person gives at the operator co
   gate.py state                                        robot, target, lease and pending requests (read only)
   gate.py lease acquire HOLDER | release TOKEN         one session holds the robot at a time
   gate.py power on|off --lease TOKEN                   start or stop the emulated board
-  gate.py flash MANIFEST IMAGE --results DIR --lease TOKEN
-  gate.py move --lease TOKEN [--speed MM_S] [--turn DECI_DEG_S] [--seconds S]
+  gate.py flash MANIFEST IMAGE --results DIR --lease TOKEN [--wait]
+  gate.py move --lease TOKEN [--speed MM_S] [--turn DECI_DEG_S] [--seconds S] [--wait]
+  gate.py status ID                                    pending, approved, refused, expired, done or failed (read only)
   gate.py log [-n N]
+
+A flash or a move returns once its request is in front of the operator console (or refused without one): a gate
+process of its own waits for the person's answer and carries the action out, and `status` tells how it ended. With
+--wait the command itself waits and carries it out.
 
 Settings, from the environment: RB1_FLASH (the flash file), RB1_BOOTLOADER_DIR (bootloader.bin and its record),
 RB1_BOOTLOADER_SHA256 (the bootloader's pinned digest; without it, the record's),
@@ -25,6 +30,7 @@ import json
 import os
 import pathlib
 import re
+import secrets
 import shutil
 import signal
 import struct
@@ -705,6 +711,98 @@ def move(token, speed_mm_s=100, turn=0, seconds=1.0):
             detach(b)
 
 
+# ---- a request that returns at once, and its status ------------------------------------------------------------------
+
+SUBMIT_WAIT_S = 60  # until the gate process has made its request: the checks before it only read files
+REQUEST_ID = re.compile(r"[0-9]{8}T[0-9]{6}-(flash|move|recover)-[0-9a-f]{4}")
+
+
+def _request_of(pid, since):
+    """The request the process pid made at or after `since` (the request ids' time format), or None."""
+    for p in sorted((rs.state_dir() / "requests").glob("*.json")):
+        if p.name >= since:
+            r = rs.read_json(p)
+            if r and r.get("pid") == pid:
+                return r
+    return None
+
+
+def submit(action, argv):
+    """`gate.py flash|move` without --wait: the same command with --wait runs as a process in a session of its own,
+    which makes the request, waits for the person's answer and carries the action out (or refuses), exactly as the
+    blocking command does. This returns once that process has made its request, or raises GateError when it refused
+    without one. The request's pid is that process: a request whose process ended expires (rs.requester_gone), and a
+    busy target whose process was killed becomes unknown (rs.target)."""
+    since = time.strftime("%Y%m%dT%H%M%S")
+    log = logs_dir() / f"{since}-{action}-{secrets.token_hex(4)}.out"
+    with open(log, "x") as f:
+        p = subprocess.Popen([sys.executable, *(["-I"] if sys.flags.isolated else []), str(pathlib.Path(__file__)),
+                              *argv, "--wait"], stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT,
+                             start_new_session=True)
+    end = time.time() + SUBMIT_WAIT_S
+    while True:
+        ended = p.poll() is not None  # first: a process seen ended has made every request it will make
+        req = _request_of(p.pid, since)
+        if req:
+            os.replace(log, logs_dir() / f"{req['id']}.out")
+            return {**status(req["id"]), "tier": req["tier"], "detail": req["detail"],
+                    "expires": rs.utc(req["expires"])}
+        if ended:
+            lines = log.read_text(errors="replace").strip().splitlines()
+            last = lines[-1] if lines else ""
+            if p.returncode == 1 and last.startswith("refused: "):
+                raise GateError(last[len("refused: "):])
+            raise GateError(f"the gate process ended with exit {p.returncode}: {last} (logs/{log.name})")
+        if time.time() > end:
+            p.kill()
+            p.wait()
+            raise GateError(f"the gate process made no request within {SUBMIT_WAIT_S} s (logs/{log.name})")
+        time.sleep(0.05)
+
+
+def status(rid):
+    """Where request rid stands: pending, approved (being carried out), refused, expired, done or failed, with why and
+    the target's state. Read in this order: whether the process that carries it out still runs, the target, the
+    decision, the action record; a process seen ended has written everything it will, so what is read after is
+    complete."""
+    if not isinstance(rid, str) or not REQUEST_ID.fullmatch(rid):
+        raise GateError("not a request id")
+    r = rs.request(rid)
+    if not r:
+        raise GateError(f"no request {rid}")
+    gone = rs.requester_gone(r)
+    t = rs.target()
+    dec = rs.decision(rid)
+    mine = [e for e in rs.records() if e.get("id") == rid]
+    out = {"request_id": rid, "action": r["action"], "digest": r["digest"], "target": t["state"]}
+    if t["state"] == "busy" and t.get("request") == rid:  # its result may be recorded already; the action ends after
+        return {**out, "status": "approved", "why": f"approved by {dec['by']}; the gate carries it out"}
+    final = [e for e in mine if e["event"] == r["action"]]
+    if final:
+        if final[-1].get("result") == "failed":
+            return {**out, "status": "failed", "why": final[-1].get("why")}
+        return {**out, "status": "done", "result": final[-1]}
+    refusals = [e for e in mine if e["event"] == "gate" and e.get("passed") is False]
+    if refusals:
+        e = refusals[-1]
+        why = e["why"] if isinstance(e["why"], str) else f"physical gate {e.get('stage')}: " + "; ".join(e["why"])
+        return {**out, "status": "refused", "why": why}
+    if not dec:
+        if gone:
+            return {**out, "status": "expired", "why": "the process that asked has ended"}
+        if time.time() >= r["expires"]:
+            return {**out, "status": "expired", "why": f"no answer at the operator console within {r['timeout_s']:g} s"}
+        return {**out, "status": "pending", "expires_in_s": round(r["expires"] - time.time(), 1)}
+    if dec["verdict"] == "refused":
+        if dec["by"] == rs.TIMED_OUT:
+            return {**out, "status": "expired", "why": dec["reason"]}
+        return {**out, "status": "refused", "why": f"refused ({dec['by']}): {dec['reason'] or 'no reason given'}"}
+    if not gone:
+        return {**out, "status": "approved", "why": f"approved by {dec['by']}; the gate carries it out"}
+    return {**out, "status": "failed", "why": f"approved, but the process carrying it out ended without a result; the "
+                                              f"target is {t['state']}: {t['why']}"}
+
+
 # ---- reads for the console: the previous image, the facts for a reconcile (recovery itself is in console.py) ------
 
 def previous_image(flash):
@@ -766,16 +864,21 @@ def state():
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("cmd", choices=("state", "lease", "power", "flash", "move", "log"))
+    ap.add_argument("cmd", choices=("state", "lease", "power", "flash", "move", "status", "log"))
     ap.add_argument("args", nargs="*")
     ap.add_argument("--lease", default="")
     ap.add_argument("--results")
     ap.add_argument("--speed", type=int, default=100)
     ap.add_argument("--turn", type=int, default=0)
     ap.add_argument("--seconds", type=float, default=1.0)
+    ap.add_argument("--wait", action="store_true", help="wait for the answer and carry the action out")
     ap.add_argument("-n", type=int, default=20)
+    argv = sys.argv[1:] if argv is None else list(argv)
     a = ap.parse_args(argv)
     try:
+        if a.cmd in ("flash", "move") and not a.wait and (a.cmd == "move" or len(a.args) == 2):
+            print(json.dumps(submit(a.cmd, argv), indent=1))
+            return 0
         if a.cmd == "state":
             print(json.dumps(state(), indent=1))
         elif a.cmd == "lease" and len(a.args) == 2 and a.args[0] == "acquire":
@@ -788,6 +891,8 @@ def main(argv=None):
             print(json.dumps(flash(a.args[0], a.args[1], a.results, a.lease), indent=1))
         elif a.cmd == "move":
             print(json.dumps(move(a.lease, a.speed, a.turn, a.seconds), indent=1))
+        elif a.cmd == "status" and len(a.args) == 1:
+            print(json.dumps(status(a.args[0]), indent=1))
         elif a.cmd == "log":
             for e in rs.records()[-a.n:]:
                 print(json.dumps(e))

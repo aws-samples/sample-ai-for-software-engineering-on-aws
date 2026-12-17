@@ -6,6 +6,7 @@ candidates of rehearsal/seed-checks/make-candidates.sh (build plan item 4). Evid
 
 Run: python3 -m unittest -v bench/tests/test_flash.py   (inputs: bench/tests/fixtures.py, RB1_BOOTLOADER_DIR too)
 """
+import json
 import os
 import pathlib
 import signal
@@ -216,7 +217,7 @@ class Flash(fx.GateCase):
         env = {**os.environ, "RB1_SECTOR_WRITE_S": "0.05"}
         p = subprocess.Popen([sys.executable, str(BENCH / "lib" / "gate.py"), "flash",
                               str(self.manifest("travel-term", 2)), str(self.image("travel-term", 2)),
-                              "--results", str(self.results("travel-term")), "--lease", self.token],
+                              "--results", str(self.results("travel-term")), "--lease", self.token, "--wait"],
                              env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self.addCleanup(lambda: p.poll() is None and p.kill())
         self.answer()
@@ -273,6 +274,27 @@ class Flash(fx.GateCase):
         self.assertEqual(rs.request(entry["id"])["tier"], "recovery")
         self.assertRuns(1)
         self.assertEqual(mf.sha256(self.flash.read_bytes()), mf.sha256(before))
+
+    def test_a_request_that_returned_at_once_is_carried_out_after_the_approval(self):
+        """`gate.py flash` without --wait: it returns with the request id; the gate's own process flashes after the
+        approval at the console, and `gate.py status` reads the result."""
+        self.power_on()
+
+        def cli(*args, script="lib/gate.py"):
+            out = subprocess.run([sys.executable, str(BENCH / script), *args], capture_output=True, text=True,
+                                 timeout=30)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            return out.stdout
+        req = json.loads(cli("flash", str(self.manifest("travel-term", 2)), str(self.image("travel-term", 2)),
+                             "--results", str(self.results("travel-term")), "--lease", self.token))
+        self.assertEqual(req["status"], "pending")
+        cli("approve", req["request_id"], "--digest", req["digest"][:6], script="console.py")
+        end = time.time() + 120
+        while (s := json.loads(cli("status", req["request_id"])))["status"] == "approved" and time.time() < end:
+            time.sleep(0.2)
+        self.assertEqual((s["status"], s["target"]), ("done", "known"), s)
+        self.assertEqual((s["result"]["result"], s["result"]["kept"]["sequence"]), ("confirmed", 2))
+        self.assertRuns(2)
 
     def test_recovery_marks_the_previous_image_for_the_next_start(self):
         self.answer()

@@ -45,6 +45,7 @@ INPUTS = ("voltage_v", "moving", "on_stand", "person_present", "motion_switch")
 TIERS = {"flash": "persistent write", "move": "test move", "recover": "recovery"}
 WHAT = {"flash": "Flash the controller", "move": "Test move", "recover": "Recovery"}
 WRITES = ("flash", "recover")  # the actions that write the flash: "flashing", and the motion switch stays off
+TIMED_OUT = "bench (timeout)"  # who refuses a request nobody answered in time
 
 
 class GateError(Exception):
@@ -375,7 +376,7 @@ def wait_decision(rid, poll=0.1):
             return dec
         if time.time() >= r["expires"]:
             try:
-                return decide(rid, "refused", "bench (timeout)",
+                return decide(rid, "refused", TIMED_OUT,
                               f"no answer at the operator console within {r['timeout_s']:g} s")
             except GateError:
                 continue

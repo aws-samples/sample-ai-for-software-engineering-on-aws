@@ -104,6 +104,10 @@ class GateCase(unittest.TestCase):
         self.stop.set()
         for th in self.threads:
             th.join(timeout=60)
+        for p in (rs.state_dir() / "requests").glob("*.json"):  # gate processes of requests that returned at once
+            pid = (rs.read_json(p) or {}).get("pid")
+            if pid and pid != os.getpid():
+                board._Running(pid, marker=str(LIB / "gate.py")).kill()
         gate.stop_qemu(self.flash)
         for k, v in self._saved.items():
             if v is None:

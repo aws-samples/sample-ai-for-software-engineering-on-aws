@@ -802,6 +802,160 @@ class Nits(fx.GateCase):
         self.assertEqual(console.view()[0], first)
 
 
+class Submit(fx.GateCase):
+    """`gate.py flash|move` returns once its request is made; a gate process of its own waits for the answer and
+    carries the action out, and `gate.py status` tells how it ended. No board starts here: without
+    RB1_BOOTLOADER_DIR an approved flash writes the secondary slot, then fails where it would start the board."""
+
+    def setUp(self):
+        super().setUp()
+        saved = os.environ.pop("RB1_BOOTLOADER_DIR", None)
+        if saved:
+            self.addCleanup(os.environ.__setitem__, "RB1_BOOTLOADER_DIR", saved)
+        os.environ["RB1_SECTOR_WRITE_S"] = "0.05"  # 64 sectors: about 3 s of writing; GateCase restores it
+
+    def cli(self, *args, timeout=20):
+        p = subprocess.run([sys.executable, str(fx.LIB / "gate.py"), *args], capture_output=True, text=True,
+                           timeout=timeout)
+        return p.returncode, p.stdout, p.stderr
+
+    def submit(self, seq=2):
+        rc, out, err = self.cli("flash", str(self.manifest("travel-term", seq)), str(self.image("travel-term", seq)),
+                                "--results", str(self.results("travel-term")), "--lease", self.token)
+        self.assertEqual(rc, 0, err)
+        return json.loads(out)
+
+    def status(self, rid):
+        rc, out, err = self.cli("status", rid)
+        self.assertEqual(rc, 0, err)
+        return json.loads(out)
+
+    def until(self, rid, *want, within=30):
+        end = time.time() + within
+        while True:
+            s = self.status(rid)
+            if s["status"] in want or time.time() > end:
+                return s
+            time.sleep(0.1)
+
+    def gate_process(self, rid):
+        return board._Running(rs.request(rid)["pid"], marker=str(fx.LIB / "gate.py"))
+
+    def approve(self, rid):
+        return rs.decide(rid, "approved", "alice (test)", digest_prefix=rs.request(rid)["digest"][:6])
+
+    def test_a_request_returns_before_its_answer(self):
+        before = self.flash.read_bytes()
+        t0 = time.time()
+        req = self.submit()
+        self.assertLess(time.time() - t0, 15)
+        rid = req["request_id"]
+        self.assertEqual((req["status"], req["action"], req["tier"]), ("pending", "flash", "persistent write"))
+        self.assertEqual(req["digest"], mf.sha256(fx.signed("travel-term", 2)))
+        self.assertEqual(req["detail"]["manifest"]["sequence-number"], 2)
+        pid = rs.request(rid)["pid"]
+        self.assertNotEqual(pid, os.getpid())
+        self.assertTrue(rs.alive(pid), "nothing waits for the answer")
+        time.sleep(1)
+        self.assertEqual(self.status(rid)["status"], "pending")
+        self.assertFalse(self.events("decision") or self.events("write"))
+        rs.decide(rid, "refused", "alice (test)", "not now")
+        s = self.until(rid, "refused")
+        self.assertEqual((s["status"], s["why"], s["target"]), ("refused", "refused (alice (test)): not now", "off"))
+        self.gate_process(rid).wait(10)
+        self.assertEqual(self.flash.read_bytes(), before)
+        self.assertFalse(self.events("write"))
+        # A refusal before any request comes back at once, as the gate's refusal.
+        rc, _, err = self.cli("flash", str(self.manifest("travel-term", 2, key=ENV["other_key"])),
+                              str(self.image("travel-term", 2)), "--results", str(self.results("travel-term")),
+                              "--lease", self.token)
+        self.assertEqual(rc, 1)
+        self.assertIn("refused: manifest:", err)
+
+    def test_the_status_while_pending_approved_and_after_a_failure(self):
+        rid = self.submit()["request_id"]
+        self.assertEqual(self.status(rid)["status"], "pending")
+        self.approve(rid)
+        with self.assertRaisesRegex(rs.GateError, "already been decided"):
+            self.approve(rid)
+        s = self.until(rid, "approved", "failed", "done")
+        self.assertEqual(s["status"], "approved", s)  # the write takes about 3 s
+        self.assertIn("approved by alice (test)", s["why"])
+        s = self.until(rid, "failed", "done")
+        self.assertEqual((s["status"], s["target"]), ("failed", "unknown"), s)
+        self.assertIn("RB1_BOOTLOADER_DIR is not set", s["why"])
+        self.assertEqual(len([e for e in self.events("write") if e.get("stage") == "started"]), 1)
+
+    def test_a_refusal_after_the_approval(self):
+        rid = self.submit()["request_id"]
+        rs.set_robot("alice (test)", person_present=False)
+        self.approve(rid)
+        s = self.until(rid, "refused", "failed", "done")
+        self.assertEqual((s["status"], s["target"]), ("refused", "off"), s)
+        self.assertEqual(s["why"], "physical gate after the approval: nobody is present at the robot")
+        self.assertFalse(self.events("write"))
+
+    def test_no_answer_in_time_voids_the_request(self):
+        os.environ["RB1_APPROVAL_TIMEOUT_S"] = "2"
+        rid = self.submit()["request_id"]
+        s = self.until(rid, "expired", within=15)
+        self.assertEqual(s["status"], "expired", s)
+        self.assertEqual(s["why"], "no answer at the operator console within 2 s")
+        with self.assertRaisesRegex(rs.GateError, "already been decided|has expired"):
+            self.approve(rid)
+        self.gate_process(rid).wait(10)
+        self.assertEqual(self.status(rid)["status"], "expired")
+        # A request whose gate process was killed while it waited expires too, and cannot be approved.
+        os.environ["RB1_APPROVAL_TIMEOUT_S"] = "30"
+        rid = self.submit()["request_id"]
+        self.gate_process(rid).kill()
+        s = self.status(rid)
+        self.assertEqual((s["status"], s["why"]), ("expired", "the process that asked has ended"), s)
+        with self.assertRaisesRegex(rs.GateError, "the process that asked has ended"):
+            self.approve(rid)
+        self.assertFalse(self.events("write"))
+
+    def test_a_killed_gate_process_leaves_the_target_unknown(self):
+        rid = self.submit()["request_id"]
+        self.approve(rid)
+        end = time.time() + 30
+        while not [e for e in self.events("write") if e.get("id") == rid] and time.time() < end:
+            time.sleep(0.05)
+        self.gate_process(rid).kill()
+        s = self.status(rid)
+        self.assertEqual((s["status"], s["target"]), ("failed", "unknown"), s)
+        self.assertIn("ended without a result", s["why"])
+        self.assertEqual(rs.target()["state"], "unknown")
+        rc, _, err = self.cli("flash", str(self.manifest("travel-term", 2)), str(self.image("travel-term", 2)),
+                              "--results", str(self.results("travel-term")), "--lease", self.token)
+        self.assertEqual(rc, 1)
+        self.assertIn("the target is unknown", err)
+
+    def test_two_requests_do_not_run_at_once(self):
+        os.environ["RB1_SECTOR_WRITE_S"] = "0.1"  # about 6 s of writing, for the third request during it
+        a, b = self.submit(2)["request_id"], self.submit(3)["request_id"]
+        self.approve(a)
+        self.approve(b)
+        end = time.time() + 30
+        while rs.target()["state"] != "busy" and time.time() < end:
+            time.sleep(0.02)
+        rc, _, err = self.cli("flash", str(self.manifest("travel-term", 4)), str(self.image("travel-term", 4)),
+                              "--results", str(self.results("travel-term")), "--lease", self.token)
+        self.assertEqual(rc, 1)
+        self.assertIn("another action is in progress", err)
+        ends = {rid: self.until(rid, "refused", "failed", "done") for rid in (a, b)}
+        self.assertEqual(sorted(s["status"] for s in ends.values()), ["failed", "refused"], ends)
+        refused = next(s for s in ends.values() if s["status"] == "refused")
+        self.assertIn("the target is busy", refused["why"])
+        self.assertEqual(len([e for e in self.events("write") if e.get("stage") == "started"]), 1)
+
+    def test_the_status_of_an_unknown_or_malformed_id(self):
+        for rid, why in (("20261217T000000-flash-0000", "no request 20261217T000000-flash-0000"),
+                         ("../../lease", "not a request id"), ("20261217T000000-flash-0000.json", "not a request id")):
+            rc, _, err = self.cli("status", rid)
+            self.assertEqual((rc, err.strip()), (1, f"refused: {why}"))
+
+
 if __name__ == "__main__":
     t0 = time.time()
     ok = unittest.main(verbosity=2, exit=False).result.wasSuccessful()
