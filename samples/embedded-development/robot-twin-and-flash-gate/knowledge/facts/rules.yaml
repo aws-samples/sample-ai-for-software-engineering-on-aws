@@ -92,3 +92,22 @@ facts:
     0.5 s; the hold starts within 2.0 s of the end of the push.
   values: {deg: 3, m_s: 0.05, hold_s: 0.5, within_s: 2.0}
   source: 'REQ-RB1-007 AC-5'
+- id: DRIVE-PROFILE
+  statement: A drive test starts from standstill, commands a target speed as a step or as a ramp of 2 m/s^2, holds it
+    for 6 s, then sends the stop command.
+  values: {ramp_m_s2: 2, hold_s: 6}
+  source: 'REQ-RB1-007 AC-8'
+- id: DRIVE-TILT
+  statement: Throughout a drive test the tilt stays within 15 degrees of the calibrated balance angle.
+  values: {deg: 15}
+  source: 'REQ-RB1-007 AC-8'
+- id: STOP-TRAVEL
+  statement: The largest travel from where the robot was at the stop command of a drive test to the end of the
+    observation stays within the limit. To be confirmed with the twin's measured error.
+  values: {m: 0.70}
+  source: 'REQ-RB1-007 AC-9'
+- id: STOP-STABLE
+  statement: After the stop command of a drive test the robot is stable as STABLE-DEF defines it (tilt, wheel speed,
+    hold), with the hold starting within 3.0 s of the command.
+  values: {within_s: 3.0}
+  source: 'REQ-RB1-007 AC-9'
