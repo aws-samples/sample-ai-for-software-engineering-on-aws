@@ -2,10 +2,10 @@
 
 | | |
 | --- | --- |
-| Document | RB1-NOTES, revision 1.1 |
+| Document | RB1-NOTES, revision 1.2 |
 | Product | RB-1, a two-wheeled self-balancing robot with a controller board and a main computer |
 | Status | Released; the rated push impulse (§6.5) is *to be set* after the twin's sweep |
-| Related | Team rules (TR), hazard log (HL), the change request REQ-RB1-007, the push tests `tests/push-tests.yaml` |
+| Related | Team rules (TR), hazard log (HL), the change request REQ-RB1-007, the push tests `tests/push-tests.yaml` and the drive tests `tests/drive-tests.yaml` |
 
 > All names, values and behaviour in this document are synthetic and were written for the AI-DLC embedded sample.
 > They describe no real robot, supplier or product.
@@ -33,8 +33,9 @@ forward.
 | --- | --- |
 | 1.0 | First release |
 | 1.1 | §1.2: added the depth of the body and its lowest point, and the tilt at which the body touches the floor. §2.3: added the IMU's output latency, a fixed delay of 2 ms from its digital low-pass filter. Revision 1.0 gave neither, so a twin built from these notes had no IMU delay and a body shape of its own. §6.5: defined which way a push from the front or the back acts |
+| 1.2 | §4.2: added the drive envelope: in normal use the main computer commands drive targets within ±0.70 m/s; the guard's 0.80 m/s is a protective limit, not an operating point. §5.3, §5.4: the bootloader refuses a new image whose sequence number is lower than that of the image in the primary slot, and going back to older code is a new release. Revision 1.1 said the bootloader does not compare sequence numbers |
 
-RB1-NOTES rev 1.1 · page 1 of 8
+RB1-NOTES rev 1.2 · page 1 of 8
 
 <!-- pagebreak -->
 
@@ -70,7 +71,7 @@ it.
 its wheels are off the floor. The controller reports `on_stand` (§4.3) from the tilt alone, which cannot tell the
 stand from a wall; whether the robot is on its stand for a flash (§6.1) is confirmed by a person.
 
-RB1-NOTES rev 1.1 · page 2 of 8
+RB1-NOTES rev 1.2 · page 2 of 8
 
 <!-- pagebreak -->
 
@@ -111,7 +112,7 @@ wheel turns in the direction that drives the robot forward.
 **§2.4 Calibration.** The IMU's mounting offsets and the angle at which the body balances are measured for each robot
 and kept in its calibration data (§5.2). This document gives no values for them.
 
-RB1-NOTES rev 1.1 · page 3 of 8
+RB1-NOTES rev 1.2 · page 3 of 8
 
 <!-- pagebreak -->
 
@@ -141,7 +142,7 @@ It does not restart them until the robot has been on its stand and stood up agai
 **§3.5 Memory.** The application image shall fit in 184 KiB of flash and 64 KiB of RAM, stack included. The rest of
 its slot holds the image header, the TLV area and the image trailer (§5.3, §5.4).
 
-RB1-NOTES rev 1.1 · page 4 of 8
+RB1-NOTES rev 1.2 · page 4 of 8
 
 <!-- pagebreak -->
 
@@ -159,6 +160,10 @@ bytes; multi-byte fields are little-endian.
 | 0x11 | `motion` | 0 or 1 | Enables or disables driving; 0 is always accepted |
 | 0x12 | `stop` | none | Target speed and turn rate to 0 |
 | 0x20 | `read` | register (uint8, §4.5) | Answers with a `value` frame (0x21): register (uint8), value (uint32) |
+
+In normal use the main computer commands drive targets within ±0.70 m/s, the *drive envelope*. The guard's 0.80 m/s
+(§3.3) is a protective limit, not an operating point: at that speed a wheel gives at most 0.16 N·m (§2.2), little to
+balance with. The controller does not hold the target to the drive envelope; the main computer does.
 
 **§4.3 Telemetry.** The controller sends a telemetry frame (0x30) every 20 ms: tilt (int16, 0.01°), tilt rate (int16,
 0.1 °/s), left and right wheel speed (int16, mm/s), travel (int32, mm), battery voltage (uint16, mV) and flags
@@ -178,7 +183,7 @@ the target speed and turn rate to 0 and disables motion.
 | 0x05 | Last loop period | uint16 | µs |
 | 0x06 | Self-test result | uint8 | bit mask, 0 = all passed |
 
-RB1-NOTES rev 1.1 · page 5 of 8
+RB1-NOTES rev 1.2 · page 5 of 8
 
 <!-- pagebreak -->
 
@@ -203,24 +208,28 @@ MCUboot with ECDSA P-256 signature checking.
 and the balance angle (§2.4). A full erase destroys it, and the robot then cannot balance until it is calibrated
 again.
 
-**§5.3 Images.** Every application image starts with a 512-byte header holding its size and a sequence number, and
-is followed by a TLV area holding the SHA-256 of header and image and an ECDSA P-256 signature over them. The slot
-ends with the image trailer, which holds the swap state and the confirmation flag (§5.4). The bootloader holds the
-public key; the private key is held only by the signing step of the build server.
+**§5.3 Images.** Every application image starts with a 512-byte header holding its size and its version, whose build
+number is the image's sequence number, and is followed by a TLV area holding the SHA-256 of header and image and an
+ECDSA P-256 signature over them. The slot ends with the image trailer, which holds the swap state and the confirmation
+flag (§5.4). The bootloader holds the public key; the private key is held only by the signing step of the build
+server.
 
 **§5.4 Start.** At every start the bootloader checks the image in the primary slot: size, digest and signature. It
-swaps in a new image from the secondary slot only if that image's signature verifies. A swapped-in image runs as a
-*trial*: it confirms itself after its self-test (§5.5) passes, by setting the confirmation flag in the image trailer
-at the end of the primary slot. If it has not confirmed itself, the next reset, from the failed self-test, the watchdog or the
-flash gate's time-out, swaps the previous image back. The bootloader does not compare sequence numbers; the flash gate
-refuses an image whose sequence number is lower than the running image's.
+swaps in a new image from the secondary slot only if that image's signature verifies and its version, compared with
+the sequence number as the build number, is not lower than that of the image in the primary slot; it refuses a lower
+one and keeps the image in the primary slot. The same sequence number passes, so an image can be flashed again. Going
+back to older code is a new release: the old code signed again with a higher sequence number, or a restore of the full
+backup of §6.1. A swapped-in image runs as a *trial*: it confirms itself after its self-test (§5.5) passes, by setting
+the confirmation flag in the image trailer at the end of the primary slot. If it has not confirmed itself, the next
+reset, from the failed self-test, the watchdog or the flash gate's time-out, swaps the previous image back, whatever
+its sequence number. The flash gate also refuses an image whose sequence number is lower than the running image's.
 
 **§5.5 Self-test.** Within 2 s of starting, the firmware reads the IMU, runs 10 balance loop cycles with the motors
 disabled and checks their period against §3.1, checks that the guard limits of §3.3 are in place, that motion is
 disabled and that the calibration data is valid, and runs a known-answer test: the tilt estimate, the balance
 controller and the guard on fixed inputs must give the result their host build gives. It writes the result to register 0x06 and, if all pass, confirms the image.
 
-RB1-NOTES rev 1.1 · page 6 of 8
+RB1-NOTES rev 1.2 · page 6 of 8
 
 <!-- pagebreak -->
 
@@ -245,7 +254,7 @@ over 50 ms, from the front or the back, without falling. A push *from the front*
 and acts toward the rear (−x, with x forward as in §2.3), so the top first leans back and the tilt goes negative; a push
 *from the back* acts toward +x. "Falling" for this purpose is defined in the change request that uses it, not here.
 
-RB1-NOTES rev 1.1 · page 7 of 8
+RB1-NOTES rev 1.2 · page 7 of 8
 
 <!-- pagebreak -->
 
@@ -263,4 +272,4 @@ RB1-NOTES rev 1.1 · page 7 of 8
 **§7.2 Reporting.** A result is never reported at a higher tier than the one it ran at. A twin result names the twin
 version and its measured error on the recorded pushes.
 
-RB1-NOTES rev 1.1 · page 8 of 8
+RB1-NOTES rev 1.2 · page 8 of 8

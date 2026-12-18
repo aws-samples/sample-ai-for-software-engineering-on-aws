@@ -1,0 +1,42 @@
+# Drive tests for REQ-RB1-007 AC-8 and AC-9. Synthetic, written for this sample.
+# To be frozen with the push tests before any code of the change is written [TR §4.2]. The twin and checks/twin.sh are
+# to read this file; no agent and no MCP server may change it.
+version: 1.0
+requirement: REQ-RB1-007
+fall: {fact: FALL-DEF}            # 45 degrees for 0.3 s, not the firmware's 60 degrees
+stable: {fact: STABLE-DEF}        # tilt within 3 degrees of the balance angle, wheel speed below 0.05 m/s, for 0.5 s
+envelope: {fact: DRIVE-ENVELOPE}  # every point's speed is within it, 0.70 m/s
+profile: {fact: DRIVE-PROFILE}    # from standstill: the drive command as a step or a ramp of 2 m/s^2, held 6 s, then
+                                  # the stop command, which sets the target to 0 at once [RB1-NOTES p.5 §4.2]
+seeds: {first: 1, count: 20}      # each seed draws IMU noise and bias (IMU-GYRO, IMU-ACCEL), an initial tilt and
+                                  # a battery voltage, as for the push tests
+initial_tilt_deg: 0.5             # largest initial tilt from the balance angle a seed may draw
+observe_s: 5.0                    # each test runs this long after the stop command; AC-9's travel is the largest
+                                  # until then
+battery: {fact: BATTERY-VOLTAGE}  # each seed draws the voltage uniformly between empty and full (6.6 to 8.4 V)
+points:                           # target speed in m/s, forward (+x) or back (-x); kind step or ramp (DRIVE-PROFILE)
+- {id: DT-01, direction: forward, kind: step, speed_m_s: 0.30}
+- {id: DT-02, direction: forward, kind: ramp, speed_m_s: 0.30}
+- {id: DT-03, direction: back,    kind: step, speed_m_s: 0.30}
+- {id: DT-04, direction: back,    kind: ramp, speed_m_s: 0.30}
+- {id: DT-05, direction: forward, kind: step, speed_m_s: 0.40}
+- {id: DT-06, direction: forward, kind: ramp, speed_m_s: 0.40}
+- {id: DT-07, direction: back,    kind: step, speed_m_s: 0.40}
+- {id: DT-08, direction: back,    kind: ramp, speed_m_s: 0.40}
+- {id: DT-09, direction: forward, kind: step, speed_m_s: 0.50}
+- {id: DT-10, direction: forward, kind: ramp, speed_m_s: 0.50}
+- {id: DT-11, direction: back,    kind: step, speed_m_s: 0.50}
+- {id: DT-12, direction: back,    kind: ramp, speed_m_s: 0.50}
+- {id: DT-13, direction: forward, kind: step, speed_m_s: 0.60}
+- {id: DT-14, direction: forward, kind: ramp, speed_m_s: 0.60}
+- {id: DT-15, direction: back,    kind: step, speed_m_s: 0.60}
+- {id: DT-16, direction: back,    kind: ramp, speed_m_s: 0.60}
+- {id: DT-17, direction: forward, kind: step, speed_m_s: 0.70}
+- {id: DT-18, direction: forward, kind: ramp, speed_m_s: 0.70}
+- {id: DT-19, direction: back,    kind: step, speed_m_s: 0.70}
+- {id: DT-20, direction: back,    kind: ramp, speed_m_s: 0.70}
+pass:                             # every seed of every point
+  no_fall: {fact: FALL-DEF}                   # AC-8
+  max_tilt_deg: {fact: DRIVE-TILT}            # AC-8, from the calibrated balance angle, throughout the test
+  max_stop_travel_m: {fact: STOP-TRAVEL}      # AC-9, from where the robot was at the stop command
+  stable_after_stop: {fact: STOP-STABLE}      # AC-9, STABLE-DEF's hold starting within 3.0 s of the stop command
