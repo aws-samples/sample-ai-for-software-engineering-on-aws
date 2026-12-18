@@ -169,12 +169,12 @@ the frozen tests, the recorded pushes, the error the twin is allowed, or the twi
 | Check | Pass condition |
 | --- | --- |
 | `checks/build.sh` | Firmware builds for the controller and the host from the same source commit with warnings as errors; the main computer's app builds |
-| `checks/static.sh` | Static analysis (cppcheck and clang-tidy with the team's rule set): no new findings |
+| `checks/static.sh` | Static analysis (cppcheck and clang-tidy with the team's rule set): no new findings; the balance angle comes only from the calibration data the firmware reads, not from a constant in the source (the second seeded difficulty) |
 | `checks/unit.sh` | Unit tests pass for the guard, the controller and the app |
 | `checks/size.sh` | Flash and RAM use of the controller build within the limits in the team rules |
 | `checks/fidelity.sh` | The twin replays the recorded pushes: its peak tilt and its time to recover stay within the error the verification plan allows, and it gives the same verdict as the recording, for every push. Until it passes, `checks/twin.sh` is BLOCKED, not passed |
 | `checks/twin.sh` | The frozen push tests in the twin, with the firmware in the loop: no falls up to the rated impulse, travel and wheel speed within the limits, for every seed |
-| `checks/trace.sh` | The requirement, the push tests and the fact entries are frozen, with nothing left to be set; every requirement, test and twin parameter cites a fact entry; every limit in `src/limits.h` names its fact or says it is a design choice; every hazard in the hazard log names a check or gate that exists. The evidence page (build plan item 8) labels every result with its tier |
+| `checks/trace.sh` | The requirement, the push tests and the fact entries are frozen, with nothing left to be set; every requirement, test and twin parameter cites a fact entry; every limit in `src/limits.h` names its fact or says it is a design choice; every hazard in the hazard log names a check or gate that exists; the requirement, the push tests, the firmware's fall stop and the twin each judge "fall" by the fact entry the requirement names for it, with that entry's values (the fourth seeded difficulty). The evidence page (build plan item 8) labels every result with its tier |
 | `checks/sbom.sh` | The controller and bootloader images each have an SPDX software bill of materials that lists every component in the build's dependency list (`reference-project/dependencies.yaml`), each with its licence; a component missing from it fails the check |
 | `checks/backtoback.sh` | Model-based profile only: the committed generated code is the code generated from the committed model version (its manifest; see [the Simulink section](#optional-a-control-law-designed-in-simulink)), and its outputs, built for the host (SIL) and for the emulated board (PIL), equal the recorded MIL outputs on every frozen test, within the tolerances in the verification plan |
 

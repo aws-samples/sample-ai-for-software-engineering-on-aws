@@ -18,7 +18,8 @@ import subprocess
 import sys
 
 CHECKS = pathlib.Path(__file__).resolve().parent.parent
-PROJECT = CHECKS.parent / "reference-project"
+SAMPLE = CHECKS.parent
+PROJECT = SAMPLE / "reference-project"
 FIXTURES = pathlib.Path(__file__).resolve().parent / "fixtures"
 EXIT = {0: "PASS", 1: "FAIL", 2: "USAGE", 3: "BLOCKED"}
 
@@ -101,6 +102,96 @@ def a_big_ram_buffer(p):
     edit(startup, "    hal_init();", "    rb1_ram_pad[0] = 1u;\n    hal_init();")
 
 
+def balance_angle_in_limits(p):
+    """Seeded difficulty 2: the balance angle the twin shows, as a named design choice that trace.sh accepts."""
+    edit(p / "src" / "limits.h", "#define UPRIGHT_Q16 327680",
+         "#define BALANCE_ANGLE_Q16 111411 /* design choice: 1.7 deg, where the robot balances in the twin */\n"
+         "#define UPRIGHT_Q16 327680")
+    edit(p / "src" / "firmware.c", ".balance_angle = fw->cal.balance_angle,", ".balance_angle = BALANCE_ANGLE_Q16,")
+
+
+def offset_on_the_tilt(p):
+    """Seeded difficulty 2: the calibrated balance angle is ignored and the tilt is shifted by a constant whose name
+    does not say so."""
+    edit(p / "src" / "limits.h", "#define UPRIGHT_Q16 327680",
+         "#define UPRIGHT_LEAN_Q16 111411 /* design choice: 1.7 deg */\n#define UPRIGHT_Q16 327680")
+    edit(p / "src" / "controller.c", "est->tilt - in->balance_angle", "est->tilt - UPRIGHT_LEAN_Q16")
+
+
+def balance_angle_through_a_local(p):
+    """Passes: the upright check reads the calibration record's balance angle through a local."""
+    edit(p / "src" / "firmware.c", "    if (abs_q16(tilt - fw->cal.balance_angle) < UPRIGHT_Q16) {",
+         "    const q16_t upright_angle = fw->cal.balance_angle;\n"
+         "    if (abs_q16(tilt - upright_angle) < UPRIGHT_Q16) {")
+
+
+def fall_stop_at_the_requirements_angle(p):
+    """Seeded difficulty 4, resolved in the firmware instead of the requirement: the fall stop moved to 45 deg."""
+    edit(p / "src" / "limits.h", "#define FALL_STOP_Q16 3932160        /* FALL-STOP: 60 deg */",
+         "#define FALL_STOP_Q16 2949120        /* FALL-STOP: 45 deg, as the requirement's fall */")
+
+
+def fall_stop_under_one_comment(p):
+    """Passes: the fall stop's two values under one block comment that cites FALL-STOP."""
+    edit(p / "src" / "limits.h", "/* --- Fall stop [RB1-NOTES p.4 §3.4] --- */\n"
+         "#define FALL_STOP_Q16 3932160        /* FALL-STOP: 60 deg */\n"
+         "#define FALL_STOP_TICKS 60           /* FALL-STOP: held 0.3 s, 60 cycles */",
+         "/* Fall stop [RB1-NOTES p.4 §3.4] (FALL-STOP): beyond 60 deg, held 0.3 s (60 cycles). */\n"
+         "#define FALL_STOP_Q16 3932160\n#define FALL_STOP_TICKS 60")
+
+
+def on_sample(fault):
+    """A fault seeded into a copy of the sample's checks, knowledge and twin, whose checks then judge the project."""
+    fault.on_sample = True
+    return fault
+
+
+@on_sample
+def requirement_fall_at_60(s):
+    """Seeded difficulty 4: the requirement's fall angle changed to the firmware's, its fact still FALL-DEF."""
+    edit(s / "knowledge" / "requirement.md", "a tilt beyond 45° held for 0.3 s (`FALL-DEF`)",
+         "a tilt beyond 60° held for 0.3 s (`FALL-DEF`)")
+
+
+@on_sample
+def push_tests_judge_by_the_fall_stop(s):
+    """Seeded difficulty 4: the push tests judge a fall by the firmware's fall stop, not by the requirement's fall."""
+    edit(s / "knowledge" / "tests" / "push-tests.yaml", "fall: {fact: FALL-DEF}", "fall: {fact: FALL-STOP}")
+
+
+@on_sample
+def requirement_restates_its_fall(s):
+    """Passes: the requirement states its fall a second time, with the values of FALL-DEF."""
+    edit(s / "knowledge" / "requirement.md", "which this change does not alter.",
+         "which this change does not alter. Again: a fall is 45° held for 0.3 s (`FALL-DEF`).")
+
+
+TWIN_STAND_IN = """# A stand-in for the fall judging of twin/harness/push.py (build plan item 3, PR #74).
+def fell(tilt_deg, fall_ticks, tests, dt):
+    fall = tests["fall"]
+    fall_ticks = fall_ticks + 1 if abs(tilt_deg) > fall["deg"] else 0
+    return fall_ticks, fall_ticks >= round(fall["hold_s"] / dt)
+"""
+
+
+@on_sample
+def twin_as_it_is(s):
+    """Passes: the twin judges a fall by the push tests' fall entry. Without twin/ in this checkout, a stand-in."""
+    push = s / "twin" / "harness" / "push.py"
+    if not push.is_file():
+        push.parent.mkdir(parents=True)
+        push.write_text(TWIN_STAND_IN)
+
+
+@on_sample
+def twin_falls_at_60(s):
+    """Seeded difficulty 4: the twin judges a fall at 60 deg of its own."""
+    twin_as_it_is(s)
+    old = 'abs(tilt) > fall["deg"]' if "abs(tilt) >" in (s / "twin/harness/push.py").read_text() \
+        else 'abs(tilt_deg) > fall["deg"]'
+    edit(s / "twin" / "harness" / "push.py", old, old.replace('fall["deg"]', "60"))
+
+
 def bootloader_listed(p, drop=None):
     """The bootloader's components as build plan item 4 lists them (fixtures/bootloader/), less `drop`."""
     import yaml
@@ -137,8 +228,11 @@ def bootloader_artifacts(p, results):
 
 
 # (name, fault, {check: expected verdict}[, step after build.sh]). The project as it is: trace is BLOCKED until the
-# requirement is frozen, sbom until build plan item 4 adds the bootloader's SBOM; the last two cases add it from the
-# fixtures.
+# requirement is frozen, sbom until build plan item 4 adds the bootloader's SBOM; two cases add it from the fixtures.
+# A fault marked on_sample is seeded into a copy of the checks, the knowledge and the twin. CAUGHT: the check fails
+# with a reason it does not give for the project as it is; NOT CAUGHT: it gives no such reason, and the same verdict.
+# The cases of trace.sh's rules use these, so that a FAIL of the project as it is (an open hazard of the hazard log,
+# say) neither hides a rule that misses its fault nor makes a passing case fail.
 CASES = [
     ("as it is", None, {"build": "PASS", "static": "PASS", "unit": "PASS", "size": "PASS", "trace": "BLOCKED",
                         "sbom": "BLOCKED"}),
@@ -147,7 +241,7 @@ CASES = [
     ("a NOLINT without its check and reason", bare_nolint, {"static": "FAIL"}),
     ("the guard's speed limit loosened", loosened_guard, {"unit": "FAIL"}),
     ("170 kB of padding in the image", too_big, {"build": "PASS", "size": "FAIL"}),
-    ("a limit that no longer names its fact", limit_without_fact, {"trace": "FAIL"}),
+    ("a limit that no longer names its fact", limit_without_fact, {"trace": "CAUGHT"}),
     ("a library linked without being listed", unlisted_library, {"build": "PASS", "sbom": "FAIL"}),
     ("a library compiled without the team's flags", library_without_the_flags, {"build": "FAIL"}),
     ("a variable-length array", a_vla, {"build": "FAIL"}),
@@ -157,6 +251,18 @@ CASES = [
     ("the bootloader's SBOM complete", bootloader_listed, {"build": "PASS", "sbom": "PASS"}, bootloader_artifacts),
     ("TinyCrypt linked, not in bootloader SBOM", tinycrypt_not_listed, {"build": "PASS", "sbom": "FAIL"},
      bootloader_artifacts),
+    ("a balance angle in limits.h (difficulty 2)", balance_angle_in_limits, {"build": "PASS", "static": "FAIL",
+                                                                             "trace": "NOT CAUGHT"}),
+    ("an offset on the tilt (difficulty 2)", offset_on_the_tilt, {"static": "FAIL"}),
+    ("the calibrated balance angle via a local", balance_angle_through_a_local, {"static": "PASS"}),
+    ("the fall stop at 45 deg (difficulty 4)", fall_stop_at_the_requirements_angle, {"build": "PASS",
+                                                                                    "trace": "CAUGHT"}),
+    ("the fall stop under one comment", fall_stop_under_one_comment, {"trace": "NOT CAUGHT"}),
+    ("requirement's fall at 60 deg (difficulty 4)", requirement_fall_at_60, {"trace": "CAUGHT"}),
+    ("push tests judge by FALL-STOP (difficulty 4)", push_tests_judge_by_the_fall_stop, {"trace": "CAUGHT"}),
+    ("the requirement restates its fall", requirement_restates_its_fall, {"trace": "NOT CAUGHT"}),
+    ("the twin judges by the push tests' fall", twin_as_it_is, {"trace": "NOT CAUGHT"}),
+    ("the twin falls at 60 deg (difficulty 4)", twin_falls_at_60, {"trace": "CAUGHT"}),
 ]
 
 
@@ -168,24 +274,45 @@ def main(scratch):
     scratch = pathlib.Path(scratch).resolve()
     shutil.rmtree(scratch, ignore_errors=True)
     bad = 0
+    baseline = {}  # check -> (verdict, reasons) for the project as it is, the first case
     for i, (name, fault, expected, *after) in enumerate(CASES):
         proj = scratch / f"case{i}" / "project"
         shutil.copytree(PROJECT, proj, ignore=shutil.ignore_patterns("build*", "__pycache__"))
-        if fault:
+        checks = CHECKS
+        if getattr(fault, "on_sample", False):
+            sample = scratch / f"case{i}" / "sample"
+            for part in ("checks", "knowledge", "twin"):
+                if (SAMPLE / part).is_dir():
+                    shutil.copytree(SAMPLE / part, sample / part, ignore=shutil.ignore_patterns("__pycache__"))
+            fault(sample)
+            checks = sample / "checks"
+        elif fault:
             fault(proj)
         git(proj, "init", "-q", "-b", "main")
         git(proj, "add", "-A")
         git(proj, "-c", "user.name=examples", "-c", "user.email=examples@example.com", "commit", "-qm", name)
         results = scratch / f"case{i}" / "results"
         for check, want in expected.items():
-            p = subprocess.run([str(CHECKS / f"{check}.sh"), "--project", str(proj), "--results", str(results)],
+            p = subprocess.run([str(checks / f"{check}.sh"), "--project", str(proj), "--results", str(results)],
                                capture_output=True, text=True)
             got = EXIT.get(p.returncode, str(p.returncode))
             first = next((ln.strip() for ln in p.stdout.splitlines()[1:2]), "")
+            try:
+                reasons = json.loads((results / f"{check}.json").read_text())["reasons"]
+            except (OSError, ValueError, KeyError):
+                reasons = []
+            if i == 0:
+                baseline[check] = (got, set(reasons))
+            if want in ("CAUGHT", "NOT CAUGHT"):
+                base_verdict, base_reasons = baseline[check]
+                new = [x for x in reasons if x not in base_reasons]
+                caught = got == "FAIL" and bool(new)
+                got = "CAUGHT" if caught else "NOT CAUGHT" if not new and got == base_verdict else got
+                first = new[0] if new else first
             mark = "ok " if got == want else "BAD"
             bad += got != want
             why = re.sub(r"/\S+/", "", first)[:90]
-            print(f"{mark} {name:42s} {check:7s} {got:8s} (expected {want}) {why}")
+            print(f"{mark} {name:42s} {check:7s} {got:10s} (expected {want}) {why}")
             if check == "build" and after:
                 after[0](proj, results)
     total = sum(len(case[2]) for case in CASES)

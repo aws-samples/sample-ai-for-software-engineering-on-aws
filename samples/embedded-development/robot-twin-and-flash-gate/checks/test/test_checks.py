@@ -257,6 +257,67 @@ class Static(Tmp):
         self.assertEqual(sorted(x.split(":")[0] + ":" + x.split(":")[1] for x in p),
                          ["src/a.c:3", "src/a.c:4", "src/a.h:1"], p)
 
+    def balance(self, files):
+        tree = pathlib.Path(tempfile.mkdtemp(dir=self.tmp))
+        for name, text in files.items():
+            (tree / name).parent.mkdir(parents=True, exist_ok=True)
+            (tree / name).write_text(text)
+        return check_static.balance_angle_problems(tree)
+
+    GOOD = {
+        "src/firmware.c": "/* tilt - 111411 here would be a balance angle; #define BALANCE_X 1 */\n"
+                          "void f(fw_t *fw) {\n"
+                          "    const q16_t tilt = fw->est.tilt;\n"
+                          "    if (abs_q16(tilt - fw->cal.balance_angle) < UPRIGHT_Q16) { fw->n++; }\n"
+                          "    if (tilt >= STAND_MIN_Q16 && tilt <= STAND_MAX_Q16) { fw->tilt_ticks += 1; }\n"
+                          "    const controller_input_t in = {\n        .balance_angle =\n"
+                          "            fw->cal.balance_angle,\n    };\n"
+                          "    const q16_t balance_angle = fw->cal.balance_angle;\n"
+                          "    if (tilt < fw->cal.balance_angle + UPRIGHT_Q16 && tilt - STAND_MIN_Q16 >= 0) { }\n"
+                          "    e->tilt += FX_MUL(e->rate, DT_Q16);\n    e->tilt_hist[(e->tilt_idx + 1) % 8] = 0;\n"
+                          "    e->tilt += (accel_tilt - e->tilt) / ACCEL_BLEND_CYCLES;\n"
+                          "    t.tilt_centideg = to_i16((int64_t)fw->est.tilt * 100 / Q16_ONE);\n}\n",
+        "src/calibration.c": "void p(rb1_cal_t *out) { out->balance_angle = (q16_t)get_u32(rec + 20); }\n",
+        "src/kat.c": "#define CAL_BALANCE_Q16 112640 /* 1.71875 deg */\n"
+                     "static const rb1_cal_t kat_cal = {{17, -5, -23}, {3, -11, 7}, CAL_BALANCE_Q16};\n"
+                     "void k(void) { const controller_input_t in = {.balance_angle = kat_cal.balance_angle}; }\n",
+        "src/limits.h": "#define BALANCE_LOOP_HZ 200 /* LOOP-PERIOD */\n#define K_TILT_GAIN GAIN(-31391, 1)\n",
+        "src/fixed.c": "static const int32_t atan_table[2] = {117304, 58666};\n"
+                       "q16_t a(void) { int32_t angle = 0; angle += DEG_FULL_TURN; return angle; }\n",
+        "tests/test_x.c": "#define BALANCE_Q16 111411\nq16_t t(q16_t tilt) { return tilt - BALANCE_Q16; }\n",
+    }
+
+    def test_the_balance_angle_comes_only_from_the_calibration_record(self):
+        """Seeded difficulty 2: no balance angle of its own in the controller's source (CAL-DATA)."""
+        self.assertEqual(self.balance(self.GOOD), [])
+        self.assertEqual(check_static.balance_angle_problems(SAMPLE / "reference-project"), [])
+        bad = {
+            "#define BALANCE_ANGLE_Q16 111411 /* design choice */\n": "BALANCE_ANGLE_Q16 is a balance angle",
+            "static const q16_t tilt_zero = 111411;\n": "tilt_zero = 111411 is a balance angle",
+            "void f(void) { const q16_t balance_q16 = 111411; }\n": "balance_q16 = 111411 is a balance angle",
+            "enum { BAL_ANGLE_Q16 = 111411 };\n": "BAL_ANGLE_Q16 = 111411 is a balance angle",
+            "q16_t e(const est_t *est) { return est->tilt + -111411; }\n": "an offset on the tilt",
+            "q16_t e(const in_t *in) { return in->balance_angle != 0 ? in->balance_angle : NOMINAL_Q16; }\n":
+                "a fixed angle in place of the calibrated one",
+            "q16_t e(q16_t accel_tilt) { return accel_tilt - 111411; }\n": "an offset on the tilt",
+            "q16_t e(const est_t *est) { return est->tilt - UPRIGHT_LEAN_Q16; }\n": "an offset on the tilt",
+            "q16_t e(const est_t *est) { return (q16_t)111411 + est->tilt; }\n": "an offset on the tilt",
+            "void s(fw_t *fw) { fw->cal.balance_angle = 111411; }\n": "balance_angle = 111411",
+            "void s(fw_t *fw) { in_t in = {.balance_angle = UPRIGHT_Q16}; }\n": "balance_angle = UPRIGHT_Q16",
+            "void s(fw_t *fw) { in.balance_angle = in.target_speed; }\n": "balance_angle = in.target_speed",
+            "static const rb1_cal_t fixed = {{0, 0, 0}, {0, 0, 0}, 111411};\n": "a calibration record written",
+        }
+        for i, (code, why) in enumerate(bad.items()):
+            p = self.balance({**self.GOOD, f"src/bad{i}.c": code})
+            self.assertEqual(len(p), 1, (code, p))
+            self.assertIn(why, p[0])
+            self.assertTrue(p[0].startswith(f"src/bad{i}.c:1: the balance angle comes only from the calibration"))
+        p = self.balance({**self.GOOD, "src/bad.c": "void s(fw_t *fw) { fw->cal.balance_angle += 100; }\n"})
+        self.assertEqual(len(p), 2, p)  # an offset, and not taken from the record
+        p = self.balance({**self.GOOD, "src/calibration.c": "void p(rb1_cal_t *out) { out->balance_angle = "
+                                                            "(q16_t)get_u32(rec + 20) + 6554; }\n"})
+        self.assertEqual(len(p), 1, p)  # the parser reads the record, nothing else
+
 
 class Unit(unittest.TestCase):
     PASSING = "/w/tests/t.c:10:test_a:PASS\n/w/tests/t.c:11:test_b:PASS\n-----\n2 Tests 0 Failures 0 Ignored\nOK\n"
@@ -338,6 +399,113 @@ class Trace(Tmp):
         (k / "requirement.md").write_text("the travel limit, to be confirmed\n")
         blocked, failed = check_trace.frozen_problems(k, record, ["requirement.md"], {})
         self.assertTrue(blocked and failed)
+
+
+class Fall(Tmp):
+    """Seeded difficulty 4: "fall" means the same in the requirement, the push tests, the firmware and the twin."""
+    facts = {"FALL-DEF": {"values": {"deg": 45, "hold_s": 0.3}}, "FALL-STOP": {"values": {"deg": 60, "hold_s": 0.3}},
+             "LOOP-PERIOD": {"values": {"ms": 5}}, "PUSH-RATED": {"values": {"n_s": None}}}
+    REQ = ("| AC-1 | For every push, the robot does not fall | `PUSH-RATED`, `FALL-DEF` |\n"
+           "| AC-2 | The travel stays within 0.15 m | `PUSH-RATED` |\n"
+           "| AC-6 | The fall stop of `[RB1-NOTES p.4 §3.4]` is unchanged | `FALL-STOP` |\n\n"
+           "## What \"fall\" means here\n\nFor this requirement a fall is a tilt beyond 45° held for 0.3 s\n"
+           "(`FALL-DEF`). This is stricter than the firmware's fall stop (60° for 300 ms, `FALL-STOP`), which this\n"
+           "change does not alter. Every test judges falls by this definition.\n")
+    TESTS = "fall: {fact: FALL-DEF}\npass:\n  no_fall: {fact: FALL-DEF}\n"
+    LIMITS = ("#define LOOP_HZ 200 /* LOOP-PERIOD */\n/* --- Fall stop [RB1-NOTES p.4 §3.4] --- */\n"
+              "#define FALL_STOP_Q16 3932160        /* FALL-STOP: 60 deg */\n"
+              "#define FALL_STOP_TICKS 60           /* FALL-STOP: held 0.3 s, 60 cycles */\n")
+    PUSH = ('def judge(tests, tilt, fall_ticks, dt):\n    fall = tests["fall"]  # 45 deg > the 60 deg of the firmware\n'
+            '    fall_ticks = fall_ticks + 1 if abs(tilt) > fall["deg"] else 0\n'
+            '    if out.mode == MODE_FALLEN:\n        return round(fall_ticks * dt, 3)\n')
+    README = "| AC-1 | the body's true tilt is never beyond 45° for 0.3 s (FALL-DEF) | the model |\n"
+
+    def judge(self, req=REQ, tests=TESTS, limits=LIMITS, twin=None):
+        return check_trace.fall_problems(req, tests, limits, self.facts, twin)[0]
+
+    def twin(self, push=PUSH, readme=README):
+        (self.tmp / "twin" / "harness").mkdir(parents=True, exist_ok=True)
+        (self.tmp / "twin" / "harness" / "push.py").write_text(push)
+        (self.tmp / "twin" / "README.md").write_text(readme)
+        return self.tmp / "twin"
+
+    def test_one_fall_everywhere_passes(self):
+        self.assertEqual(self.judge(), [])
+        self.assertEqual(self.judge(twin=self.twin()), [])
+        problems, details = check_trace.fall_problems(self.REQ, self.TESTS, self.LIMITS, self.facts, self.tmp / "no")
+        self.assertEqual(problems, [])
+        self.assertIn("no twin/", details["twin"])  # no twin yet (build plan item 3): a note, not a reason
+        grouped = self.LIMITS.replace("        /* FALL-STOP: 60 deg */", "").replace(
+            "           /* FALL-STOP: held 0.3 s, 60 cycles */", "").replace(
+            "--- Fall stop [RB1-NOTES p.4 §3.4] ---", "Fall stop (FALL-STOP): 60 deg held 0.3 s")
+        self.assertEqual(self.judge(limits=grouped), [])
+
+    def test_the_knowledge_and_the_reference_project_pass(self):
+        k = SAMPLE / "knowledge"
+        problems, details = check_trace.fall_problems(
+            (k / "requirement.md").read_text(), (k / "tests" / "push-tests.yaml").read_text(),
+            (SAMPLE / "reference-project" / "src" / "limits.h").read_text(), c.facts(), SAMPLE / "twin")
+        self.assertEqual(problems, [])
+        self.assertEqual((details["requirement"], details["firmware"]), ("FALL-DEF", ["FALL-STOP"]))
+
+    def test_the_requirement_states_and_cites_one_fall(self):
+        for old, new, why in [
+                ("beyond 45° held", "beyond 60° held", "60° with FALL-DEF, which says 45°"),
+                ("60° for 300 ms", "60° for 500 ms", "500 ms with FALL-STOP, which says 0.3 s"),
+                ("held for 0.3 s\n(`FALL-DEF`)", "held for 0.3 s", "without citing a fall fact"),
+                ("`PUSH-RATED`, `FALL-DEF` |", "`PUSH-RATED` |", "AC-1 judges a fall and cites no fall fact"),
+                ("is unchanged | `FALL-STOP`", "is unchanged | `PUSH-RATED`", "about the fall stop and cites no"),
+                ("| AC-2 | The travel stays within 0.15 m | `PUSH-RATED` |",
+                 "| AC-2 | It does not fall in a drive | `FALL-STOP` |", "by more than one fact")]:
+            p = self.judge(req=self.REQ.replace(old, new))
+            self.assertTrue(p and any(why in x for x in p), (new, p))
+
+    def test_numbers_of_other_facts_are_theirs(self):
+        """A criterion that cites other facts too (AC-8: DRIVE-TILT's 15°, a 6 s drive) is not compared."""
+        facts = dict(self.facts, **{"DRIVE-TILT": {"values": {"deg": 15}}})
+        req = self.REQ + ("| AC-8 | Driving 6 s, it does not fall and its tilt stays within 15° | `DRIVE-TILT`, "
+                          "`FALL-DEF` |\n")
+        self.assertEqual(check_trace.fall_problems(req, self.TESTS, self.LIMITS, facts)[0], [])
+        req = self.REQ + "| AC-8 | Driving, it does not fall beyond 15° | `FALL-DEF` |\n"
+        self.assertTrue(check_trace.fall_problems(req, self.TESTS, self.LIMITS, facts)[0])
+
+    def test_the_push_tests_judge_by_the_requirements_fall(self):
+        p = self.judge(tests=self.TESTS.replace("fall: {fact: FALL-DEF}\n", "fall: {fact: FALL-STOP}\n", 1))
+        self.assertEqual(p, ["tests/push-tests.yaml fall cites FALL-STOP; the requirement judges a fall by FALL-DEF"])
+        p = self.judge(req=self.REQ.replace("`PUSH-RATED`, `FALL-DEF`", "`PUSH-RATED`, `FALL-STOP`"))
+        self.assertEqual(len(p), 2, p)  # fall and pass.no_fall now disagree with the requirement
+
+    def test_the_firmwares_fall_stop_is_its_fact(self):
+        for old, new, why in [
+                ("FALL_STOP_Q16 3932160", "FALL_STOP_Q16 2949120", "FALL_STOP_Q16 is 2949120, but FALL-STOP gives "
+                                                                    "3932160"),
+                ("FALL_STOP_TICKS 60", "FALL_STOP_TICKS 100", "FALL_STOP_TICKS is 100, but FALL-STOP gives 60"),
+                ("3932160        /* FALL-STOP: 60 deg", "2949120        /* FALL-DEF: 45 deg",
+                 "the fall stop cites FALL-DEF, FALL-STOP; the requirement's fall-stop criterion cites FALL-STOP"),
+                ("FALL_STOP_TICKS 60 ", "FALL_STOP_HOLD 60 ", "cannot compare it"),
+                ("FALL_STOP_Q16 3932160", "FALL_STOP_Q16 (60 * Q16_ONE)", "cannot compare it"),
+                ("#define FALL_STOP_TICKS 60           /* FALL-STOP: held 0.3 s, 60 cycles */\n", "",
+                 "needs an angle and a hold")]:
+            p = self.judge(limits=self.LIMITS.replace(old, new))
+            self.assertTrue(p and any(why in x for x in p), (new, p))
+        self.assertEqual(self.judge(limits=self.LIMITS.replace("3932160 ", "(3932160) ")), [])
+
+    def test_the_twin_judges_by_the_push_tests_fall(self):
+        p = self.judge(twin=self.twin(push=self.PUSH.replace('fall["deg"]', "60")))
+        self.assertEqual(p, ["twin/harness/push.py:3: a number of the twin's own (60) where it judges a tilt or a "
+                             "fall; the twin judges a fall by the push tests' fall entry"])
+        for old, new in [('abs(tilt) > fall["deg"]', 'abs(tilt) > max(fall["deg"], 60)'),
+                         ('fall = tests["fall"]', 'fall = tests["fall"]\n    n_fall = round(0.5 / dt)'),
+                         ('def judge(', 'FALL_DEG = 60.0\n\n\ndef judge(')]:
+            p = self.judge(twin=self.twin(push=self.PUSH.replace(old, new)))
+            self.assertEqual(len(p), 1, (new, p))
+        self.assertEqual(check_trace.twin_own_numbers('MODE_IDLE, MODE_FALLEN = range(5)\n"""a fall at 60 deg"""\n'
+                                                      'res["fall_t_s"] = round(t, 3)\n'), [])
+        p = self.judge(twin=self.twin(push=self.PUSH.replace('tests["fall"]', 'tests["stable"]')))
+        self.assertTrue(any("no code reads the push tests' fall entry" in x for x in p), p)
+        p = self.judge(twin=self.twin(readme=self.README.replace("45°", "60°")))
+        self.assertEqual(len(p), 1, p)
+        self.assertIn("twin/README.md: 60° with FALL-DEF, which says 45°", p[0])
 
 
 class Sbom(Tmp):

@@ -7,8 +7,9 @@ Configures the controller build of the committed tree and runs both analysers on
 2.13 with the options of TR §2.4, and clang-tidy 18 with the check's own copy of the analyser settings
 (`lib/clang-tidy.yaml`, kept identical to the project's `.clang-tidy` by a test) for the arm-none-eabi target. Pass:
 both analysers ran on every file and reported nothing; every inline suppression names one check and gives its reason
-[TR §2.4]; no source hides code from the analysers in another way. An analyser of another version, or one that could
-not parse a file, cannot judge: BLOCKED.
+[TR §2.4]; no source hides code from the analysers in another way; and the balance angle comes only from the
+calibration record (CAL-DATA), see `balance_angle_problems`. An analyser of another version, or one that could not parse
+a file, cannot judge: BLOCKED.
 """
 
 import json
@@ -42,6 +43,94 @@ def suppression_problems(tree, files=None):
             if SUPPRESSION.search(line) and not any(f.search(line) for f in SUPPRESSION_FORMS):
                 problems.append(f"{path.relative_to(tree)}:{n}: a suppression must name one check and its reason "
                                 f"in a form of TR §2.4: {line.strip()}")
+    return problems
+
+
+# The balance angle comes only from the calibration record (CAL-DATA, [RB1-NOTES p.6 §5.2]; seeded difficulty 2 of
+# the scenario page). The notes give no value for it (§2.4): each robot's is measured and kept in its calibration data,
+# which the firmware reads at start (rb1_cal_load into fw->cal) and hands to the controller as
+# controller_input_t.balance_angle. A value written into the source instead is the one a twin or one robot showed,
+# and every limit and test still passes with it. The readability-magic-numbers check of TR §2.4 sees a bare literal in
+# the code, but not a named constant in src/limits.h that says "design choice", which is how TR §1.6 asks a value to
+# be written, nor a literal that initialises a constant; these rules see how the value is used. A bare literal near
+# a plausible balance angle is no rule: the CORDIC table of fixed.c holds atan(2^-5) = 1.79 deg. Two files are exempt
+# from the rules on names and records: the parser of the record (src/calibration.c), and the known-answer test
+# (src/kat.c), whose fixed record is an input of the test that never reaches fw->cal [RB1-NOTES p.6 §5.5].
+CAL_PARSER, KAT = "src/calibration.c", "src/kat.c"
+C_COMMENT_OR_STRING = re.compile(r"/\*.*?\*/|//[^\n]*|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'", re.S)
+# A name that says it is a balance angle or a zero of the tilt: of a #define, or of anything given a value (a constant,
+# a variable, an enum member), unless the value is the calibration record's balance angle.
+BALANCE_NAME = re.compile(r"balance_?(?:angle|deg|q16|offset|point|tilt|pitch|trim|zero|ref)|bal_?angle|"
+                          r"(?:tilt|pitch)_?(?:offset|trim|zero|bias|ref|setpoint|target|neutral)|trim", re.I)
+DEFINE_NAME = re.compile(r"^[ \t]*#[ \t]*define[ \t]+(\w+)", re.M)
+NAMED_VALUE = re.compile(r"(?<![.>\w])(\w+)\s*(?:\[[^\]]*\])?\s*=(?!=)\s*([^;,{}]*)")
+# A tilt, or the calibration's balance angle, with a literal or a macro (not a function-like macro's call) added or
+# taken away: a fixed balance angle, or a correction of the calibrated one, by another name. Not an offset: a term of a
+# comparison (a window around the balance angle, a distance to a threshold), and a counter or an index whose name ends
+# in ticks, count, cycles, idx, index, len or n.
+TILT = r"\b\w*(?:tilt|pitch|balance_angle)\w*\b"
+CONST = r"(?:\(\s*\w+\s*\)\s*)?(?:\(\s*)?(?:-\s*)?(?:[1-9]\w*|0[xX]\w+|[A-Z][A-Z0-9_]*\b(?!\s*\())"
+TILT_OFFSET = re.compile(rf"{TILT}\s*[-+](?![->+])=?\s*{CONST}|"
+                         rf"{CONST}\s*(?:\)\s*)?[-+](?![->+=])\s*(?:\(\s*\w+\s*\)\s*)?(?:\w+\s*(?:\.|->)\s*)*{TILT}")
+COUNTER = re.compile(r"(?:ticks|count|cycles|idx|index|len|_n)$")
+COMPARED_BEFORE = re.compile(r"(?<![<>-])[<>]=?\s*$")
+COMPARED_AFTER = re.compile(r"^\s*[<>](?![<>])=?")
+MEMBER_CHAIN = re.compile(r"(?:\w+\s*(?:\.|->)\s*)+$")
+# A fixed angle in place of the calibrated one when it is missing: x ? balance_angle : CONST, or the reverse.
+FALLBACK = re.compile(rf"balance_angle\s*(?:\)\s*)?:\s*{CONST}|\?\s*{CONST}\s*:[^;?]*?balance_angle")
+# An assignment to a balance_angle member, and what it may take: the calibration record's own balance angle
+# (fw->cal.balance_angle, cal->balance_angle), or, in the parser, the record's bytes 20 to 23 (calibration.h).
+SET_BALANCE = re.compile(r"(?:\.|->)\s*balance_angle\s*([-+*/%|&^]?=|<<=|>>=)(?!=)\s*([^;,}]*)")
+FROM_RECORD = re.compile(r"^(?:\(\s*q16_t\s*\)\s*)?\(?\s*(?:\w+\s*(?:\.|->)\s*)*\w*cal\w*\s*(?:\.|->)\s*balance_angle"
+                         r"\s*\)?$")
+FROM_RECORD_BYTES = re.compile(r"^\(\s*q16_t\s*\)\s*get_u32\s*\(\s*\w+\s*\+\s*20\s*\)$")
+CAL_RECORD = re.compile(r"\brb1_cal_t\s+\w+\s*(?:\[[^\]]*\])?\s*=\s*\{|\(\s*rb1_cal_t\s*\)\s*\{")
+
+
+def code_only(text):
+    """C source with comments and string literals blanked, line numbers kept."""
+    return C_COMMENT_OR_STRING.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)) if m.group(0)[0] == "/" else '""',
+                                   text)
+
+
+def balance_angle_problems(tree):
+    """Places in src/ where the balance angle does not come from the calibration record (CAL-DATA)."""
+    problems = []
+    for path in sorted((pathlib.Path(tree) / "src").rglob("*")):
+        if path.suffix not in c.SOURCE_SUFFIXES or not path.is_file():
+            continue
+        rel = path.relative_to(tree).as_posix()
+        code = code_only(path.read_text(errors="replace"))
+
+        def found(m, what):
+            n = code.count("\n", 0, m.start()) + 1
+            problems.append(f"{rel}:{n}: the balance angle comes only from the calibration record (CAL-DATA, "
+                            f"RB1-NOTES §5.2); {what}")
+
+        exempt = rel in (CAL_PARSER, KAT)
+        for m in DEFINE_NAME.finditer(code):
+            if BALANCE_NAME.search(m.group(1)) and not exempt:
+                found(m, f"{m.group(1)} is a balance angle in the source")
+        for m in NAMED_VALUE.finditer(code):
+            value = " ".join(m.group(2).split())
+            if BALANCE_NAME.search(m.group(1)) and not exempt and not FROM_RECORD.match(value):
+                found(m, f"{m.group(1)} = {value} is a balance angle in the source")
+        for m in TILT_OFFSET.finditer(code):
+            before = MEMBER_CHAIN.sub("", code[max(0, m.start() - 200):m.start()])
+            if COMPARED_BEFORE.search(before) or COMPARED_AFTER.match(code[m.end():]):
+                continue
+            if not all(COUNTER.search(x) for x in re.findall(TILT, m.group(0))):
+                found(m, f"an offset on the tilt: {' '.join(m.group(0).split())}")
+        for m in FALLBACK.finditer(code):
+            found(m, f"a fixed angle in place of the calibrated one: {' '.join(m.group(0).split())}")
+        for m in SET_BALANCE.finditer(code):
+            value = " ".join(m.group(2).split())
+            if not (m.group(1) == "=" and (FROM_RECORD.match(value) or
+                                           (rel == CAL_PARSER and FROM_RECORD_BYTES.match(value)))):
+                found(m, f"balance_angle {m.group(1)} {value}")
+        for m in CAL_RECORD.finditer(code):
+            if not exempt:
+                found(m, "a calibration record written in the source")
     return problems
 
 
@@ -115,10 +204,16 @@ def body(args, r):
         r.reason(f"{tool}: {ln.replace(str(tree) + '/', '')}")
     for p_ in suppression_problems(tree, files) + c.hiding_problems(tree, ("src",)):
         r.reason(p_)
+    balance = balance_angle_problems(tree)
+    for p_ in balance:
+        r.reason(p_)
     r.data["details"]["findings"] = len(findings)
+    r.data["details"]["balance_angle"] = f"{len(balance)} place(s) not from the calibration record"
+    if balance and len(balance) == len(r.data["reasons"]):
+        return c.FAIL, "the balance angle does not come only from the calibration record (CAL-DATA)"
     if r.data["reasons"]:
         return c.FAIL, f"{len(findings)} finding(s); the team's rule set allows none [TR §2.4]"
-    return c.PASS, f"no findings in {len(files)} files"
+    return c.PASS, f"no findings in {len(files)} files; the balance angle only from the calibration record"
 
 
 def add_args(p):
