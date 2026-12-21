@@ -28,6 +28,9 @@
   <custom>
     <!-- Design choice (see above): the twin's balance angle, degrees. -->
     <numeric name="balance_angle_deg" data="1.7"/>
+    <!-- IMU-LATENCY: each output sample is the motion 2 ms before it is available, two samples at IMU-RATE
+         (1000 Hz), the physics step above. harness/plant.py delays the IMU's true signals by this many steps. -->
+    <numeric name="imu_latency_samples" data="2"/>
   </custom>
 
   <default>
@@ -49,8 +52,10 @@
            design choices (no fact gives them; about those of a 1.4 kg box of the body's size); pushes are straight,
            so they matter only if the robot turns. -->
       <inertial pos="-0.0026699 0 0.0899604" mass="1.40" diaginertia="0.0040 0.00336 0.0012"/>
-      <!-- Collision shape for a fall, design choice: a box from 0.030 m below the axle to the top of the body,
-           BODY-HEIGHT 0.200 m above the floor, i.e. 0.160 m above the axle. -->
+      <!-- Collision shape for a fall: a box BODY-DEPTH 0.060 m deep, from BODY-BOTTOM 0.030 m below the axle to
+           the top of the body, BODY-HEIGHT 0.200 m above the floor, i.e. 0.160 m above the axle. Its lower edge
+           touches the floor at a tilt of 25.5 degrees either way (BODY-BOTTOM). The width, 0.100 m, is a design
+           choice (no fact gives it). -->
       <geom name="shell" type="box" pos="0 0 0.065" size="0.030 0.050 0.095" rgba="0.6 0.6 0.7 1"/>
       <!-- IMU-MOUNT: 0.050 m above the axle on the body's z axis, axes x forward, y left, z up (§2.3). -->
       <site name="imu" pos="0 0 0.050"/>

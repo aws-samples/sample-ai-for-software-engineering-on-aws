@@ -1,0 +1,77 @@
+/* SPDX-License-Identifier: MIT-0 */
+/* Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved. */
+/*
+ * Devicetree of MCUboot on the emulated board, QEMU mps2-an385 (build plan item 4), on top of Zephyr's mps2/an385.
+ *
+ * QEMU models no flash on this board, only RAM. The flash is the board's 16 MiB PSRAM at 0x21000000, which QEMU backs
+ * with a host file (memory-backend-file,share=on), seen through Zephyr's flash simulator: with memory-region set, the
+ * simulator keeps its contents in that PSRAM and does not erase it at start, so the slots survive a reset and a
+ * restart of QEMU. Offsets are those of the robot notes [RB1-NOTES p.6 §5.1], with 4 KiB sectors and a write block of
+ * 4 bytes; the erase value is 0xff (Zephyr's board default is 0x00).
+ *
+ * MCUboot itself is not in that flash: QEMU loads it at 0x0 (SSRAM1) with -kernel at every start. Its link region is
+ * the notes' 48 KiB bootloader partition, on a disabled controller node, so it gives MCUboot's link address and size
+ * limit without entering the flash map. Offsets 0x0-0xBFFF of the flash file stay erased.
+ */
+/ {
+	psram: memory@21000000 {
+		compatible = "zephyr,memory-region", "mmio-sram";
+		reg = <0x21000000 0x1000000>;
+		zephyr,memory-region = "PSRAM";
+	};
+
+	code_flash_controller {
+		status = "disabled";
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		code_flash: flash@0 {
+			compatible = "soc-nv-flash";
+			reg = <0x0 0x400000>;
+
+			partitions {
+				compatible = "fixed-partitions";
+				#address-cells = <1>;
+				#size-cells = <1>;
+
+				boot_partition: partition@0 {
+					label = "mcuboot";
+					reg = <0x00000000 0x0000c000>;
+				};
+			};
+		};
+	};
+};
+
+/delete-node/ &storage_partition;
+
+&sim_flash_controller {
+	erase-value = <0xff>;
+	memory-region = <&psram>;
+};
+
+&flash_sim0 {
+	reg = <0x21000000 0x1000000>;
+	erase-block-size = <4096>;
+	write-block-size = <4>;
+
+	partitions {
+		calibration_partition: partition@c000 {
+			label = "calibration";
+			reg = <0x0000c000 0x00001000>;
+			read-only;
+		};
+		slot0_partition: partition@10000 {
+			label = "image-0";
+			reg = <0x00010000 0x00040000>;
+		};
+		slot1_partition: partition@50000 {
+			label = "image-1";
+			reg = <0x00050000 0x00040000>;
+		};
+		scratch_partition: partition@90000 {
+			label = "image-scratch";
+			reg = <0x00090000 0x00002000>;
+		};
+	};
+};

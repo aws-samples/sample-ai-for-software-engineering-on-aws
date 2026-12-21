@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: MIT-0
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# West manifest of the bootloader build (Dockerfile.mcuboot): Zephyr v4.5.0 at its commit, and only the modules the
+# mps2/an385 MCUboot build needs, at the revisions Zephyr v4.5.0's own west.yml pins (MCUboot 2.5.0 is
+# 725d63c9d5bc1bb572d802e7a768daf504186daf there). build-in-container.sh records the commit of each.
+manifest:
+  remotes:
+    - name: zephyrproject-rtos
+      url-base: https://github.com/zephyrproject-rtos
+  projects:
+    - name: zephyr
+      remote: zephyrproject-rtos
+      revision: 41d10b59730406bbab4ca9f1fbbe9e96aafb4966  # v4.5.0
+      clone-depth: 1
+      import:
+        name-allowlist:
+          - cmsis
+          - cmsis_6
+          - mcuboot
+          - mbedtls
+          - tf-psa-crypto
+          - zcbor
+  self:
+    path: manifest

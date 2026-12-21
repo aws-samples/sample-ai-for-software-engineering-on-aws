@@ -105,20 +105,19 @@ class SmallPushes(unittest.TestCase):
                                  {"AC-1": True, "AC-3": True, "AC-4": True, "AC-5": True})
         self.assertGreater(max(r["travel_m"] for r in runs), twin.tests["travel_m"])
 
-    def test_travel_term_hunts_at_small_pushes(self):
-        # Since the twin has the driver's deadband and the wheel hinges' friction, travel-term never settles: its
-        # position term and those two dead zones keep it in a limit cycle (about 9 degrees of tilt peak to peak,
-        # wheels up to 0.16 m/s) that starts before the push. So it meets AC-1 to AC-4 at a small push and misses
-        # AC-5. Before them it met every criterion here (twin/README.md, "Limit cycle").
+    def test_travel_term_passes_every_criterion_at_small_pushes(self):
+        # travel-term (rehearsal/seed-checks, #80) compensates the driver's deadband and the wheel hinges' friction,
+        # so the twin's two dead zones no longer keep it from settling: at a small push it meets AC-1 to AC-5 for every
+        # seed and both directions, its stable hold included. The candidate of #73, which did not compensate, hunted
+        # here and missed AC-5 for every seed (twin/README.md, "Limit cycle").
         seeds = Twins.get("baseline").tests["seeds"]
         runs = support.runs_elsewhere("travel-term", [(SMALL, d, s) for d in push.DIRECTIONS for s in seeds])
         self.assertEqual(len(runs), 40)
         for r in runs:
             self.assertEqual(r["candidate"], "travel-term")
             with self.subTest(seed=r["seed"], direction=r["direction"]):
-                self.assertEqual(r["acs"], {"AC-1": True, "AC-2": True, "AC-3": True, "AC-4": True, "AC-5": False},
-                                 push.verdict_line(r))
-                self.assertIsNone(r["stable_s"])
+                self.assertTrue(r["passed"], push.verdict_line(r))
+                self.assertIsNotNone(r["stable_s"])
 
 
 if __name__ == "__main__":

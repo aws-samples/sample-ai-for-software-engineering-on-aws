@@ -16,7 +16,7 @@ and their limits from [`limits.json`](limits.json), and judge the project's comm
 | `unit.sh` | The unit tests with AddressSanitizer and UndefinedBehaviorSanitizer (TR §2.2), every object of every test binary built with them: every test runs within its time limit, none fails or is ignored, no sanitizer report, the known-answer test among them (RB1-NOTES §5.5) | mock |
 | `size.sh` | Flash (the larger of the ELF's stored bytes and the `.bin`) and RAM (every writable, copied or reserved segment, stack included) of the image `build.sh` produced for the same commit, within 90 % of 184 KiB and 64 KiB (TR §3.1, RB1-NOTES §3.5) | — |
 | `trace.sh` | The requirement, the push tests and the fact files frozen, with nothing left *to be set* (TR §4.2); every acceptance criterion cites a fact entry, and every setting and threshold of the push tests is a reference to one; every `#define` in `src/limits.h` names its fact or says "design choice" (TR §1.6); every hazard is verified by a check that exists or a gate of the scenario page | — |
-| `sbom.sh` | The SPDX 2.3 bills of materials of the controller and the bootloader images: each describes its image by SHA-256 and SHA-1, lists every component of `reference-project/dependencies.yaml` with its version and licence, and explains each `LicenseRef-` with the list's text; every input the controller's link map shows in the image belongs to a listed component | — |
+| `sbom.sh` | The SPDX 2.3 bills of materials of the controller and the bootloader images: each describes its image by SHA-256 and SHA-1, lists every component of `reference-project/dependencies.yaml` with its version and licence, and explains each `LicenseRef-` with the list's text; every input each image's link map shows in the image belongs to a listed component (for the bootloader, to exactly one) | — |
 | `fidelity.sh` | The twin's error on the frozen recorded pushes (`twin/data/recorded-pushes/`): each push estimated from the start of its trace without the twin, replayed in the twin with the firmware the robot ran, and compared in peak tilt, time to recover and the verdict on AC-1 to AC-5 against the thresholds of the verification plan ([`twin/verification-plan.md`](../twin/verification-plan.md) §4, §5); BLOCKED when the dataset's manifest is not the frozen one, the firmware is not the robot's or a push cannot be estimated | simulation |
 | `twin.sh` | The frozen push tests in the twin with the candidate's host build in the loop: every seed of every test point meets AC-1 to AC-5 at its fraction of PUSH-RATED; BLOCKED until `fidelity.sh` passed on the same twin version, while PUSH-RATED is not set, or when the library is not the build its record names | simulation |
 
@@ -37,6 +37,14 @@ checks/sbom.sh   --project <project> --results <results>     # needs a passing b
 Each source check copies the committed tree (`git archive HEAD`) to `<results>/work/` and builds there; nothing is
 written into the project. `build.sh` empties `<results>/artifacts/` first. `--local` judges uncommitted changes, for
 iterating; the result is marked `local`.
+
+`sbom.sh` reads what `build.sh` left in `<results>`: `build.json` (a PASS of the same commit), the committed tree's
+`work/build/tree/dependencies.yaml` and the controller build's `work/build/controller/compile_commands.json`, and in
+`artifacts/` the controller's image, link map and SBOM with the digests `build.json` recorded. The bootloader's five
+files come from its own build: for `sbom.sh`, after `build.sh`, copy `bootloader.bin`, `.map`,
+`.compile_commands.json` and `bootloader-record.json` from the bootloader build into `<results>/artifacts/` and write
+`bootloader.spdx.json` there with `tools/make-sbom.py --image bootloader` from the same `dependencies.yaml`
+(`bench/README.md` of build plan item 4, "Hand-over to the sbom check", gives the commands).
 
 `fidelity.sh` and `twin.sh` need MuJoCo, so they run in the twin's environment, not the build environment: the twin's
 image (`twin/tools/Dockerfile`) with PyArrow added for the recorded pushes (`twin/fidelity/Dockerfile`). They judge
@@ -72,13 +80,23 @@ this scenario on top:
 1. **Not frozen is not a pass.** Until the requirement and the push tests are frozen, after build plan item 3's sweep
    sets the rated impulse, `trace.sh` is BLOCKED, and so is the quality gate. A file that changes after the freeze is a
    FAIL, whoever changed it (HL-8).
-2. **Half an SBOM is not a pass.** `sbom.sh` judges both images; until build plan item 4 puts the bootloader image and
-   its SBOM in `<results>/artifacts/` (`bootloader.bin`, `bootloader.spdx.json`) and lists its components in
+2. **Half an SBOM is not a pass.** `sbom.sh` judges both images; until build plan item 4 puts the bootloader image,
+   its SBOM and its build's evidence in `<results>/artifacts/` (`bootloader.bin`, `bootloader.spdx.json`,
+   `bootloader.map`, `bootloader.compile_commands.json`, `bootloader-record.json`) and lists its components in
    `dependencies.yaml`, it is BLOCKED even when the controller's SBOM is complete.
 3. **What was linked, not only what was listed.** `build.sh` and `sbom.sh` read the controller's link map: an object
    in the image that was not compiled through `compile_commands.json` fails the build, and one that no component of
-   the dependency list claims fails the SBOM, even when the SBOM matches the list. Until build plan item 4 records
-   the bootloader's build, its SBOM is judged against its image and the list only.
+   the dependency list claims fails the SBOM, even when the SBOM matches the list. `sbom.sh` reads the bootloader's
+   link map the same way: `bootloader-record.json` must give the SHA-256 of the image, map and compile database that
+   are there, and every input of the map must belong to exactly one bootloader component, so TinyCrypt linked but
+   left out of the list (and so of the SBOM) fails. A component with `links` that claims no input fails too (a stale
+   entry); one with `links: []`, such as cmsis_6 (headers only), claims nothing on purpose. The bootloader's `links` are
+   in the notation of its build (`bench/tools/Dockerfile.mcuboot`): `<folder>/` of the west workspace at `/ws`,
+   `build:<path>` for a file or folder its build generates (under the one build folder of the compile database), and
+   `lib<name>.a` for an archive of the toolchain (under the folder of the one compiler the database names). An archive
+   member is traced to its source through the database by its CMake target (`lib<target>.a`, `CMakeFiles/<target>.dir/`)
+   and file name. A link-map input whose source the database does not give exactly once, a source or archive outside
+   those folders, and a `links` entry of another form fail with the reason; the check does not guess.
 
 ## The freeze record
 
@@ -107,12 +125,15 @@ checks/examples/run-examples.sh --twin <candidates> <scratch>   # in the twin's 
 `build.sh` a `-Wno-error`, a `double`, a variable-length array, a float literal in a header and a library compiled
 without the team's flags; for `static.sh` a suppression without its check and reason; for `unit.sh` a loosened guard
 and tests linked to the firmware without sanitizers; for `size.sh` an image and a RAM buffer over the limit; for
-`trace.sh` a limit without its fact; for `sbom.sh` a library linked without being listed. It prints the verdicts it
-got against those it expected. With `--twin`, on copies of the sample's checks, knowledge and twin and with the
-candidates of `rehearsal/seed-checks/make-candidates.sh`: `fidelity.sh` on the frozen recordings, with MOTOR-STALL 30 %
-higher in the copy's fact entries (the twin is changed, the recordings are not), with a recorded file changed and with a
-firmware the robot did not run; `twin.sh` without a fidelity result, while PUSH-RATED is not set, and with a copy of the
-fact entries that sets it to 0.45 N·s, for `travel-term` and `capped-recovery` (BLOCKED while `fidelity.sh` fails).
+`trace.sh` a limit without its fact; for `sbom.sh` a library linked without being listed, and the bootloader's SBOM
+from excerpts of build plan item 4's real link map and compile database
+([`examples/fixtures/bootloader/`](examples/fixtures/bootloader/README.md)), complete and with TinyCrypt left out of
+the list. It prints the verdicts it got against those it expected. With `--twin`, on copies of the sample's checks,
+knowledge and twin and with the candidates of `rehearsal/seed-checks/make-candidates.sh`: `fidelity.sh` on the frozen
+recordings, with MOTOR-STALL 30 % higher in the copy's fact entries (the twin is changed, the recordings are not), with
+a recorded file changed and with a firmware the robot did not run; `twin.sh` without a fidelity result, while
+PUSH-RATED is not set, and with a copy of the fact entries that sets it to 0.45 N·s, for `travel-term` and
+`capped-recovery` (BLOCKED while `fidelity.sh` fails).
 
 ## What the checks cannot see
 

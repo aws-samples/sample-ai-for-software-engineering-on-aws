@@ -9,7 +9,8 @@ copied here). The rated push impulse is still to be set (PUSH-RATED), so it is a
 1. On the stand: the robot rests at STAND_TILT_DEG for STAND_S while the firmware runs its self-test.
 2. A person stands it up (a smooth turn to the balance angle plus the seed's initial tilt over STANDUP_S) and holds
    it still until the firmware's mode is BALANCING. Steps 1 and 2 are kinematic: the hand sets the pose, and the IMU
-   reads what a body turning about its fixed axle reads; the encoders do not move.
+   reads what a body turning about its fixed axle reads, IMU-LATENCY late as in the physics; the encoders do not
+   move.
 3. Released at rest in that pose, the physics runs: SETTLE_S of balancing, the push (PUSH-POINT: a constant
    horizontal force for its duration, at the push point of the model), then observe_s of the push tests.
 
@@ -178,19 +179,24 @@ class Twin:
         # 1 and 2: on the stand, stood up and held; kinematic.
         theta_s, theta_e = math.radians(STAND_TILT_DEG), math.radians(beta + tilt0)
         n_stand, n_up, n_hold = round(STAND_S / dt), round(STANDUP_S / dt), round(HOLD_MAX_S / dt)
+        per = p.substeps  # IMU samples (physics steps) per loop cycle
+
+        def hand(n):
+            """Tilt, rate and acceleration n IMU samples from the start of the test."""
+            if n <= n_stand * per:
+                return theta_s, 0.0, 0.0
+            if n > (n_stand + n_up) * per:
+                return theta_e, 0.0, 0.0
+            s, span = (n - n_stand * per) / (n_up * per), theta_e - theta_s
+            return (theta_s + span * (1 - math.cos(math.pi * s)) / 2,
+                    span * math.pi / (2 * STANDUP_S) * math.sin(math.pi * s),
+                    span * math.pi ** 2 / (2 * STANDUP_S ** 2) * math.cos(math.pi * s))
+
         for i in range(n_stand + n_up + n_hold):
             tick += 1
-            if i < n_stand:
-                phase, th, rate, acc = "stand", theta_s, 0.0, 0.0
-            elif i < n_stand + n_up:
-                s, span = (i + 1 - n_stand) / n_up, theta_e - theta_s
-                phase = "standup"
-                th = theta_s + span * (1 - math.cos(math.pi * s)) / 2
-                rate = span * math.pi / (2 * STANDUP_S) * math.sin(math.pi * s)
-                acc = span * math.pi ** 2 / (2 * STANDUP_S ** 2) * math.cos(math.pi * s)
-            else:
-                phase, th, rate, acc = "hold", theta_e, 0.0, 0.0
-            accel, gyro = imu.read(*_held_imu(th, rate, acc, h))
+            phase = "stand" if i < n_stand else "standup" if i < n_stand + n_up else "hold"
+            th, rate, _ = hand(tick * per)
+            accel, gyro = imu.read(*_held_imu(*hand(tick * per - p.imu_delay), h))
             out = fw.step(accel, gyro, (0, 0), mv)
             row(phase, math.degrees(th), math.degrees(rate), 0.0, 0.0, 0.0, 0.0, (0.0, 0.0), out)
             if out.mode in (fil.MODE_HALTED, fil.MODE_FALLEN):
