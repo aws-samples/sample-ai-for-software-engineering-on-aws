@@ -56,9 +56,9 @@ def test_the_documents_with_figures_from_the_files_and_the_source_state(tmp_path
         assert not any("rehearsal" in p for p in docs)  # D9
         figures = {p: {c["label"]: c["n"] for c in d["counts"]} for p, d in docs.items()}
         assert figures["rb1-robot-notes.md"] == {"节": 35, "页": 8}
-        assert figures["requirement.md"] == {"验收条件": 7} and figures["hazard-log.md"] == {"危害": 10}
+        assert figures["requirement.md"] == {"验收条件": 7} and figures["hazard-log.md"] == {"危害": 12}
         assert figures["tests/push-tests.yaml"] == {"测试点": 6}
-        assert [figures[f"facts/{n}.yaml"]["条目"] for n in ("parameters", "rules")] == [25, 19]
+        assert [figures[f"facts/{n}.yaml"]["条目"] for n in ("parameters", "rules")] == [28, 19]
         assert {p: d["key"] for p, d in docs.items() if d["key"]} == {
             "rb1-robot-notes.md": "RB1-NOTES", "team-rules.md": "TR", "requirement.md": "REQ-RB1-007", "hazard-log.md": "HL"}
         pdf = docs["rb1-robot-notes.pdf"]
