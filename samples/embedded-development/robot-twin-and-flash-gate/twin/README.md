@@ -123,7 +123,8 @@ edges, and at each the H-bridge drives nothing for the 1 µs dead time, so at 20
 2 × 1 µs × 20 kHz = 4 % of duty; u above is the commanded duty less 4 %, and a duty below 4 % drives nothing. At full
 duty the bridge does not switch and loses nothing, so MOTOR-STALL and MOTOR-CURVE hold there. The loss takes the
 duty's sign; in a real bridge the current's sign decides it, which differs only when the current reverses within a
-cycle. The firmware does not compensate the deadband.
+cycle. The release firmware does not compensate the deadband; the candidates of #80 (`travel-term` and its
+variants) compensate it and the hinge friction.
 
 **Wheel hinge friction**, 0.0100 N·m on each hinge (MuJoCo's `frictionloss`, one value for sticking and sliding),
 identified by `identify/friction.py` from the stand characterisation in `data/characterization/` (its README is the
@@ -166,12 +167,14 @@ under load.
 ### Limit cycle
 
 With the deadband and the hinge friction, the release's balance controller does not settle exactly: it holds the
-robot in a small limit cycle. For `baseline` the swing is about 2.4° of tilt peak to peak with the wheels near
-0.05 m/s, inside STABLE-DEF often enough that it settles after a push. `travel-term`, `long-multiply` and
-`capped-recovery`, whose position term hunts around the two dead zones, swing about 9° peak to peak with the wheels at
-up to 0.16 m/s before any push and never settle, so they miss AC-5 at every push
-(`tests/test_push.py`, `test_travel_term_hunts_at_small_pushes`; the sweep's README). Each dead zone alone is enough;
-halving the physics step or using RK4 changes the swing by less than 0.2°.
+robot in a small limit cycle. For `baseline` the swing in the second before the push is up to 2.7° of tilt peak to
+peak (median 2.5°, the push tests' 20 seeds) with the wheels below 0.06 m/s, inside STABLE-DEF often enough that it
+settles after a push. The candidates of #73, whose position term had no compensation, hunted around the two dead zones
+(about 9° peak to peak, wheels up to 0.16 m/s) and never settled, so they missed AC-5 at every push; halving the
+physics step or using RK4 changed that swing by less than 0.2°, so it was not the integrator. The candidates of #80
+compensate the deadband and the friction: `travel-term` and `capped-recovery` swing up to 1.6° peak to peak before the
+push (median 1.5°) with the wheels below 0.04 m/s, and `travel-term` meets AC-1 to AC-5 at a small push for every seed
+(`tests/test_push.py`, `test_travel_term_passes_every_criterion_at_small_pushes`; the sweep's README).
 
 ### Physical self-check
 
