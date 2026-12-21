@@ -41,7 +41,6 @@ DEFAULT_ROUNDS = 2  # repair rounds per check when the team file gives none (TR 
 DEFAULT_TIMEOUT_S = 1800  # one check, in its container
 ARCHES = ("arm64", "amd64")  # a check runner's image and platform per host architecture, as Docker names them
 MACHINE_ARCH = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "amd64", "amd64": "amd64"}  # from platform.machine()
-SYSROOT_AT = "/opt/cc1-sysroot"  # kept from the in-vehicle runner: a team file may still name a sysroot volume
 
 
 def _words(x: Any) -> bool:
@@ -100,15 +99,9 @@ def _per_arch(value: Any) -> bool:
 def _check_runner(runner: Any) -> None:
     """``{docker: [命令和参数], image: 镜像名}``, or with the image per host architecture
     ``{docker, image: {arm64: …, amd64: …}, platform: {arm64: linux/arm64, amd64: linux/amd64}}`` (the platform is
-    optional and, when given, names the same architectures; ``docker`` then has no ``--platform`` of its own).
-    ``sysroot``, optional: the Docker volume mounted read-only at SYSROOT_AT (``docker`` then mounts nothing there)."""
+    optional and, when given, names the same architectures; ``docker`` then has no ``--platform`` of its own)."""
     if not (isinstance(runner, dict) and _words(runner.get("docker"))):
         raise ValueError("team.json：check_runner 要写成 {docker: [命令和参数], image: 镜像名}")
-    sysroot = runner.get("sysroot")
-    if sysroot is not None and not (isinstance(sysroot, str) and sysroot and ":" not in sysroot and "/" not in sysroot):
-        raise ValueError("team.json：check_runner 的 sysroot 要写成一个 Docker 卷名（挂在 /opt/cc1-sysroot）")
-    if sysroot is not None and _sysroot_mount(runner["docker"]) is not None:
-        raise ValueError("team.json：check_runner 写了 sysroot，docker 里就不要再挂 /opt/cc1-sysroot")
     image, plat = runner.get("image"), runner.get("platform")
     if isinstance(image, str) and image:
         if plat is None:
@@ -123,14 +116,6 @@ def _check_runner(runner: Any) -> None:
         raise ValueError("team.json：check_runner 写了 platform，docker 里就不要再写 --platform")
 
 
-def _sysroot_mount(words: list[str]) -> int | None:
-    """The index of the ``-v`` whose mount is at SYSROOT_AT in docker *words*, else None."""
-    for i, w in enumerate(words[:-1]):
-        if w == "-v" and words[i + 1].split(":")[1:2] == [SYSROOT_AT]:
-            return i
-    return None
-
-
 def host_arch(machine: str | None = None) -> str:
     """This machine's architecture as Docker names it (arm64, amd64); another machine name is returned as it is."""
     m = (machine if machine is not None else platform.machine()).lower()
@@ -139,36 +124,28 @@ def host_arch(machine: str | None = None) -> str:
 
 def resolve_runner(runner: dict[str, Any], machine: str | None = None) -> dict[str, Any]:
     """The check runner for this machine (*machine*: ``platform.machine()`` by default), as ``{docker, image}`` with
-    the image a name and the platform and the sysroot volume in ``docker``. Resolved each time a container starts, not
-    when a run is created, so a run made on one machine runs its checks in the native image of the one it runs on. A
-    runner whose image is one name and that has no sysroot is returned as it is; a ValueError when the team file has
-    no image for this architecture."""
-    image, sysroot = runner["image"], runner.get("sysroot")
-    mount = ["-v", f"{sysroot}:{SYSROOT_AT}:ro"] if sysroot else []
+    the image a name and the platform in ``docker``. Resolved each time a container starts, not when a run is created,
+    so a run made on one machine runs its checks in the native image of the one it runs on. A runner whose image is one
+    name is returned as it is; a ValueError when the team file has no image for this architecture."""
+    image = runner["image"]
     if isinstance(image, str):
-        return {"docker": list(runner["docker"]) + mount, "image": image} if mount else runner
+        return runner
     arch = host_arch(machine)
     if arch not in image:
         raise ValueError(f"team.json：check_runner 没有 {arch} 的镜像（有 {'、'.join(image)}）")
     plat = (runner.get("platform") or {}).get(arch)
-    return {"docker": list(runner["docker"]) + (["--platform", plat] if plat else []) + mount, "image": image[arch]}
+    return {"docker": list(runner["docker"]) + (["--platform", plat] if plat else []), "image": image[arch]}
 
 
 def adopt_runner(old: Any, current: Any) -> Any:
     """The check runner a loaded run uses: its own, unless the team file's declaration is a later form of it, when it
     is the team file's: a run made before the image was per architecture (one image name the team file now declares
-    per architecture), or before the sysroot was a setting (the same runner with a volume mounted at SYSROOT_AT in
-    ``docker`` where the team file names its ``sysroot``)."""
+    per architecture)."""
     if not (isinstance(old, dict) and isinstance(current, dict)):
         return old
     if (isinstance(old.get("image"), str) and isinstance(current.get("image"), dict)
             and old["image"] in current["image"].values()):
         return current
-    words, at = list(old.get("docker") or []), _sysroot_mount(list(old.get("docker") or []))
-    if current.get("sysroot") and old.get("sysroot") is None and at is not None:
-        del words[at:at + 2]
-        if {**old, "docker": words} == {k: v for k, v in current.items() if k != "sysroot"}:
-            return current
     return old
 
 
@@ -481,12 +458,11 @@ def judge_first(names: list[str], ran: dict[str, str], base: str, reasons: list[
     return out
 
 
-async def tests_first(run_wt: Path, team: dict[str, Any], *, base: str, head: str, results: Path,
-                      triage: Any = None) -> dict[str, Any]:
+async def tests_first(run_wt: Path, team: dict[str, Any], *, base: str, head: str, results: Path) -> dict[str, Any]:
     """The tests that are new or changed at *head*, built with the code of *base* in the team's build container and
     run as unit.sh runs them (plain build, every test binary ctest knows): every one must fail there, and there must
     be at least one. A test binary that does not build on the base runs no test, which is not a failure first. →
-    {ok, reasons, tests: {"new": [names]}, results}. *triage* is accepted for the in-vehicle signature and not used."""
+    {ok, reasons, tests: {"new": [names]}, results}."""
     run_wt, results = Path(run_wt), Path(results)
     results.mkdir(parents=True, exist_ok=True)
     names, reasons = await new_tests(run_wt, base=base, head=head)
