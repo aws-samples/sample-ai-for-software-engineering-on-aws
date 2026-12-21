@@ -134,16 +134,19 @@ def release_view(run: TeamRun, scrub: Callable[[str], str] = lambda s: s) -> dic
 
 
 def freeze_view(run: TeamRun, scrub: Callable[[str], str] = lambda s: s) -> dict[str, Any] | None:
-    """FreezeView: the 需求冻结 gate (D4 step 3): the files to freeze and their SHA-256 as the gate showed them, the
-    record the app wrote on approval (who, when), and trace.sh on the base. None for a team without a freeze."""
+    """FreezeView: the 需求冻结 gate (D4 step 3): the files to freeze and their SHA-256, read again while the gate
+    waits (the approval the board sends carries them), what trace.sh would still find open, whether the gate can be
+    approved, the record the app wrote or kept on approval (who, when), and trace.sh on the base. None for a team
+    without a freeze."""
     spec = run.team.get("freeze")
     if not isinstance(spec, dict):
         return None
-    prop, fr = run.s.get("freeze_proposal") or {}, run.s.get("freeze") or {}
+    prop, fr = run.freeze_now(), run.s.get("freeze") or {}
     return {"role": spec.get("role"), "record": str(spec.get("record") or ""),
             "files": [dict(f) for f in prop.get("files") or []], "to_be_set": [scrub(str(x)) for x in prop.get("to_be_set") or []],
+            "approvable": bool(prop.get("approvable")),
             "existing": prop.get("record"), "existing_holds": bool(prop.get("holds")), "error": prop.get("error"),
-            "approved": dict(fr["approved"]) if fr.get("approved") else None,
+            "approved": dict(fr["approved"]) if fr.get("approved") else None, "kept": bool(fr.get("kept")),
             "frozen": {k: str(v) for k, v in (fr.get("files") or {}).items()},
             "trace": fr.get("trace"), "trace_reasons": [scrub(str(x)) for x in fr.get("reasons") or []]}
 

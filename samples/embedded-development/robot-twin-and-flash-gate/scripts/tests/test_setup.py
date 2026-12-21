@@ -1022,3 +1022,51 @@ def test_nothing_setup_creates_shares_a_name_or_a_path_with_the_in_vehicle_app(t
         assert not mine[n].startswith(theirs[n] + "/") and not theirs[n].startswith(mine[n] + "/"), n
     assert set(mine["TEMPLATES"].split()).isdisjoint(theirs["TEMPLATES"].split())
     assert mine["APP"] == "rb1-team" and mine["KNOWLEDGE"] == "rb1"
+
+
+def frozen_backup(rig, root, before, written):
+    """The app's backup of checks/frozen.json (app/backend/team/freeze.py): what it was before the app's first freeze
+    (*before*: its text, or None) and the record the app wrote last (*written*), which is in the checkout now."""
+    rec = root / "checks" / "frozen.json"
+    rec.parent.mkdir(parents=True, exist_ok=True)
+    rec.write_text(written, encoding="utf-8")
+    data = rig["home"] / ".kiro" / "crew" / "apps" / "rb1-team" / "data"
+    data.mkdir(parents=True, exist_ok=True)
+    backup = data / "frozen-original.json"
+    backup.write_text(json.dumps({"record": str(rec), "text": before,
+                                  "written": hashlib.sha256(written.encode()).hexdigest()}), encoding="utf-8")
+    return rec, backup
+
+
+@pytest.mark.parametrize("before", [None, '{"status": "frozen", "approved": {"by": "bob", "at": "2026-12-01"}}\n'])
+def test_frozen_py_puts_the_record_back_while_it_is_still_the_apps_last_one(home, root, before):
+    rec, backup = frozen_backup(home, root, before, '{"status": "frozen", "approved": {"by": "alice"}}\n')
+    plan = run_py(SCRIPTS / "frozen.py", "plan", backup)
+    assert plan.returncode == 0 and ("removed" if before is None else "put back") in plan.stdout
+    assert rec.exists() and backup.exists()  # plan changes nothing
+    r = run_py(SCRIPTS / "frozen.py", "restore", backup)
+    assert r.returncode == 0, r.stdout
+    assert (not rec.exists()) if before is None else rec.read_text(encoding="utf-8") == before
+    assert not backup.exists()
+
+
+def test_frozen_py_keeps_a_record_someone_changed_after_the_app(home, root):
+    rec, backup = frozen_backup(home, root, None, '{"by": "alice"}\n')
+    rec.write_text('{"by": "bob, by hand"}\n', encoding="utf-8")
+    r = run_py(SCRIPTS / "frozen.py", "restore", backup)
+    assert r.returncode == 0 and "kept, someone changed it" in r.stdout
+    assert rec.read_text(encoding="utf-8") == '{"by": "bob, by hand"}\n' and not backup.exists()
+
+
+def test_cleanup_puts_the_freeze_record_back_before_it_removes_the_apps_data(home, root):
+    before = '{"status": "frozen", "approved": {"by": "bob", "at": "2026-12-01"}}\n'
+    rec, backup = frozen_backup(home, root, before, '{"by": "alice"}\n')
+    record(home, ("created", "app"), ("created", "sample_record"))
+    crew(home, apps={"name": "rb1-team"},
+         **{"POST /api/apps/rb1-team/sessions/cleanup": {"ok": True, "failed": 0, "kept_runs": []}})
+    dry = sh(home, root, "cleanup.sh", "--dry-run")
+    assert "checks/frozen.json: put back as it was before the app's first freeze" in dry.stdout
+    assert rec.read_text(encoding="utf-8") == '{"by": "alice"}\n'
+    r = sh(home, root, "cleanup.sh")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert rec.read_text(encoding="utf-8") == before and not backup.parent.parent.exists()

@@ -5,7 +5,7 @@
 #   bash cleanup.sh --dry-run   # lists it and stops
 #
 # It removes only what .install-state.json records as created by setup.sh, and puts back the agent templates setup.sh
-# replaced. An app, members, templates, a workspace, a knowledge source or files that existed before setup are left
+# replaced and checks/frozen.json as it was before the app's first freeze, unless someone changed it since. An app, members, templates, a workspace, a knowledge source or files that existed before setup are left
 # alone; so is one of the same name you made after setup (cleanup.sh checks the id, or where it points). When a step
 # fails it says so, keeps the record of what is still there and exits 1: fix it and run cleanup.sh again. It does not
 # touch Kiro Crew itself or its other settings, and it leaves the Docker images, the bench state (~/.rb1-bench), the
@@ -124,6 +124,8 @@ fi
 for d in node_modules dist; do
   created "ui_$d" && echo "  - app/ui/$d (setup.sh built the board), once the app is gone"
 done
+FROZEN_BACKUP="$APP_DATA/data/frozen-original.json"   # the freeze record before the app first wrote it (D4)
+[ -f "$FROZEN_BACKUP" ] && echo "  - $("$PY" "$ROOT/scripts/frozen.py" plan "$FROZEN_BACKUP")"
 if state empty; then echo "  nothing: setup.sh has recorded nothing in this folder"; bench_note; exit 0; fi
 [ "$DRY" = 1 ] && { echo "(dry run: nothing removed)"; bench_note; exit 0; }
 read -r -p "  Type remove and press Return to go on (anything else stops): " a
@@ -252,8 +254,15 @@ if "$PY" "$ROOT/scripts/knowledge.py" remove "$ROOT/knowledge" "$TEAM_HOME/knowl
 else
   fail "some files of the knowledge copy could not be removed (above): their record stays"
 fi
+FROZEN_FAILED=0
+if [ -f "$FROZEN_BACKUP" ]; then
+  if ! "$PY" "$ROOT/scripts/frozen.py" restore "$FROZEN_BACKUP" | sed 's/^/   /'; then
+    FROZEN_FAILED=1; fail "checks/frozen.json not put back (above): the app's data, which keeps it, stays"
+  fi
+fi
 if [ "$APP_GONE" = 1 ]; then
-  rm -rf "$RUNS/runs" "$APP_DATA"
+  rm -rf "$RUNS/runs"
+  [ "$FROZEN_FAILED" = 1 ] || rm -rf "$APP_DATA"
   rmdir "$RUNS" 2>/dev/null || true   # kept while it holds the servers-mode folder
   forget created sample_record
 elif created sample_record && ! created app; then

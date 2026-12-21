@@ -12,12 +12,12 @@
  * - robotBoard: the rb1 team (team-rb1.json) at its 需求冻结 gate, with a flash waiting at the operator console
  *   (the check wall green, the plan signed with the bench's test key), or ended after the rerun (held: no evidence page);
  * - readinessOf: GET /readiness on a Mac with the build image but no twin image or bench state yet;
- * - knowledgeOf, knowledgeTextOf: GET /knowledge and /knowledge/file; backlogOf: GET /backlog; teamOf: GET /team;
+ * - knowledgeOf, knowledgeTextOf: GET /knowledge and /knowledge/file; teamOf: GET /team;
  *   flowOf: GET /runs/<id>/flow (交付详情) of the rb1 run that ended after the rerun;
  * - auditOf: GET /runs/<id>/audit of that run; benchAuditOf: GET /audit/bench (a flash no run made, approved at the console).
  */
 import raw from './fixtures/board-running.json'
-import type { AuditActor, AuditEntry, AuditTrail, BacklogIndex, Board, EventData, FileChange, KnowledgeDoc, KnowledgeIndex, KnowledgeText, Lane, Readiness, RunDetail, ScoreRun, Scorecard, TeamEvent, TeamPreview, RunFlow, FlowResult, FlowSegment, Msg, MsgParams, TeamEventKind, TestCase } from '../types'
+import type { AuditActor, AuditEntry, AuditTrail, Board, EventData, FileChange, KnowledgeDoc, KnowledgeIndex, KnowledgeText, Lane, Readiness, RunDetail, ScoreRun, Scorecard, TeamEvent, TeamPreview, RunFlow, FlowResult, FlowSegment, Msg, MsgParams, TeamEventKind, TestCase } from '../types'
 
 export const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T
 
@@ -530,13 +530,8 @@ export function aidlcBoard(gatePending = false): Board {
   return b
 }
 
-/** The backlog (findings-backlog.md) as GET /backlog and the board carry it. */
+/** The change request of the team file (work_item). */
 const WORK_ITEM = 'REQ-RB1-007：在执行器保护里加一个恢复限制。额定冲量以内的推不倒，推后行程、轮速、力矩和稳定时间都在验收条件以内；摔倒停机不变，镜像仍在 TR §3.1 的限额以内。'
-
-/** GET /backlog: the work item; this scenario has no findings backlog. */
-export function backlogOf(): BacklogIndex {
-  return { work_item: WORK_ITEM, rows: [], next_id: '', error: '' }
-}
 
 type Stage = 'freeze' | 'flash' | 'done'
 
@@ -550,7 +545,7 @@ function robotEvents(title: string, t: number, stage: Stage): TeamEvent[] {
   const review: Row[] = [
     ev(0, 'run', null, `运行开始：${title}`, null, null, null, m('run.start', { title })),
     ev(20, 'spawned', 'analyst', '分析开工', null, null, null, m('spawned.start', { r_role: 'analyst' })),
-    ev(900, 'done', 'analyst', '分析完成：HL-3、HL-8 受影响，「摔倒」有两个角度', null, null, null, m('done', { r_role: 'analyst', summary: 'HL-3, HL-8; two meanings of fall' })),
+    ev(900, 'done', 'analyst', '分析完成：HL-3、HL-8 受影响', null, null, null, m('done', { r_role: 'analyst', summary: 'HL-3, HL-8' })),
     ev(910, 'plan', 'analyst', '分析的需求复核写好了：需求冻结关卡要冻结 4 个文件（带 SHA-256）', null, null, null, m('plan.freeze', { r_role: 'analyst', n: 4, to_be_set: 0 })),
     ev(920, 'gate', 'analyst', '需求复核交给人', 'analyst', 'person', null, m('gate.wait', { g_gate: 'analyst' })),
   ]
@@ -624,7 +619,7 @@ export function robotBoard(stage: Stage = 'flash'): Board {
   const files = [['requirement.md', 'a1'], ['tests/push-tests.yaml', 'b2'], ['facts/parameters.yaml', 'c3'], ['facts/rules.yaml', 'd4']]
     .map(([name, p]) => ({ name, sha256: p.repeat(32), exists: true }))
   run.freeze = {
-    role: 'analyst', record: '/Users/alice/sample/robot-twin-and-flash-gate/checks/frozen.json', files, to_be_set: [], existing: null, existing_holds: false, error: null,
+    role: 'analyst', record: '/Users/alice/sample/robot-twin-and-flash-gate/checks/frozen.json', files, to_be_set: [], approvable: true, existing: null, existing_holds: false, error: null, kept: false,
     approved: at ? { by: 'alice', at: '2026-12-14T10:20:00Z' } : null, frozen: at ? Object.fromEntries(files.map((f) => [f.name, f.sha256!])) : {},
     trace: at ? 'PASS' : null, trace_reasons: [],
   }

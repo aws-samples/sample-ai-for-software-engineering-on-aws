@@ -25,13 +25,13 @@ the board; 重试 carries on from that step.
 | --- | --- | --- |
 | 1 Change request | One run at a time. The team file is read and validated, and `${sample}` in it becomes the scenario's folder: `sample.json` in the app's data directory (written by `setup.sh`), else `$RB1_SAMPLE`, else the app's parent folder in a checkout. `~/workplace/rb1-team/runs/<run>/repo` starts from `reference-project/`; the change request goes into its README | `service.create_run`, `team.check_team`, `team._setup`, `paths.py` |
 | 2 Requirement review | The analyst reads the requirement, the push tests, the facts and the hazard log from the knowledge source and writes `docs/aidlc/change-review.md`: the hazards the change touches, each acceptance criterion with its fact entry, and every mismatch it finds. It may propose the freeze or a change; it cannot approve either | `team._start`, `team._work_task` |
-| 3 需求冻结 gate | The gate shows each file `checks/limits.json` lists in `frozen_files`, under the scenario's `knowledge/`, with its SHA-256, the record already there, and the values still *to be set*. On approval (with the approver's name) the app writes `checks/frozen.json` in #72's format and runs `trace.sh` on the base commit: anything but PASS (BLOCKED for a value still to be set) holds the run. 结束运行，去改需求 (`decision: change`) ends the run: the requirement is changed in the scenario folder, outside any run, and frozen again at the gate of a new run | `freeze.py`, `team._freeze_proposal`, `team._approve_freeze`, `team._freeze_trace` |
+| 3 需求冻结 gate | The gate shows each file `checks/limits.json` lists in `frozen_files`, under the scenario's `knowledge/`, with its SHA-256, the record already there, and what `trace.sh` would still find *to be set* or *to be confirmed*, judged by the scenario's own `checks/lib/check_trace.py` (`frozen_problems`). While anything is open the gate offers no approval and says why (setting a value after the freeze changes a frozen file, a FAIL); it reads the files again while it waits. The approval carries the approver's name and the SHA-256 of each file shown; the app hashes them again and refuses, writing nothing, if any differs. Then it writes `checks/frozen.json` in #72's format, with `approved.owner` (the dashboard user) and `commit` (the checkout's HEAD and the frozen files not committed there), or keeps the record already there when it holds for exactly those files, and runs `trace.sh` on the base commit: anything but PASS holds the run. 结束运行，去改需求 (`decision: change`) ends the run: the requirement is changed in the scenario folder, outside any run, and frozen again at the gate of a new run | `freeze.py`, `team._freeze_proposal`, `team.freeze_now`, `team._approve_freeze`, `team._freeze_trace` |
 | 4 Design | The designer writes `docs/aidlc/design.md`, the work split `docs/aidlc/work-split.json` (the developer's source files) and `docs/aidlc/plan.json` | `team._resolve_ownership` |
 | 5 开工 gate | The person approves build start; the run branch's head becomes the build base the tests first are judged on | `team.gate` |
 | 6 Tests first | The tester writes a Unity test for each function that changes; the app builds the new tests on the build base, and each must fail there, or the tests go back to the tester | `checks.tests_first`, `team._tests_first` |
 | 7 Firmware change | The developer changes the files the work split gives it; the app commits its leftovers and merges it into the run branch | `team._integrate` |
 | 8 Checks | `build`, `static`, `unit`, `size`, `trace`, `sbom` in the build container (`rb1-build`), each round in `runs/<run>/results/<n>/`. Before `sbom` the app copies the bootloader's files from the bench's bootloader folder with their recorded SHA-256. A FAIL goes to the role whose write scope covers a file its reasons name, else to the check's owner; BLOCKED, a usage error, or a check out of its rounds (`build` and `twin` have 3) holds | `checks.run_checks`, `team._check_bounce`, `robot.hand_over_bootloader` |
-| 9 Twin | `fidelity.sh`, then `twin.sh`, in `rb1-twin`, on the twin library `build.sh` recorded, after the push tests (`twin/harness/push.py`) at the team file's `twin.rated_n_s`. `fidelity` has no owner, so its FAIL or BLOCKED holds; a `twin` FAIL goes to the developer | `robot.stage_twin`, `robot.push_tests` |
+| 9 Twin | `fidelity.sh`, then `twin.sh`, in `rb1-twin`, on the twin library `build.sh` recorded, after the push tests (`twin/harness/push.py`) at the rated impulse: `PUSH-RATED` of the facts, or while it is null the team file's `twin.rated_n_s`, said to be provisional on the board. `fidelity` has no owner, so its FAIL or BLOCKED holds; a `twin` FAIL goes to the developer | `robot.stage_twin`, `robot.push_tests` |
 | 10 Review | The read-only reviewer answers `DONE: 可以交付` or `DONE: 要改：…` with the roles to send back to | `team._review_done` |
 | 11 Flash plan | The image the checks built is signed with `imgtool` and the bench's test key, and its manifest written; the board says it was signed with the test key (no signing server in direct mode, open question 4) | `robot.flash_plan`, `team._bench_step` |
 | 12 Flash approval | `gate.py flash` under the run's lease (taken once with `gate.py lease acquire`), with `RB1_REQUESTER=rb1-team <run>`; it waits for a person at `bench/console.py`. The board shows the request and the console command, and has no approve button. Refused or timed out holds | `team._robot_action`, `robot.console_command` |
@@ -40,10 +40,13 @@ the board; 重试 carries on from that step.
 | 15 Rerun and evidence | Every check again on the final commit in `runs/<run>/results/rerun/`, `repair-rounds.json`, then what the app checks of the evidence (the flash entry, the plan, `evidence.md`). The checks whose verdict differs from the run's last are recorded. Anything not PASS holds | `team._rerun`, `robot.evidence_problems` |
 | 16 Sign-off | Possible only when the rerun passed; signing merges the run branch into the run repository's `main` and writes `results/audit.md` and `audit.json` | `team.sign_block`, `service.signoff` |
 
+Before every round of checks, the flash plan and the rerun, the app checks the freeze record again with `trace.sh`'s
+rule and against the SHA-256 of the record it wrote or kept: a frozen file changed, or a record somebody else wrote,
+holds the run (`team._freeze_holds`).
+
 Not yet possible end to end: the evidence page's generator is build plan item 8 and is not built, so step 15 holds
-with 证据页还没有 and step 16 is never reached. `checks/` is #72's and not on this branch; without it the readiness
-list says so and step 3's `trace.sh` cannot run. The last end-to-end run stopped at step 3 because `PUSH-RATED` and
-`TRAVEL-LIMIT` are not frozen yet.
+with 证据页还没有 and step 16 is never reached. On main's knowledge `PUSH-RATED` is null and `TRAVEL-LIMIT` is still
+to be confirmed, so the 需求冻结 gate offers no approval until a person sets them.
 
 The board's robot panel shows the console's pending requests (action, digest, the time left), the robot state, the
 motion switch, the target state and the run's action records, read from `~/.rb1-bench` and never written, each with
@@ -74,12 +77,12 @@ target, the twin version and the operator console (which the app cannot see), ea
 not ready. `rehearsal/` is never listed (D9).
 
 `POST /runs/{rid}/gate` takes `role`, `decision` (`approve`, `revise`, `discuss`; at 需求冻结 also `change`), `note`
-and `by` (the approver's name, written into `frozen.json`). `POST /runs/{rid}/retry` takes `note` and `by`.
+and `by` (the approver's name, written into `frozen.json`), and at 需求冻结 `files` (each file and the SHA-256 the
+board showed; a refusal is `409 freeze_refused`). `POST /runs/{rid}/retry` takes `note` and `by`.
 `POST /runs/{rid}/signoff` takes `by` and `note`. There is no `/bench/decide` and no `/finding` (D2, D5).
 
 `GET /knowledge` lists the scenario's knowledge documents (`knowledge/` only) with Kiro Crew's source state, and
 `GET /knowledge/file?path=` returns one as text for a read-only viewer. `GET /team` is the start form's 组队预览.
-`GET /backlog` returns the work item; this scenario has no findings backlog, so its rows are empty.
 
 ## Settings
 
@@ -133,7 +136,7 @@ Team level:
 | `freeze` `{role, knowledge, record, limits}` | The role whose gate is 需求冻结, the scenario's `knowledge/`, `checks/frozen.json` and `checks/limits.json` |
 | `check_runner` `{docker, image}` | The build container the checks run in: the `docker run` command line and the image |
 | `checks` | Each `{name, command, args, when, owner, max_rounds, image, after}`. `args` of `project` and `run` (besides `--results`); `owner` gets a failure that names no file (`null`: a failure holds); `max_rounds` defaults to 2; `image` another container than `check_runner`'s; `after` a check that must pass first. A check keeps #72's protocol: exit 0 PASS, 1 FAIL, 2 usage error, 3 BLOCKED, and `<results>/<name>.json` |
-| `twin` `{push, rated_n_s, image}` | The push tests' command, the impulse they run at, and the twin's image |
+| `twin` `{push, rated_n_s, image}` | The push tests' command, the impulse they run at while `PUSH-RATED` is null (provisional), and the twin's image |
 | `robot` | Direct mode's bench: `python`, `imgtool`, `gate`, `console`, `state`, `flash`, `bootloader`, `key`, `manifest_key`, `twin_version`, and `move` (`speed_mm_s`, `turn_decideg_s`, `seconds`) |
 | `connectors` | `direct` (default) or `servers`; 设置 overrides it |
 | `servers` `{build, twin, robot}` | The command line that starts each server, each with its `--config` (设置 overrides each `--config`) |
@@ -176,6 +179,7 @@ python3 -m pytest -q                 # backend tests, in app/: Python 3.10+ and 
 (cd ui && npm run preview:build)     # the preview page, into ui/preview-dist/
 ```
 
-One backend test (`test_freeze.py::test_72s_trace_check_reads_the_record_the_app_writes`) needs #72's `checks/` and
-skips without it. The tests of `setup.sh` and `cleanup.sh` are in the scenario's `scripts/tests/`, and those of the
-bypass hook in `agents/hooks/` (`python3 -m pytest -q scripts/tests agents/hooks` in the scenario's folder).
+The freeze tests use the scenario's own `checks/lib/` and `checks/limits.json` (main's #72) on a copy of its
+knowledge; none stands in for `trace.sh`'s verdict, and none skips. The tests of `setup.sh` and `cleanup.sh` are in
+the scenario's `scripts/tests/`, and those of the bypass hook in `agents/hooks/` (`python3 -m pytest -q scripts/tests
+agents/hooks` in the scenario's folder).

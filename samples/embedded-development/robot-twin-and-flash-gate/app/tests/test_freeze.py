@@ -1,17 +1,23 @@
 """需求冻结 (D4 step 3, D5): the person operating the app approves the freeze on the board and the app writes
 checks/frozen.json in #72's format; an agent can neither approve it nor write the record; a frozen file changed
-afterwards is a FAIL, whoever changed it (HL-8); a change of the requirement ends the run."""
+afterwards is a FAIL, whoever changed it (HL-8); a change of the requirement ends the run.
+
+Every verdict here is main's own checks/lib/check_trace.py, copied with the scenario's knowledge (robotkit.scenario):
+no stand-in decides what is open or whether the record holds. On main's knowledge PUSH-RATED is null and
+TRAVEL-LIMIT's statement wraps "To be / confirmed" over two lines: both are open."""
 
 import asyncio
 import json
 import logging
+import subprocess
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from http_fakes import AppRoute, FakeWeb, call, owner_check
-from robotkit import FROZEN_FILES, SCENARIO, Checks, make_run, scenario, team
+from robotkit import FROZEN_FILES, Checks, make_run, scenario, set_open_values, team
 from teamkit import FakeManager, act, finish, mod
 
 freeze, handlers, service = mod("freeze"), mod("handlers"), mod("service")
@@ -21,58 +27,169 @@ def paths(sample):
     return sample / "knowledge", sample / "checks" / "frozen.json", sample / "checks" / "limits.json"
 
 
-def test_the_record_is_72s_format_and_a_frozen_file_changed_since_is_a_fail(tmp_path):
+def real_trace(sample):
+    """main's check_trace, loaded from the copy as the app loads it: (module, frozen_problems on the record now)."""
+    rule = freeze.Rule(*paths(sample))
+    return rule.trace, rule.problems(rule.record)
+
+
+def shown(sample):
+    """What the board shows and sends with the approval: name -> SHA-256 of each frozen file now."""
+    return {f["name"]: f["sha256"] for f in freeze.proposal(*paths(sample))["files"]}
+
+
+def tree(root: Path) -> dict[str, bytes]:
+    """Every file under *root* with its bytes (to prove a refusal wrote nothing)."""
+    return {str(p.relative_to(root)): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+def trace_sh(sample, tmp_path) -> dict:
+    """main's trace.sh itself (check_trace.py's main) on the reference project of the copy, as its own git repo."""
+    project = sample / "reference-project"
+    for args in (["init", "-q"], ["add", "-A"], ["-c", "user.name=alice", "-c", "user.email=alice@example.com",
+                                                  "commit", "-q", "-m", "reference"]):
+        subprocess.run(["git", "-C", str(project), *args], check=True, capture_output=True, timeout=60)
+    results = tmp_path / "trace-results"
+    subprocess.run([sys.executable, str(sample / "checks" / "lib" / "check_trace.py"), "--project", str(project),
+                    "--results", str(results)], capture_output=True, timeout=120)
+    return json.loads((results / "trace.json").read_text(encoding="utf-8"))
+
+
+FREEZE_WORDS = ("frozen", "to be set", "to be confirmed", "frozen.json")
+
+
+def test_a_wrapped_to_be_confirmed_and_a_null_value_are_both_open(tmp_path):
+    """S1: the gate's rule is trace.sh's: TRAVEL-LIMIT's "To be / confirmed" over two lines and PUSH-RATED's null are
+    open, each on its own, and the gate offers no approval while either is."""
+    sample = scenario(tmp_path)
+    rules = sample / "knowledge" / "facts" / "rules.yaml"
+    assert "To be\n    confirmed" in rules.read_text(encoding="utf-8")  # main's wording, wrapped
+    prop = freeze.proposal(*paths(sample))
+    assert not prop["approvable"]
+    assert "fact TRAVEL-LIMIT is still to be set or to be confirmed" in prop["to_be_set"]
+    assert "fact PUSH-RATED is still to be set or to be confirmed" in prop["to_be_set"]
+    # set everything, then open only the null again: still not approvable
+    set_open_values(sample)
+    assert freeze.proposal(*paths(sample))["approvable"]
+    params = sample / "knowledge" / "facts" / "parameters.yaml"
+    text = params.read_text(encoding="utf-8")
+    params.write_text(text.replace("n_s: 0.45", "n_s: null", 1), encoding="utf-8")
+    assert "n_s: null" in params.read_text(encoding="utf-8")
+    assert freeze.proposal(*paths(sample))["to_be_set"] == ["fact PUSH-RATED is still to be set or to be confirmed"]
+    params.write_text(text, encoding="utf-8")
+    # only the wrapped words again
+    text = rules.read_text(encoding="utf-8")
+    rules.write_text(text.replace("statement: The largest travel from the start of a push to the end of the "
+                                  "observation stays within the limit.",
+                                  "statement: The largest travel from the start of a push to the end of the "
+                                  "observation stays within the limit. To be\n    confirmed after the sweep.", 1),
+                     encoding="utf-8")
+    assert freeze.proposal(*paths(sample))["to_be_set"] == ["fact TRAVEL-LIMIT is still to be set or to be confirmed"]
+
+
+def test_with_a_value_open_no_approval_and_nothing_written(tmp_path):
     sample = scenario(tmp_path)
     knowledge, record, limits = paths(sample)
-    assert freeze.check(knowledge, record, limits)["verdict"] == "BLOCKED"  # not frozen: not a pass
-    data = freeze.write(knowledge, record, limits, "alice", now=1_800_000_000)
+    before = tree(sample)
+    with pytest.raises(freeze.FreezeError, match="待定"):
+        freeze.write(knowledge, record, limits, "alice", shown(sample))
+    assert tree(sample) == before and not record.exists()
+
+
+def test_all_set_approved_written_and_trace_does_not_fail_on_it(tmp_path):
+    sample = scenario(tmp_path)
+    set_open_values(sample)
+    knowledge, record, limits = paths(sample)
+    out = freeze.write(knowledge, record, limits, "alice", shown(sample), owner="owner", now=1_800_000_000)
     on_disk = json.loads(record.read_text(encoding="utf-8"))
-    assert on_disk == data and on_disk["status"] == "frozen"
-    assert on_disk["approved"] == {"by": "alice", "at": "2027-01-15T08:00:00Z"}
+    assert not out["kept"] and on_disk == out["record"] and out["sha256"] == freeze.sha256(record)
+    assert on_disk["status"] == "frozen" and on_disk["approved"] == {"by": "alice", "at": "2027-01-15T08:00:00Z",
+                                                                      "owner": "owner"}
     assert sorted(on_disk["files"]) == sorted(FROZEN_FILES)
-    assert on_disk["files"]["requirement.md"] == freeze.sha256(knowledge / "requirement.md")
-    assert freeze.check(knowledge, record, limits) == {"verdict": "PASS", "reasons": []}
-    (knowledge / "requirement.md").write_text((knowledge / "requirement.md").read_text() + "\nAC-8 added later\n")
-    got = freeze.check(knowledge, record, limits)
-    assert got["verdict"] == "FAIL" and "requirement.md 在冻结之后改过" in got["reasons"][0]
+    assert on_disk["commit"] == {"head": None, "uncommitted": None}  # the copy is no git checkout
+    _, (blocked, failed) = real_trace(sample)
+    assert (blocked, failed) == ([], [])
+    got = trace_sh(sample, tmp_path)  # trace.sh itself: none of its reasons is about the freeze
+    assert not [r for r in got["reasons"] if any(w in r for w in FREEZE_WORDS)], got["reasons"]
+    assert freeze.check(knowledge, record, limits, out["sha256"]) == {"verdict": "PASS", "reasons": []}
 
 
-def test_72s_trace_check_reads_the_record_the_app_writes(tmp_path):
-    """When #72's checks are in the scenario folder: its own frozen_problems on the app's record (skipped until #72 is
-    in this checkout; the end-to-end run of the report uses #72's checks the same way)."""
-    lib = SCENARIO / "checks" / "lib"
-    if not (lib / "check_trace.py").is_file():
-        pytest.skip(f"#72's checks are not in this checkout ({lib}); freeze.check stands in for them")
-    sys.path.insert(0, str(lib))
-    try:
-        import check_trace
-    finally:
-        sys.path.remove(str(lib))
+def test_a_frozen_file_changed_after_the_approval_is_a_fail(tmp_path):
     sample = scenario(tmp_path)
+    set_open_values(sample)
     knowledge, record, limits = paths(sample)
-    freeze.write(knowledge, record, limits, "alice")
-    facts = check_trace.c.facts() if hasattr(check_trace.c, "facts") else {}
-    blocked, failed = check_trace.frozen_problems(knowledge, record, FROZEN_FILES, facts)
-    assert not failed
-    (knowledge / "tests" / "push-tests.yaml").write_text("changed\n")
-    _, failed = check_trace.frozen_problems(knowledge, record, FROZEN_FILES, facts)
-    assert failed and "push-tests.yaml" in failed[0]
+    out = freeze.write(knowledge, record, limits, "alice", shown(sample))
+    req = knowledge / "requirement.md"
+    req.write_text(req.read_text(encoding="utf-8") + "\nAC-8 added later\n", encoding="utf-8")
+    _, (_, failed) = real_trace(sample)
+    assert failed and "requirement.md changed after it was frozen" in failed[0]
+    got = trace_sh(sample, tmp_path)
+    assert got["verdict"] == "FAIL" and any("requirement.md changed after it was frozen" in r for r in got["reasons"])
+    assert freeze.check(knowledge, record, limits, out["sha256"])["verdict"] == "FAIL"
 
 
-def test_what_the_gate_shows_and_a_name_is_required(tmp_path):
+def test_a_record_somebody_else_wrote_is_found(tmp_path):
+    """S2, D4: a record that still holds by trace.sh's rule but is not the one the app wrote (an agent's shell around
+    the hook, D8) is a FAIL of the app's check before the next round."""
     sample = scenario(tmp_path)
+    set_open_values(sample)
     knowledge, record, limits = paths(sample)
-    prop = freeze.proposal(knowledge, record, limits)
-    assert [f["name"] for f in prop["files"]] == FROZEN_FILES and all(f["sha256"] for f in prop["files"])
-    assert prop["record"] is None and prop["to_be_set"], "PUSH-RATED and TRAVEL-LIMIT are still to be set"
+    out = freeze.write(knowledge, record, limits, "alice", shown(sample))
+    rec = json.loads(record.read_text(encoding="utf-8"))
+    rec["approved"]["by"] = "agent"
+    record.write_text(json.dumps(rec), encoding="utf-8")
+    assert real_trace(sample)[1] == ([], [])  # trace.sh alone cannot tell
+    got = freeze.check(knowledge, record, limits, out["sha256"])
+    assert got["verdict"] == "FAIL" and "不是 app" in got["reasons"][0]
+
+
+@pytest.mark.parametrize("how", ["changed", "missing", "extra", "file_changed_after_shown"])
+def test_hashes_that_are_not_those_shown_are_refused_and_nothing_is_written(tmp_path, how):
+    sample = scenario(tmp_path)
+    set_open_values(sample)
+    knowledge, record, limits = paths(sample)
+    files = shown(sample)
+    if how == "changed":
+        files["facts/rules.yaml"] = "0" * 64
+    elif how == "missing":
+        files.pop("tests/push-tests.yaml")
+    elif how == "extra":
+        files["hazard-log.md"] = freeze.sha256(knowledge / "hazard-log.md")
+    else:  # the board showed the hashes, then the file changed before the click
+        p = knowledge / "tests" / "push-tests.yaml"
+        p.write_text(p.read_text(encoding="utf-8") + "# later\n", encoding="utf-8")
+    before = tree(sample)
     with pytest.raises(freeze.FreezeError):
-        freeze.write(knowledge, record, limits, "  ")
-    assert not record.exists()
+        freeze.write(knowledge, record, limits, "alice", files)
+    assert tree(sample) == before and not record.exists()
 
 
-def analyst_at_gate(tmp_path, tests=None):
-    """A run of the rb1 team whose analyst has merged its review: the 需求冻结 gate is pending."""
+def test_a_record_that_holds_for_the_files_shown_is_kept(tmp_path):
+    """S4: the checkout's own record is not replaced while it holds for exactly the files approved."""
     sample = scenario(tmp_path)
+    set_open_values(sample)
+    knowledge, record, limits = paths(sample)
+    freeze.write(knowledge, record, limits, "bob", shown(sample), now=1_700_000_000)
+    before = record.read_bytes()
+    out = freeze.write(knowledge, record, limits, "alice", shown(sample))
+    assert out["kept"] and record.read_bytes() == before and out["record"]["approved"]["by"] == "bob"
+
+
+def test_the_gate_reads_the_checks_own_paths(tmp_path):
+    sample = scenario(tmp_path)
+    with pytest.raises(freeze.FreezeError, match="trace.sh 自己读"):
+        freeze.proposal(tmp_path / "elsewhere", sample / "checks" / "frozen.json", sample / "checks" / "limits.json")
+    (sample / "checks" / "lib" / "check_trace.py").unlink()
+    with pytest.raises(freeze.FreezeError, match="check_trace.py"):
+        freeze.proposal(*paths(sample))
+
+
+def analyst_at_gate(tmp_path, tests=None, settle=True):
+    """A run of the rb1 team whose analyst has merged its review: the 需求冻结 gate is pending. *settle*: the person
+    has set every open value in the scenario folder already."""
+    sample = scenario(tmp_path)
+    if settle:
+        set_open_values(sample)
     mgr = FakeManager()
     run = make_run(tmp_path, mgr, tests or Checks(), team_=team(sample))
 
@@ -86,6 +203,17 @@ def analyst_at_gate(tmp_path, tests=None):
     return run, mgr, sample
 
 
+def routes_for(tmp_path, run, mgr):
+    ctx = SimpleNamespace(name="rb1-team", logger=logging.getLogger("rb1-test"), data_dir=str(tmp_path / "svcdata"))
+    svc = service.Service(ctx, manager=mgr, work_root=tmp_path / "work", run_tests=Checks(), team_file=tmp_path / "none.json")
+    svc.runs[run.rid] = run
+    return handlers.build_routes(svc, AppRoute, web=FakeWeb, is_owner=owner_check)
+
+
+def view(run):
+    return mod("board").freeze_view(run)
+
+
 def test_an_agent_has_no_way_to_approve_the_freeze_or_write_the_record(tmp_path):
     run, mgr, sample = analyst_at_gate(tmp_path)
     record = sample / "checks" / "frozen.json"
@@ -96,12 +224,8 @@ def test_an_agent_has_no_way_to_approve_the_freeze_or_write_the_record(tmp_path)
         assert not any("frozen" in g for g in run.roles[k]["writable"]), k
         if run.lane(k).get("worktree"):
             assert not record.resolve().is_relative_to(run.lane(k)["worktree"])
-    # the gate route is the dashboard owner's alone: an app token (what an agent could use) and another user are refused
-    ctx = SimpleNamespace(name="rb1-team", logger=logging.getLogger("rb1-test"), data_dir=str(tmp_path / "svcdata"))
-    svc = service.Service(ctx, manager=mgr, work_root=tmp_path / "work", run_tests=Checks(), team_file=tmp_path / "none.json")
-    svc.runs[run.rid] = run
-    routes = handlers.build_routes(svc, AppRoute, web=FakeWeb, is_owner=owner_check)
-    body = {"role": "analyst", "decision": "approve", "by": "agent"}
+    routes = routes_for(tmp_path, run, mgr)
+    body = {"role": "analyst", "decision": "approve", "by": "agent", "files": {f["name"]: f["sha256"] for f in view(run)["files"]}}
 
     async def go():
         for kw in ({"app": "rb1-team"}, {"owner": False}, {"user": None}):
@@ -109,17 +233,45 @@ def test_an_agent_has_no_way_to_approve_the_freeze_or_write_the_record(tmp_path)
             assert r.status in (401, 403), kw
         assert not record.exists()
         # nor the owner without a name: the record names who approved
-        r = await call(routes, "POST", f"/runs/{run.rid}/gate", json_body={"role": "analyst", "decision": "approve"})
+        r = await call(routes, "POST", f"/runs/{run.rid}/gate", json_body={**body, "by": ""})
         assert (r.status, r.code) == (400, "no_name") and not record.exists()
         assert await run.gate("analyst", "approve", by="") is False and not record.exists()
-        # the owner with a name: the app writes it
-        r = await call(routes, "POST", f"/runs/{run.rid}/gate", json_body={**body, "by": "alice"})
+        # the owner with a name and the hashes shown: the app writes it, with who sent it
+        r = await call(routes, "POST", f"/runs/{run.rid}/gate", json_body={**body, "by": "alice"}, user="owner-id")
         assert r.status == 200
     asyncio.run(go())
     rec = json.loads(record.read_text(encoding="utf-8"))
-    assert rec["approved"]["by"] == "alice" and rec["status"] == "frozen"
-    assert run.s["freeze"]["trace"] == "pending"
+    assert rec["approved"]["by"] == "alice" and rec["approved"]["owner"] == "owner-id" and rec["status"] == "frozen"
+    assert run.s["freeze"]["trace"] == "pending" and run.s["freeze"]["record_sha256"] == freeze.sha256(record)
     assert any(e.get("code") == "plan.frozen" for e in run.events)
+
+
+def test_the_board_offers_no_approval_while_a_value_is_open_and_does_once_it_is_set(tmp_path):
+    run, mgr, sample = analyst_at_gate(tmp_path, settle=False)
+    record = sample / "checks" / "frozen.json"
+    v = view(run)
+    assert v["approvable"] is False and "fact PUSH-RATED is still to be set or to be confirmed" in v["to_be_set"]
+    routes = routes_for(tmp_path, run, mgr)
+    body = {"role": "analyst", "decision": "approve", "by": "alice", "files": {f["name"]: f["sha256"] for f in v["files"]}}
+    before = tree(tmp_path)
+
+    async def go():
+        r = await call(routes, "POST", f"/runs/{run.rid}/gate", json_body=body)
+        assert (r.status, r.code) == (409, "freeze_refused") and "待定" in r.body["error"]
+    asyncio.run(go())
+    assert tree(tmp_path) == before and not record.exists() and run.lane("analyst")["gate"] == "pending"
+    set_open_values(sample)  # the person sets them in the scenario folder: the gate reads the files again
+    v2 = view(run)
+    assert v2["approvable"] is True and v2["to_be_set"] == []
+    assert {f["name"]: f["sha256"] for f in v2["files"]} != body["files"]  # the hashes the board shows now
+
+    async def again():
+        r = await call(routes, "POST", f"/runs/{run.rid}/gate", json_body=body)  # the old hashes: refused
+        assert (r.status, r.code) == (409, "freeze_refused") and not record.exists()
+        r = await call(routes, "POST", f"/runs/{run.rid}/gate",
+                       json_body={**body, "files": {f["name"]: f["sha256"] for f in v2["files"]}})
+        assert r.status == 200 and record.exists()
+    asyncio.run(again())
 
 
 def test_after_the_freeze_trace_runs_on_the_base_and_blocked_holds_the_run_until_a_retry(tmp_path):
@@ -127,7 +279,7 @@ def test_after_the_freeze_trace_runs_on_the_base_and_blocked_holds_the_run_until
     run, mgr, sample = analyst_at_gate(tmp_path, tests)
 
     async def go():
-        assert await run.gate("analyst", "approve", by="alice")
+        assert await run.gate("analyst", "approve", by="alice", files=shown(sample))
         for _ in range(3):
             await run.tick()
             await asyncio.sleep(0)
@@ -135,7 +287,7 @@ def test_after_the_freeze_trace_runs_on_the_base_and_blocked_holds_the_run_until
         assert run.s["freeze"]["trace"] == "BLOCKED" and run.s["status"] == "failed"
         assert run.lane("designer")["status"] == "waiting"  # nothing after the gate starts
         assert run.events[-1]["code"] == "run.freeze_held"
-        tests.verdicts["trace"] = "PASS"  # a person set what was to be set in the scenario folder
+        tests.verdicts["trace"] = "PASS"  # a person fixed a citation in the scenario folder
         assert await run.retry() == ["freeze"]
         for _ in range(3):
             await run.tick()
@@ -143,6 +295,25 @@ def test_after_the_freeze_trace_runs_on_the_base_and_blocked_holds_the_run_until
         assert run.s["freeze"]["trace"] == "PASS"
         assert run.lane("designer")["status"] != "waiting"
     asyncio.run(go())
+
+
+def test_a_frozen_file_changed_during_the_run_holds_it_before_the_next_round(tmp_path):
+    """S2: the record is checked again before a round of checks, not only when the gate opens."""
+    run, mgr, sample = analyst_at_gate(tmp_path)
+
+    async def go():
+        assert await run.gate("analyst", "approve", by="alice", files=shown(sample))
+        for _ in range(3):
+            await run.tick()
+            await asyncio.sleep(0)
+        assert run.s["freeze"]["trace"] == "PASS"
+        assert await run._freeze_holds() is True
+        p = sample / "knowledge" / "facts" / "rules.yaml"
+        p.write_text(p.read_text(encoding="utf-8") + "# changed in a run\n", encoding="utf-8")
+        assert await run._freeze_holds() is False
+    asyncio.run(go())
+    assert run.s["status"] == "failed" and run.events[-1]["code"] == "run.freeze_broken"
+    assert "facts/rules.yaml changed after it was frozen" in run.events[-1]["params"]["why"]
 
 
 def test_a_change_to_the_frozen_requirement_ends_the_run(tmp_path):

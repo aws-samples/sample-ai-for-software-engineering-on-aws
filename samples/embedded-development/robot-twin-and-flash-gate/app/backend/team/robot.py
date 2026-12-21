@@ -29,6 +29,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+import yaml  # Kiro Crew's Python has PyYAML; the facts are YAML
+
 from . import checks
 from .constants import APP_NAME
 
@@ -294,14 +296,29 @@ def stage_twin(results: Path) -> str:
     return ""
 
 
+def rated_impulse(team: dict[str, Any]) -> tuple[float, bool]:
+    """The rated push impulse push.py runs at: ``PUSH-RATED``'s ``n_s`` in the facts (RB1-NOTES p.7 §6.5), or, while
+    it is still null, the team file's ``twin.rated_n_s``, which is then provisional (#83 review, S5). → (N·s,
+    provisional)"""
+    k = (team.get("freeze") or {}).get("knowledge")
+    for path in sorted((Path(k) / "facts").glob("*.yaml")) if k else []:
+        with contextlib.suppress(OSError, ValueError, yaml.YAMLError):
+            for e in (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("facts") or []:
+                v = (e.get("values") or {}).get("n_s") if isinstance(e, dict) and e.get("id") == "PUSH-RATED" else None
+                if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
+                    return float(v), False
+    return float(team["twin"]["rated_n_s"]), True
+
+
 async def push_tests(team: dict[str, Any], results: Path, timeout: float = 1800) -> dict[str, Any]:
-    """push.py on the staged build in the twin's container, at the team file's rated impulse. → its summary
+    """push.py on the staged build in the twin's container, at the rated impulse (``rated_impulse``). → its summary
     (verdict PASS, FAIL or REFUSED as #81's twin server reads push.py's exit status, the counts, the twin version)."""
     spec, run = team["twin"], Path(results) / TWIN_RUN
+    rated, provisional = rated_impulse(team)
     name = next((p.name for p in (run / "build-host").iterdir()), "librb1_fil.so")
     sample = Path(spec["push"][-1]).resolve().parents[2]
     argv = [*spec["push"], "--lib", str(run / "build-host" / name), "--record", str(run / "candidate.json"),
-            "--rated", repr(float(spec["rated_n_s"])), "--out", str(run / "out")]
+            "--rated", repr(rated), "--out", str(run / "out")]
     runner = {**team["check_runner"], "image": spec.get("image") or team["check_runner"]["image"]}
     container = f"rb1-push-{uuid.uuid4().hex[:12]}"
     cmd = checks.docker_command(runner, [(str(sample), False), (str(Path(results).parents[1]), True)], argv,
@@ -315,7 +332,7 @@ async def push_tests(team: dict[str, Any], results: Path, timeout: float = 1800)
             with contextlib.suppress(ValueError):
                 rows.append(json.loads(line))
     versions = {r.get("twin_version") for r in rows if r.get("twin_version")}
-    summary = {"verdict": verdict, "why": why, "rated_n_s": float(spec["rated_n_s"]), "tests": len(rows),
+    summary = {"verdict": verdict, "why": why, "rated_n_s": rated, "rated_provisional": provisional, "tests": len(rows),
                "passed": sum(bool(r.get("pass")) for r in rows),
                "twin_version": versions.pop() if len(versions) == 1 else None}
     (Path(results) / "push-summary.json").write_text(json.dumps(summary, indent=1) + "\n", encoding="utf-8")

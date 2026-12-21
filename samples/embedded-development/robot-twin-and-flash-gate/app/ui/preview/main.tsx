@@ -4,7 +4,7 @@
  * src/test/fixtures.ts. Built by `npm run preview:build` into preview-dist/index.html (one file).
  *
  *   ?fixture=robot|robot-freeze|robot-done                         the rb1 team: a flash at the console (the default), at its 需求冻结 gate, after the rerun
- *   ?fixture=empty                                                   no runs: the work item, the flow, 准备情况 (GET /readiness), 知识库 (GET /knowledge), 需求清单 (GET /backlog) and 组队预览 (GET /team)
+ *   ?fixture=empty                                                   no runs: the work item, the flow, 准备情况 (GET /readiness), 知识库 (GET /knowledge) and 组队预览 (GET /team)
  *   ?fixture=running|finished|started|trouble|failed|multi           the snapshot the stub serves (the web team of the tests)
  *   ?view=score        the 评分卡, from the run of robot-done
  *   ?view=item&run=<id>  交付详情 (GET /runs/<id>/flow) of the run of robot-done
@@ -20,7 +20,7 @@ import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from '../src/main'
 import { apiError, setApiRoutes } from '../src/test/stubs/app-sdk'
-import { FIXTURES, asRun, auditOf, benchAuditOf, backlogOf, clone, knowledgeOf, knowledgeTextOf, multiRunBoard, readinessOf, scenario, scorecardOf, shiftTimes, startedBoard, flowOf, teamOf, robotBoard, type FixtureName } from '../src/test/fixtures'
+import { FIXTURES, asRun, auditOf, benchAuditOf, clone, knowledgeOf, knowledgeTextOf, multiRunBoard, readinessOf, scenario, scorecardOf, shiftTimes, startedBoard, flowOf, teamOf, robotBoard, type FixtureName } from '../src/test/fixtures'
 import type { Board, RunDetail, TeamEvent } from '../src/types'
 import realRun from '../src/test/fixtures/replay-im.json'
 import { replayAt, replaySpan } from '../src/board/timeline'
@@ -72,7 +72,6 @@ setApiRoutes({
   'GET /api/apps/rb1-team/readiness': () => readinessOf(Date.now() / 1000),
   'POST /api/apps/rb1-team/readiness/doctor': () => readinessOf(Date.now() / 1000),
   'GET /api/apps/rb1-team/knowledge': () => knowledgeOf(),
-  'GET /api/apps/rb1-team/backlog': () => backlogOf(),
   'GET /api/apps/rb1-team/team': () => teamOf(),
   'GET /api/apps/rb1-team/runs/*': (_body, path) => {  // 交付详情 and 审计记录 only: the other run reads have no stub here
     const rid = path.split('/')[5]

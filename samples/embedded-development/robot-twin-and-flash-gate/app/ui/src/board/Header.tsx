@@ -591,7 +591,7 @@ export function GateDialog({ label, who = '', decision, preset, presetRisk, askR
   replay?: boolean
   skips?: { key: string; title: string; why: string }[]; report?: string; onReport?: () => void; overrule?: boolean; delivery?: Delivery
   questions?: GateQuestion[]; talk?: TalkLine[]; outputs?: { key: string; title: string; icon: string; onOpen: () => void }[]
-  onConfirm: (note: string, delivery?: DeliveryPick, answers?: GateAnswers, risk?: GateRisk, by?: string) => Promise<void>; onCancel: () => void
+  onConfirm: (note: string, delivery?: DeliveryPick, answers?: GateAnswers, risk?: GateRisk, by?: string, files?: Record<string, string>) => Promise<void>; onCancel: () => void
 }) {
   const [note, setNote] = useState('')
   const [by, setBy] = useState(() => (freeze ? localStorage.getItem('rb1-team:signer') || '' : ''))
@@ -618,6 +618,7 @@ export function GateDialog({ label, who = '', decision, preset, presetRisk, askR
       setErr(tr('board.Header.130'))
       return
     }
+    if (freeze && approve && !freeze.approvable) return // the button is off: trace.sh would still block (D4)
     if (freeze && approve && !by.trim()) {
       setErr(tr('board.Freeze.needName'))
       return
@@ -636,7 +637,9 @@ export function GateDialog({ label, who = '', decision, preset, presetRisk, askR
     try {
       const r = riskOut()
       if (freeze && approve) localStorage.setItem('rb1-team:signer', by.trim())
-      await (freeze ? onConfirm(note.trim(), undefined, undefined, undefined, approve ? by.trim() : undefined)
+      // the approval carries the SHA-256 of each file shown: the app refuses it, writing nothing, if any differs (D4)
+      const shown = Object.fromEntries(freeze?.files.map((f) => [f.name, f.sha256 ?? '']) ?? [])
+      await (freeze ? onConfirm(note.trim(), undefined, undefined, undefined, approve ? by.trim() : undefined, approve ? shown : undefined)
         : asking ? onConfirm(note.trim(), pick ?? undefined, answers) : approve && pick ? onConfirm(note.trim(), pick) : r ? onConfirm(note.trim(), undefined, undefined, r) : onConfirm(note.trim()))
     } catch (x) {
       setErr(errorText(x))
@@ -794,7 +797,7 @@ export function GateDialog({ label, who = '', decision, preset, presetRisk, askR
             {tr('board.Header.191')}
           </button>
         )}
-        <button type="button" className={`kt-btn is-solid${approve || discuss ? ' is-primary' : ' is-danger'}`} onClick={confirm} disabled={busy}>
+        <button type="button" className={`kt-btn is-solid${approve || discuss ? ' is-primary' : ' is-danger'}`} onClick={confirm} disabled={busy || (!!freeze && approve && !replay && !freeze.approvable)}>
           {busy ? tr('board.Header.192') : discuss ? tr('board.Header.193') : overrule && approve ? tr('board.Header.194') : freeze && approve ? tr('board.Freeze.approveButton') : approve ? tr('board.Header.195') : freeze ? tr('board.Freeze.changeButton') : tr('board.Header.196')}
         </button>
         <button type="button" className="kt-btn" onClick={onCancel}>

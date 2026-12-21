@@ -1100,6 +1100,8 @@ class TeamRun:
             if self._tests is not None and self._tests[0] != head:  # merged meanwhile: that run judges an old head
                 self.cancel_tests()
             if self._tests is None:
+                if checked and not await self._freeze_holds():
+                    return
                 self._tests = (head, asyncio.create_task(self._run_tests(run_wt, head)))
                 await asyncio.sleep(0)  # one that needs no waiting is done at once
             if not self._tests[1].done():
@@ -1349,6 +1351,8 @@ class TeamRun:
             if busy:
                 self._bench_hold("hold.servers", {"why": busy})
                 return
+            if b["step"] in ("plan", "rerun") and not await self._freeze_holds():  # the flash plan and the rerun
+                return
             b["running"] = b["step"]
             self._bench = asyncio.create_task(self._bench_task(b))
             await self.save()
@@ -1502,7 +1506,8 @@ class TeamRun:
                 return why
             summary = await robot_mod.push_tests(self.team, results)
             self.say("tests", "tests.push", {"verdict": summary["verdict"], "passed": summary["passed"],
-                                             "total": summary["tests"], "rated": summary["rated_n_s"]},
+                                             "total": summary["tests"], "rated": summary["rated_n_s"],
+                                             "provisional": bool(summary.get("rated_provisional"))},
                      data={"push": summary})
         return ""
 
@@ -1666,14 +1671,16 @@ class TeamRun:
                  data={"roles": assigned})
 
     async def gate(self, key: str, decision: str, note: str = "", delivery: Any = None, answers: Any = None,
-                   risk: Any = None, by: str = "") -> bool:
+                   risk: Any = None, by: str = "", files: Any = None, owner: str = "") -> bool:
         """A person's answer at a gate: approve (the roles after it start), send it back with what to change, or 讨论
         (it answers, and changes its documents if it has to; the gate stays). *delivery*: the 交付标签 as the person
         confirms them when approving the gate of the role that proposes them (fields left out keep the proposal's).
         *answers*: the person's choice for each question the role put to them (``{id: {"choice": "A", "text": ""}}``;
         a question left out takes the role's recommendation). *risk*: with 退回, what the send-back kept from going live
         (``{what, amount}``, amount in yuan): kept on the run and on the 签字单. *by*: who approves (the approved
-        freeze record records it)."""
+        freeze record records it). At the 需求冻结 gate, *files* is the SHA-256 of each file the board showed and
+        *owner* the dashboard user who sent the approval; a refusal of freeze.py raises FreezeError with nothing
+        written."""
         async with self._lock:
             lane, role = self.lane(key), self.roles.get(key) or {}
             if self.ended or role.get("gate") != "human" or lane.get("gate") != "pending":
@@ -1702,10 +1709,7 @@ class TeamRun:
                 if self._freeze_spec(key):  # 需求冻结: the app writes checks/frozen.json for the person (D4)
                     if not by.strip():
                         return False  # the record names who approved
-                    why = await self._approve_freeze(key, by.strip())
-                    if why:
-                        self.say("failed", "failed.freeze", {"why": why}, role=key)
-                        return False
+                    await self._approve_freeze(key, by.strip(), files, owner)  # refused: raises, nothing written
                 lane.update(gate="approved", gate_note=note or None)
                 if note:
                     self.s.setdefault("gate_notes", {})[key] = note
@@ -1862,32 +1866,65 @@ class TeamRun:
     def _freeze_paths(self, spec: dict[str, Any]) -> tuple[Path, Path, Path]:
         return Path(spec["knowledge"]), Path(spec["record"]), Path(spec["limits"])
 
-    def _freeze_proposal(self, key: str) -> None:
-        """What the 需求冻结 gate shows (freeze.py): each file to freeze with its SHA-256, the record already there,
-        and what is still *to be set*."""
-        spec = self._freeze_spec(key)
+    def _proposal(self, spec: dict[str, Any]) -> dict[str, Any]:
         try:
-            prop = freeze_mod.proposal(*self._freeze_paths(spec))
-        except (OSError, ValueError) as exc:
-            prop = {"files": [], "record": None, "holds": False, "to_be_set": [], "error": str(exc)[:300]}
+            return freeze_mod.proposal(*self._freeze_paths(spec))
+        except (OSError, ValueError) as exc:  # FreezeError too: no trace.sh rule to judge by, so no approval
+            return {"files": [], "record": None, "holds": False, "to_be_set": [], "approvable": False,
+                    "error": str(exc)[:300]}
+
+    def _freeze_proposal(self, key: str) -> None:
+        """What the 需求冻结 gate shows (freeze.py) when it opens: each file to freeze with its SHA-256, the record
+        already there, and what trace.sh would still find open."""
+        prop = self._proposal(self._freeze_spec(key))
         self.s["freeze_proposal"] = prop
         self.say("plan", "plan.freeze", {"r_role": key, "n": len(prop["files"]), "to_be_set": len(prop["to_be_set"])},
                  role=key, data={"files": [[f["name"], (f["sha256"] or "")[:12]] for f in prop["files"]]})
 
-    async def _approve_freeze(self, key: str, by: str) -> str:
-        """The person approved the 需求冻结 gate: the app writes ``checks/frozen.json`` (freeze.py) with their name and
-        the time, then judges the base commit with ``trace.sh`` before the design starts. "" or why it could not."""
-        spec = self._freeze_spec(key)
-        knowledge, record, limits = self._freeze_paths(spec)
+    def freeze_now(self) -> dict[str, Any]:
+        """The gate as the board shows it: read again while it waits for a person, so the files and hashes shown are
+        those of now (a person who sets an open value in the scenario folder sees the gate offer approval), and the
+        approval the board sends carries them; as it opened, once decided."""
+        spec = self._freeze_spec()
+        if spec and self.lane(spec["role"]).get("gate") == "pending" and not self.ended:
+            return self._proposal(spec)
+        return self.s.get("freeze_proposal") or {}
+
+    async def _approve_freeze(self, key: str, by: str, files: Any, owner: str) -> None:
+        """The person approved the 需求冻结 gate for the files and SHA-256 the board showed (*files*): the app writes
+        ``checks/frozen.json`` (freeze.py), or keeps the one there when it holds for exactly them, then judges the
+        base commit with ``trace.sh`` before the design starts. FreezeError (nothing written) when freeze.py refuses."""
+        knowledge, record, limits = self._freeze_paths(self._freeze_spec(key))
         try:
-            data = await asyncio.to_thread(freeze_mod.write, knowledge, record, limits, by, self.d.now())
+            out = await asyncio.to_thread(freeze_mod.write, knowledge, record, limits, by, files, owner, self.d.now(),
+                                          Path(self.d.store.root).parent / freeze_mod.ORIGINAL)
+        except OSError as exc:
+            raise freeze_mod.FreezeError(str(exc)) from exc
+        rec = out["record"]
+        at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.d.now()))
+        self.s["freeze"] = {"record": str(record), "approved": {"by": by, "at": at, **({"owner": owner} if owner else {})},
+                            "files": dict(rec["files"]), "record_sha256": out["sha256"], "kept": out["kept"],
+                            "record_approved": dict(rec.get("approved") or {}), "trace": "pending", "base": None}
+        self.say("plan", "plan.freeze_kept" if out["kept"] else "plan.frozen", {"by": by, "n": len(rec["files"])},
+                 role=key, data={"files": {n: v[:12] for n, v in rec["files"].items()}})
+
+    async def _freeze_holds(self) -> bool:
+        """Before a round of checks or the rerun (S2): the freeze record still holds by trace.sh's rule and is the one
+        the app wrote or kept at the gate. Otherwise the run holds for a person (a frozen file changed, or the record
+        did: that is nobody's repair round) and False."""
+        spec, fr = self._freeze_spec(), self.s.get("freeze") or {}
+        if not spec or not fr.get("record_sha256") or fr.get("trace") != "PASS":
+            return True
+        try:
+            got = await asyncio.to_thread(freeze_mod.check, *self._freeze_paths(spec), fr["record_sha256"])
         except (OSError, ValueError) as exc:
-            return str(exc)
-        self.s["freeze"] = {"record": str(record), "approved": data["approved"], "files": data["files"],
-                            "trace": "pending", "base": None}
-        self.say("plan", "plan.frozen", {"by": data["approved"]["by"], "n": len(data["files"])}, role=key,
-                 data={"files": {n: v[:12] for n, v in data["files"].items()}})
-        return ""
+            got = {"verdict": "BLOCKED", "reasons": [str(exc)[:300]]}
+        if got["verdict"] == "PASS":
+            return True
+        fr.update(trace=got["verdict"], reasons=got["reasons"][:6])
+        await self.stop(status="failed", code="run.freeze_broken",
+                        params={"verdict": got["verdict"], "why": (got["reasons"] or [""])[0][:200]})
+        return False
 
     async def _freeze_trace(self) -> None:
         """After the freeze: ``trace.sh`` on the run's head (the base: nothing of the firmware change is written yet),

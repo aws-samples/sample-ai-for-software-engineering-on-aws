@@ -155,17 +155,20 @@ export type RobotRequest = {
   timeout_s: number; left_s: number; expired: boolean; detail: unknown; command: string
 }
 
-/** 需求冻结 (D4 step 3, D5): the files to freeze with their SHA-256 as the gate shows them, the record the app wrote when
- * a person approved on the board (who and when), and trace.sh on the base after it. */
+/** 需求冻结 (D4 step 3, D5): the files to freeze with their SHA-256 as the gate shows them (read again while it waits;
+ * the approval sends them back), what trace.sh would still find open, the record the app wrote or kept when a person
+ * approved on the board (who and when), and trace.sh on the base after it. */
 export type FreezeView = {
   role: string
   record: string // checks/frozen.json of the scenario
   files: { name: string; sha256: string | null; exists: boolean }[]
-  to_be_set: string[] // lines still *to be set* or *to be confirmed* (trace.sh stays BLOCKED on them)
+  to_be_set: string[] // what trace.sh's own rule still finds *to be set* or *to be confirmed* (its reasons)
+  approvable: boolean // nothing open and every file there: only then does the gate offer approval
   existing: Record<string, unknown> | null // the record already there when the gate opened
   existing_holds: boolean
   error: string | null
-  approved: { by: string; at: string } | null
+  approved: { by: string; at: string; owner?: string } | null
+  kept: boolean // the record already there held for exactly these files: the app kept it
   frozen: Record<string, string> // file → SHA-256, as written
   trace: 'pending' | 'PASS' | 'FAIL' | 'BLOCKED' | 'USAGE' | null
   trace_reasons: string[]
@@ -407,9 +410,6 @@ export type RunFlow = {
 
 /** A row of the findings backlog (findings-backlog.md); label fix puts it in this batch. */
 export type BacklogRow = { id: string; tool: string; check: string; location: string; message: string; label: string }
-
-/** GET /backlog: the work item and the backlog; next_id is the free ID the triage gives the refactor (TR §4.4). */
-export type BacklogIndex = { work_item: string; rows: BacklogRow[]; next_id: string; error: string }
 
 /** A 要改 review the run ended on: the reviewer, its verdict line, the roles it sends back. */
 export type ReviewRedo = { role: string; summary: string; targets: string[] }

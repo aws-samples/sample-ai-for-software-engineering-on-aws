@@ -30,7 +30,29 @@ describe('需求冻结 (D4, D5)', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('写上批准人的名字')
     await user.type(screen.getByLabelText('批准人'), 'alice')
     await user.click(screen.getByRole('button', { name: '批准冻结' }))
-    expect(onConfirm).toHaveBeenCalledWith('', undefined, undefined, undefined, 'alice')
+    // with the SHA-256 of each file it showed: the app refuses the approval if any differs (D4)
+    expect(onConfirm).toHaveBeenCalledWith('', undefined, undefined, undefined, 'alice',
+      Object.fromEntries(freeze.files.map((f) => [f.name, f.sha256])))
+  })
+
+  test('while trace.sh still finds a value to be set the gate offers no approval and says why', async () => {
+    const user = userEvent.setup()
+    localStorage.setItem('rb1-team:signer', 'alice')
+    const freeze = { ...robotBoard('freeze').run!.freeze!, approvable: false,
+      to_be_set: ['fact PUSH-RATED is still to be set or to be confirmed', 'fact TRAVEL-LIMIT is still to be set or to be confirmed'] }
+    const onConfirm = vi.fn(async () => {})
+    render(<GateDialog label="需求冻结" decision="approve" freeze={freeze} onConfirm={onConfirm} onCancel={() => {}} />)
+    const why = screen.getByTestId('kt-freeze-tbs')
+    expect(why).toHaveTextContent('关卡现在不提供批准')
+    expect(why).toHaveTextContent('冻结以后再填值就是改了冻结的文件，trace.sh 判 FAIL')
+    expect(why).toHaveTextContent('fact TRAVEL-LIMIT is still to be set or to be confirmed')
+    const button = screen.getByRole('button', { name: '批准冻结' })
+    expect(button).toBeDisabled()
+    await user.click(button)
+    expect(onConfirm).not.toHaveBeenCalled()
+    // 退回 (end the run to change the requirement) is still there
+    render(<GateDialog label="需求冻结" decision="revise" freeze={freeze} onConfirm={onConfirm} onCancel={() => {}} />)
+    expect(screen.getByRole('button', { name: '结束运行，去改需求' })).toBeEnabled()
   })
 
   test('退回 at the freeze gate is changing the requirement: the board sends decision change, which ends the run', async () => {
@@ -45,6 +67,20 @@ describe('需求冻结 (D4, D5)', () => {
     await user.click(within(dialog).getByRole('button', { name: '结束运行，去改需求' }))
     await waitFor(() => expect(apiCalls.find((c) => c.path === `${API}/runs/${b.run!.id}/gate`)?.body)
       .toEqual({ role: 'analyst', decision: 'change', note: 'AC-8 要先定' }))
+  })
+
+  test('approving on the board posts the name and the SHA-256 of each file it showed', async () => {
+    const user = userEvent.setup()
+    localStorage.setItem('rb1-team:signer', 'alice')
+    const b = robotBoard('freeze')
+    setApiRoutes({ [`GET ${API}/board*`]: () => clone(b), [`POST ${API}/runs/${b.run!.id}/gate`]: () => ({ ok: true }) })
+    render(<TeamPage pollMs={60_000} />)
+    await user.click(await screen.findByRole('button', { name: /✓ 批准/ }))
+    const dialog = await screen.findByTestId('kt-gate-dialog')
+    await user.click(within(dialog).getByRole('button', { name: '批准冻结' }))
+    await waitFor(() => expect(apiCalls.find((c) => c.path === `${API}/runs/${b.run!.id}/gate`)?.body)
+      .toEqual({ role: 'analyst', decision: 'approve', note: '', by: 'alice',
+        files: Object.fromEntries(b.run!.freeze!.files.map((f) => [f.name, f.sha256])) }))
   })
 })
 

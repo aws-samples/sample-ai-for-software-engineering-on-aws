@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from http_fakes import AppRoute, FakeWeb
-from robotkit import Checks, make_run, scenario, team
+from robotkit import Checks, make_run, scenario, set_open_values, team
 from teamkit import FakeManager, act, finish, mod
 
 robot, board, handlers, checks_mod, team_mod = mod("robot"), mod("board"), mod("handlers"), mod("checks"), mod("team")
@@ -127,6 +127,7 @@ def run_to_review(tmp_path, monkeypatch, verdicts=None):
     """A run of the rb1 team through the freeze, the start gate, tests first and the developer, its checks as
     *verdicts* say, to the reviewer's DONE."""
     sample = scenario(tmp_path)
+    set_open_values(sample)  # the person set what was still to be set before the freeze
     t = team(sample, tmp_path / "bench")
     bench_state(tmp_path / "bench" / "state", "r1214test")
     tests = Checks(verdicts)
@@ -148,7 +149,8 @@ def run_to_review(tmp_path, monkeypatch, verdicts=None):
         act(a, {"docs/aidlc/change-review.md": "# 复核\n"}, msg="[analyst] REQ-RB1-007 review")
         finish(a, "复核")
         await ticks()
-        assert await run.gate("analyst", "approve", by="alice")
+        shown = {f["name"]: f["sha256"] for f in run.freeze_now()["files"]}
+        assert await run.gate("analyst", "approve", by="alice", files=shown)
         await ticks()
         d = mgr.by_role("designer")
         act(d, {"docs/aidlc/design.md": "# 设计\n", "docs/aidlc/work-split.json": json.dumps({"roles": {"developer": ["src/guard.*"]}}),
@@ -257,3 +259,17 @@ def test_twin_waits_for_fidelity_and_fidelity_has_no_owner_so_it_holds_for_a_per
     assert checks_mod.attribute(fid, res, sample, t) == {None: ["the twin's error is out of the plan"]}
     with pytest.raises(ValueError):
         team_mod.check_team({**t, "checks": [{**tw, "after": "nothing"}]})
+
+
+def test_the_rated_impulse_is_the_facts_and_provisional_while_push_rated_is_null(tmp_path):
+    """S5: not the team file's 0.45 shown as the rated impulse: PUSH-RATED's value once it is set; until then the
+    team file's, said to be provisional."""
+    sample = scenario(tmp_path)
+    t = team(sample)
+    assert robot.rated_impulse(t) == (0.45, True)  # main's facts: PUSH-RATED n_s is null
+    set_open_values(sample, value=0.5)
+    assert robot.rated_impulse(t) == (0.5, False)
+    said = mod("messages").render("tests.push", {"verdict": "PASS", "passed": 6, "total": 6, "rated": 0.45,
+                                                 "provisional": True})
+    assert "额定冲量 0.45 N·s，暂定" in said
+    assert "暂定" not in mod("messages").render("tests.push", {"verdict": "PASS", "passed": 6, "total": 6, "rated": 0.5})

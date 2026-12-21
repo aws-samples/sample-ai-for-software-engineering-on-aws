@@ -1,7 +1,7 @@
 /**
- * 需求冻结 (D4 step 3, D5): the files the gate freezes with their SHA-256, what is still *to be set*, the record already
- * there, and once a person approved on the board, who and when, the record the app wrote (checks/frozen.json) and
- * trace.sh on the request commit. Read only: approving is the gate dialog's (Header.tsx FreezeFields); an agent can
+ * 需求冻结 (D4 step 3, D5): the files the gate freezes with their SHA-256, what trace.sh's own rule still finds *to be
+ * set* (the gate offers no approval while there is any), the record already there, and once a person approved on the
+ * board, who and when, the record the app wrote or kept (checks/frozen.json) and trace.sh on the request commit. Read only: approving is the gate dialog's (Header.tsx FreezeFields); an agent can
  * propose the freeze, it cannot approve it or write the record.
  */
 import type { FreezeView, RunDetail } from '../types'
@@ -48,7 +48,7 @@ export function FreezePanel({ run }: { run: RunDetail }) {
       <FreezeFiles freeze={fr} />
       {fr.approved && (
         <p data-testid="kt-freeze-record">
-          {tr('board.Freeze.record', { p0: fr.record })}{' '}
+          {tr(fr.kept ? 'board.Freeze.recordKept' : 'board.Freeze.record', { p0: fr.record })}{' '}
           <b className={tone}>{tr('board.Freeze.trace', { p0: fr.trace ?? '—' })}</b>
           {fr.trace_reasons.length > 0 && <span className="kt-dim"> · {fr.trace_reasons[0]}</span>}
         </p>

@@ -68,9 +68,6 @@ def build_routes(svc: Any, AppRoute: Any, *, web: Any = None, is_owner: Any = No
     async def team_view(request: Any) -> Any:
         return kit.json(await svc.team_view())
 
-    async def backlog(request: Any) -> Any:
-        return kit.json(await svc.backlog())
-
     async def score(request: Any) -> Any:
         return kit.json(await svc.scorecard())
 
@@ -160,13 +157,19 @@ def build_routes(svc: Any, AppRoute: Any, *, web: Any = None, is_owner: Any = No
             raise AppError("delivery 是交付标签 {name, kind, size, line}", "invalid_gate")
         if answers is not None and not (isinstance(answers, dict) and all(isinstance(v, dict) for v in answers.values())):
             raise AppError("answers 是每个问题的选择 {id: {choice, text}}", "invalid_gate")
-        risk, by = body.get("risk"), body.get("by")
+        risk, by, files = body.get("risk"), body.get("by"), body.get("files")
         if risk is not None and not isinstance(risk, dict):
             raise AppError("risk 是拦下的风险 {what, amount}（amount 以元计）", "invalid_gate")
         if by is not None and not isinstance(by, str):
             raise AppError("by 是批准人的名字", "invalid_gate")
+        if files is not None and not (isinstance(files, dict) and len(files) <= 64
+                                      and all(isinstance(k, str) and isinstance(v, str) for k, v in files.items())):
+            raise AppError("files 是看板显示的每个要冻结的文件和它的 SHA-256 {文件: sha256}", "invalid_gate")
+        # who sent it, as Kiro Crew signed the request in (the owner guard let it through): the freeze record keeps it
+        # beside approved.by, which is a name typed at the gate
+        owner = str(request.get("user") or "")[:200]
         return kit.json(await svc.gate(str(request.match_info.get("rid", "")), role, decision, (note or "").strip()[:4000],
-                                       delivery, answers, risk, (by or "").strip()[:60]))
+                                       delivery, answers, risk, (by or "").strip()[:60], files, owner))
 
     async def signoff(request: Any) -> Any:
         body = await kit.body(request)
@@ -206,7 +209,6 @@ def build_routes(svc: Any, AppRoute: Any, *, web: Any = None, is_owner: Any = No
         AppRoute("POST", "/settings", kit.guarded(save_settings)),
         AppRoute("GET", "/knowledge", kit.guarded(knowledge)),
         AppRoute("GET", "/knowledge/file", kit.guarded(knowledge_file)),
-        AppRoute("GET", "/backlog", kit.guarded(backlog)),
         AppRoute("GET", "/team", kit.guarded(team_view)),
         AppRoute("GET", "/runs", kit.guarded(runs)),
         AppRoute("POST", "/runs", kit.guarded(create_run)),

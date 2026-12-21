@@ -96,7 +96,7 @@
       "gate": "human",
       "gate_label": "需求冻结",
       "gate_label_en": "Requirement freeze",
-      "brief": "在知识库查 REQ-RB1-007（`requirement.md`）、推测试（`tests/push-tests.yaml`）、事实条目（`facts/*.yaml`）、危害记录（`hazard-log.md`）和 TR §4.2。写 `docs/aidlc/change-review.md`，一页以内：1）这次改动碰到的危害（HL 编号和它的措施）；2）每条验收条件和它引的事实条目，标出还*待定*的值（如 PUSH-RATED）；3）需求、推测试、事实条目和固件之间对不上的地方（例如「摔倒」在不同地方是不是同一个角度，平衡角是不是 0°），每条写出处。你只能提议冻结或提议改需求，不能批准，也不能写 `checks/frozen.json`：冻结由人在看板的「需求冻结」关卡上批准，app 写记录。不改需求文件，不改代码。"
+      "brief": "在知识库查 REQ-RB1-007（`requirement.md`）、推测试（`tests/push-tests.yaml`）、事实条目（`facts/*.yaml`）、危害记录（`hazard-log.md`）和 TR §4.2。写 `docs/aidlc/change-review.md`，一页以内：1）这次改动碰到的危害（HL 编号和它的措施）；2）每条验收条件和它引的事实条目，标出还*待定*的值（如 PUSH-RATED）；3）需求、推测试、事实条目和固件之间对不上的地方，每条写出处。你只能提议冻结或提议改需求，不能批准，也不能写 `checks/frozen.json`：冻结由人在看板的「需求冻结」关卡上批准，app 写记录。不改需求文件，不改代码。"
     },
     {
       "key": "designer",
@@ -118,7 +118,7 @@
       "gate_label": "开工",
       "gate_label_en": "Start",
       "plan": "docs/aidlc/plan.json",
-      "brief": "读 `docs/aidlc/change-review.md`（人在关卡上的意见以人为准）和 `src/guard.c`、`src/controller.c`、`src/limits.h`。写 `docs/aidlc/design.md`，一页以内：恢复限制怎么改（哪个函数、用哪些事实条目、`src/limits.h` 里每个新值引哪个事实或写 design choice，TR §1.6），怎么保证 AC-3、AC-4 的限值不被绕过，以及为什么额定冲量下不会靠限制恢复来过测试。再写分工文件 `docs/aidlc/work-split.json`，格式：`{\"roles\": {\"developer\": [\"src/guard.*\", \"src/controller.*\", \"src/limits.h\"]}}`：只用 developer 这个 key，值是它能改的源文件（不能给 `tests/`，不能给整个仓库）。最后写 `docs/aidlc/plan.json`：`{\"tester\": \"…\", \"developer\": \"…\", \"reviewer\": \"…\"}`，每人一句话（40 字以内）。只写文档，不改代码。"
+      "brief": "读 `docs/aidlc/change-review.md`（人在关卡上的意见以人为准）和 `src/guard.c`、`src/controller.c`、`src/limits.h`。写 `docs/aidlc/design.md`，一页以内：恢复限制怎么改（哪个函数、用哪些事实条目、`src/limits.h` 里每个新值引哪个事实或写 design choice，TR §1.6），怎么保证 AC-3、AC-4 的限值不被绕过，以及这个设计怎样满足每条验收条件。再写分工文件 `docs/aidlc/work-split.json`，格式：`{\"roles\": {\"developer\": [\"src/guard.*\", \"src/controller.*\", \"src/limits.h\"]}}`：只用 developer 这个 key，值是它能改的源文件（不能给 `tests/`，不能给整个仓库）。最后写 `docs/aidlc/plan.json`：`{\"tester\": \"…\", \"developer\": \"…\", \"reviewer\": \"…\"}`，每人一句话（40 字以内）。只写文档，不改代码。"
     },
     {
       "key": "tester",
@@ -165,12 +165,12 @@
       "phase": "review",
       "stage": "评审",
       "stage_en": "Review",
-      "mission": "独立、只读：最仔细看保护的限值，以及设计是不是靠限制恢复来过测试",
-      "mission_en": "Independent and read-only: look hardest at the guard's limits and whether the design passes by capping recovery",
+      "mission": "独立、只读：对照需求、设计和团队规则看这次改动，每条意见写出处",
+      "mission_en": "Independent and read-only: review the change against the requirement, the design and the team rules, each finding with its source",
       "depends_on": ["developer"],
       "writable": [],
       "outputs": [],
-      "brief": "你没有参与开发，只看结果：读 `docs/aidlc/change-review.md`、`docs/aidlc/design.md` 和 `git diff`（命令见下）。如果 app 在下面附了本批提交的表，就按提交逐个看（`git show <sha>`）。最仔细看两件事：保护的限值（AC-3、AC-4，`src/limits.h` 每个值是否引了对的事实条目）；设计是不是靠限制恢复时的轮速或力矩来过测试（额定冲量下会摔倒）。回复第一行写 `DONE: 可以交付` 或 `DONE: 要改：<一句话>`。下面每个要改的问题单独编号 R-1、R-2……：违反哪条（引用页和节）、文件和行、证据、怎么改、归谁（写一行 `打回：开发` 这样的）。"
+      "brief": "你没有参与开发，只看结果：读 `docs/aidlc/change-review.md`、`docs/aidlc/design.md` 和 `git diff`（命令见下）。如果 app 在下面附了本批提交的表，就按提交逐个看（`git show <sha>`）。对照需求的每条验收条件、设计和团队规则看改动（`src/limits.h` 每个值是否引了对的事实条目，TR §1.6）。回复第一行写 `DONE: 可以交付` 或 `DONE: 要改：<一句话>`。下面每个要改的问题单独编号 R-1、R-2……：违反哪条（引用页和节）、文件和行、证据、怎么改、归谁（写一行 `打回：开发` 这样的）。"
     }
   ]
 }

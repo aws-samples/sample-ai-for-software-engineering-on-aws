@@ -277,13 +277,14 @@ EN: dict[str, str] = {
 
 # the robot scenario's flow (D4): new codes, and the in-vehicle ones whose words change here
 ROBOT_ZH = {
-    "plan.freeze": "{r_role}的需求复核写好了：需求冻结关卡要冻结 {n} 个文件（带 SHA-256）[[to_be_set|，还有 {to_be_set} 处*待定*]]",
+    "plan.freeze": "{r_role}的需求复核写好了：需求冻结关卡要冻结 {n} 个文件（带 SHA-256）[[to_be_set|，还有 {to_be_set} 处*待定*：填好之前关卡不提供批准]]",
     "plan.frozen": "需求冻结批准（{by}）：app 写了 checks/frozen.json，冻结 {n} 个文件",
     "plan.build_base": "开工：测试先行在运行分支的 {base} 上判",
-    "failed.freeze": "需求冻结没写成：{why}",
+    "plan.freeze_kept": "需求冻结批准（{by}）：场景里已有的 checks/frozen.json 对这 {n} 个文件成立，app 保留它，没有重写",
     "tests.freeze_trace": "冻结之后在需求提交上跑 trace.sh：{verdict}[[why|（{why}）]]",
-    "tests.push": "孪生里的推测试（额定冲量 {rated} N·s）：{verdict}，{passed}/{total} 通过",
+    "tests.push": "孪生里的推测试（额定冲量 {rated} N·s[[provisional|，暂定：事实条目 PUSH-RATED 还没定]]）：{verdict}，{passed}/{total} 通过",
     "run.freeze_held": "运行停下：冻结之后 trace.sh 是 {verdict}（{why}）。改好场景文件夹里的需求或事实条目以后重试",
+    "run.freeze_broken": "运行停下：跑检查之前核对冻结记录，结果是 {verdict}（{why}）。把冻结的文件或 checks/frozen.json 恢复原样后重试；要改需求就结束这次运行",
     "run.requirement_change": "人要改需求，运行结束[[note|（{note}）]]：在场景文件夹里改好需求，再开一次运行，在需求冻结关卡上重新冻结",
     "retry.freeze": "重试：{by}让 app 再跑一次冻结之后的 trace.sh[[note|（{note}）]]",
     "bench.go": "检查和孪生都过了，评审放行：刷写计划（第 {n} 次）",
@@ -303,13 +304,14 @@ ROBOT_ZH = {
     "hold.release": "签字前的独立重跑没过[[blocked|（有检查没判出结果）]]：{why}",
 }
 ROBOT_EN = {
-    "plan.freeze": "{r_role}'s requirement review is in: the requirement freeze gate freezes {n} files (with their SHA-256)[[to_be_set|, with {to_be_set} values still *to be set*]]",
+    "plan.freeze": "{r_role}'s requirement review is in: the requirement freeze gate freezes {n} files (with their SHA-256)[[to_be_set|, with {to_be_set} values still *to be set*: the gate offers no approval until they are set]]",
     "plan.frozen": "Requirement freeze approved ({by}): the app wrote checks/frozen.json, {n} files frozen",
     "plan.build_base": "Start: tests first are judged on the run branch at {base}",
-    "failed.freeze": "The requirement freeze was not written: {why}",
+    "plan.freeze_kept": "Requirement freeze approved ({by}): the scenario's checks/frozen.json already holds for these {n} files; the app kept it as it is",
     "tests.freeze_trace": "trace.sh on the request commit after the freeze: {verdict}[[why| ({why})]]",
-    "tests.push": "Push tests in the twin (rated impulse {rated} N·s): {verdict}, {passed}/{total} passed",
+    "tests.push": "Push tests in the twin (rated impulse {rated} N·s[[provisional|, provisional: the fact PUSH-RATED is not set yet]]): {verdict}, {passed}/{total} passed",
     "run.freeze_held": "Run paused: trace.sh after the freeze is {verdict} ({why}). Fix the requirement or the facts in the scenario folder, then retry",
+    "run.freeze_broken": "Run paused: the freeze record, checked before this round, is {verdict} ({why}). Put the frozen files or checks/frozen.json back as they were, then retry; to change the requirement, end the run",
     "run.requirement_change": "A person wants the requirement changed; the run ends[[note| ({note})]]: change it in the scenario folder, start a new run and freeze it again at its requirement freeze gate",
     "retry.freeze": "Retry: {by} lets the app run trace.sh after the freeze again[[note| ({note})]]",
     "bench.go": "Checks and twin passed and review cleared it: flash plan (time {n})",

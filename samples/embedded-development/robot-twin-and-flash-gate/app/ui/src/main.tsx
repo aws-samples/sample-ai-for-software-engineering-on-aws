@@ -307,12 +307,12 @@ export function TeamPage({ pollMs = POLL_MS, entry, onPick, onDetail, returning 
   )
 
   const gate = useCallback(
-    async (note: string, delivery?: DeliveryPick, answers?: GateAnswers, risk?: GateRisk, by?: string) => {
+    async (note: string, delivery?: DeliveryPick, answers?: GateAnswers, risk?: GateRisk, by?: string, files?: Record<string, string>) => {
       if (!run || !gateAsk || inReplay) return // a replay shows the gate, it answers nothing
       // 退回 at the 需求冻结 gate is changing the requirement: the run ends (D4)
       const freezing = run.freeze?.role === gateAsk.role
       const decision = freezing && gateAsk.decision === 'revise' ? 'change' : gateAsk.decision
-      await api.post(paths.gate(run.id), { role: gateAsk.role, decision, note, ...(delivery ? { delivery } : {}), ...(answers ? { answers } : {}), ...(risk ? { risk } : {}), ...(by ? { by } : {}) })
+      await api.post(paths.gate(run.id), { role: gateAsk.role, decision, note, ...(delivery ? { delivery } : {}), ...(answers ? { answers } : {}), ...(risk ? { risk } : {}), ...(by ? { by } : {}), ...(files ? { files } : {}) })
       setGateAsk(null)
       reload()
     },

@@ -175,7 +175,8 @@ def _event_kind(e: dict[str, Any], s: dict[str, Any], titles: dict[str, str], ex
                         _w(lang, "merged", sha=sig["merged"]) if sig.get("merged") else "") if x))
     if kind in ("approved", "talk", "bounce") and frm == "person":
         return _entry(at, "person", person, gate, text, ev)
-    if kind == "plan" and e.get("code") == "plan.frozen":  # the person approved the freeze; the app wrote the record
+    if kind == "plan" and e.get("code") in ("plan.frozen", "plan.freeze_kept"):  # the person approved the freeze; the
+        # app wrote the record, or kept the one there
         files = " ".join(f"{n}={v}" for n, v in (data.get("files") or {}).items())
         return _entry(at, "person", str((e.get("params") or {}).get("by") or person), gate, text,
                       " ".join(x for x in ("checks/frozen.json", files, ev) if x))

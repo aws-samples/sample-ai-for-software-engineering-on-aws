@@ -1,15 +1,19 @@
-"""A scenario folder for the rb1 team's own tests: knowledge/ copied from the scenario, checks/limits.json in #72's
-format (#72's checks/ is not in this stack: only the file freeze.py reads), the reference project, and the bench's
+"""A scenario folder for the rb1 team's own tests: knowledge/ copied from the scenario, the scenario's own
+checks/limits.json and checks/lib/ (``trace.sh``'s rule, which freeze.py loads), the reference project, and the bench's
 files; and a stand-in for the round of checks that answers each check's verdict from a table, writing the result
-files in #72's format (``<results>/<check>.json``) as the real checks do."""
+files in #72's format (``<results>/<check>.json``) as the real checks do. The freeze is never a stand-in: every
+freeze judgement in these tests is main's check_trace.py on the copied knowledge."""
 
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import time
 from pathlib import Path
 from typing import Any
+
+import yaml
 
 from teamkit import TASK_TEMPLATE_FILE, make_deps, mod
 
@@ -22,19 +26,40 @@ CHECKS = ["build", "static", "unit", "size", "trace", "sbom", "fidelity", "twin"
 
 
 def scenario(tmp: Path) -> Path:
-    """A scenario folder of the shape the app reads: knowledge/, checks/ (limits.json and empty scripts),
-    reference-project/ (the real one), bench/lib/ (for the paths)."""
+    """A scenario folder of the shape the app reads: knowledge/, checks/ (the scenario's limits.json and lib/, and
+    scripts that are never run: the round of checks is ``Checks``), reference-project/ (the real one), bench/lib/
+    (for the paths)."""
     s = tmp / "sample"
     shutil.copytree(SCENARIO / "knowledge", s / "knowledge")
     shutil.copytree(SCENARIO / "reference-project", s / "reference-project")
-    (s / "checks").mkdir(parents=True)
-    (s / "checks" / "limits.json").write_text(json.dumps(
-        {"frozen_files": {"value": FROZEN_FILES, "source": "[REQ-RB1-007] frozen before any code"}}), encoding="utf-8")
+    shutil.copytree(SCENARIO / "checks" / "lib", s / "checks" / "lib", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copy2(SCENARIO / "checks" / "limits.json", s / "checks" / "limits.json")
     for name in CHECKS:
         (s / "checks" / f"{name}.sh").write_text("#!/bin/sh\nexit 3\n", encoding="utf-8")
     (s / "bench" / "lib").mkdir(parents=True)
     (s / "twin" / "harness").mkdir(parents=True)
     return s
+
+
+OPEN_WORDS = re.compile(r"\s*\(\*to be (?:set|confirmed)\*\)|\s*To be\s+(?:set|confirmed)\b[^.]*\.", re.I)
+
+
+def set_open_values(sample: Path, value: float = 0.45) -> list[str]:
+    """What a person does before the freeze, in the copy: each null value of a fact entry set (to *value*), and the
+    words *to be set* / *to be confirmed* taken out of the facts and the requirement. → the fact IDs it set."""
+    k, done = sample / "knowledge", []
+    for path in sorted((k / "facts").glob("*.yaml")):
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        for entry in data["facts"]:
+            vals, statement = entry.get("values") or {}, entry.get("statement", "")
+            if any(v is None for v in vals.values()) or OPEN_WORDS.search(statement):
+                entry["values"] = {n: value if v is None else v for n, v in vals.items()}
+                entry["statement"] = OPEN_WORDS.sub("", statement).strip()
+                done.append(entry["id"])
+        path.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False, width=1000), encoding="utf-8")
+    for name in ("requirement.md", "tests/push-tests.yaml"):
+        (k / name).write_text(OPEN_WORDS.sub("", (k / name).read_text(encoding="utf-8")), encoding="utf-8")
+    return done
 
 
 def team(sample: Path, bench: Path | None = None) -> dict[str, Any]:

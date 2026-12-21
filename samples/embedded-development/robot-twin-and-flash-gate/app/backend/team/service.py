@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import audit, board, checks, display, flow, library, messages, outputs, paths, readiness, roster, scorecard
+from . import freeze as freeze_mod
 from . import robot as robot_mod
 from . import servers as servers_mod
 from . import settings as settings_mod
@@ -355,10 +356,12 @@ class Service:
         return {"ok": True, "run": run.rid, "roles": picked, "status": run.s["status"]}
 
     async def gate(self, rid: str, role: str, decision: str, note: str = "", delivery: Any = None,
-                   answers: Any = None, risk: Any = None, by: str = "") -> dict[str, Any]:
+                   answers: Any = None, risk: Any = None, by: str = "", files: Any = None,
+                   owner: str = "") -> dict[str, Any]:
         """A person at a gate: approve, send the role back with what to change, or 讨论 (it answers; the gate stays).
         *delivery*: the 交付标签 they confirm; *answers*: their choice for each question the role put to them; *risk*:
-        with 退回, what the send-back kept from going live (``{what, amount}``)."""
+        with 退回, what the send-back kept from going live (``{what, amount}``). At the 需求冻结 gate, *files*: the
+        SHA-256 of each file the board showed, and *owner*: the dashboard user the request came from (D4)."""
         run = self._run(rid)
         spec = run.roles.get(role) or {}
         pending = bool(spec) and run.lane(role).get("gate") == "pending"
@@ -374,7 +377,12 @@ class Service:
                 and not team_mod.review_targets(note, run.team["roles"])
                 and not team_mod.review_targets(run.overrule_review(role), run.team["roles"])):
             raise AppError("退回要写明打回给谁，比如「打回：前端开发 #2」（也可以写 Send back: 和角色的英文名）", "no_target")
-        if not await run.gate(role, decision, note, delivery, answers, risk if decision == "revise" else None, by=by):
+        try:
+            ok = await run.gate(role, decision, note, delivery, answers, risk if decision == "revise" else None, by=by,
+                                files=files, owner=owner)
+        except freeze_mod.FreezeError as exc:  # the files changed since the board showed them, or a value is open
+            raise AppError(f"需求冻结没批准，什么都没写：{exc}", "freeze_refused", 409) from exc
+        if not ok:
             raise AppError("这个角色现在没有在等人批准", "not_gated", 409)
         return {"ok": True, "run": run.rid, "role": role, "decision": decision, "status": run.s["status"]}
 
@@ -654,16 +662,6 @@ class Service:
         """One knowledge document as text, for the read-only viewer."""
         sample = await asyncio.to_thread(paths.sample_dir, self.data_dir)
         return await asyncio.to_thread(library.read_text, sample / "knowledge", path)
-
-    async def backlog(self) -> dict[str, Any]:
-        """需求清单 (home page): the default team's work item; this scenario has no findings backlog (D2)."""
-        try:
-            team, sample = await asyncio.to_thread(self._default_team)
-        except AppError as exc:
-            return {"work_item": "", "rows": [], "next_id": "", "error": str(exc)}
-        except (OSError, ValueError) as exc:
-            raise AppError(f"读不了团队配置：{exc}", "bad_team", 500, detail=exc)
-        return {"work_item": str(team.get("work_item") or ""), "rows": [], "next_id": "", "error": ""}
 
     def board(self, rid: str | None = None) -> dict[str, Any]:
         return board.build(self.runs, rid, mgr=self.manager(), scrub=self.scrub, now=time.time(), crew=self)
