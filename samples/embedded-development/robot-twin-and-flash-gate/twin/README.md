@@ -263,27 +263,28 @@ identifies one build, not a reproducible one; the Python packages are pinned.
 
 ## Last run
 
-2026-12-10, on the same Mac (Apple silicon, Docker Desktop, linux/arm64 containers), after the fix round that followed
-item 3B's first fidelity run. Twin image `rb1-twin` as before (local image ID
-`sha256:b87cfc6e0d66760e34c8dbf938738ceb1670c5dc4468001d49bb4fad2b5c0878`, Python 3.12.3, MuJoCo 4.1.0, NumPy 2.5.5,
-PyYAML 6.0.4; not rebuilt, `tools/` is unchanged). Candidates as before: built with `make-candidates.sh` in the image of
-`reference-project/tools/Dockerfile` (local image ID
-`sha256:f3d7ce53a0208173e25a5567f55492f04a5d9795f159598270d133c70ca7d7c4`, arm64, Ubuntu 24.04.4, arm-none-eabi-gcc
-13.2.1 20231009, GCC 13.3.0, CMake 3.28.3, cppcheck 2.13.0, clang-tidy 18.1.3), source commit `5849d0e`. Twin version
-of this run: `rb1-twin-cc98108e344d` (before the fix round `rb1-twin-9752488b16c7`).
+2026-12-21, on a Mac (Apple silicon, Docker Desktop, linux/arm64 containers), after the merge of `main` (57d49e3: #79
+RB1-NOTES rev 1.1, #80's candidates) and the IMU latency. Docker's images had been reset, so both were rebuilt from
+the unchanged Dockerfiles: twin image `rb1-twin` (`docker build -t rb1-twin twin/tools/`, local image ID
+`sha256:22652a82aeb37c9529921fbf8753eab1e221ba12b90d233d41a879a51ab14f63`, Python 3.12.3, MuJoCo 4.1.0, NumPy 2.5.5,
+PyYAML 6.0.4) and the build image `rb1-build` (`docker build -t rb1-build reference-project/tools/`, local image ID
+`sha256:722a3f2a21589ecc7e43ebf30fed6a516835c40f3448fd41d039b7a062f80732`, arm64, Ubuntu 24.04.5, arm-none-eabi-gcc
+13.2.1 20231009, GCC 13.3.0, CMake 3.28.3, cppcheck 2.13.0, clang-tidy 18.1.3). Candidates: `main`'s
+`make-candidates.sh`, source commit `57d49e3`. Twin version of this run: `rb1-twin-08f8c3fb4031` (after the merge and
+before the latency `rb1-twin-16c333210951`: the facts of rev 1.1 are part of the version; at `ef6209e`
+`rb1-twin-cc98108e344d`).
 
 | Step | Result | Time |
 | --- | --- | --- |
-| `test_fil` | 7 tests OK | 1 s |
-| `test_model` | 13 tests OK (65.7 ms and 108.7 ms; the IMU reads 1.770 m/s² during a 9 N push) | 1 s |
-| `test_push` | 9 tests OK | 9 s |
-| `identify/friction.py` | frictionloss 0.0100 N·m (break-away 0.01000, coast-down 0.00999) | 1 s |
-| `push.py --rated 0.45`, each candidate, 6 points × 20 seeds | 0/120 for every candidate: travel-term and long-multiply miss AC-5 everywhere and fall at PT-05; capped-recovery misses AC-5 everywhere and falls at PT-03 and PT-05; baseline misses AC-2 everywhere | 7–9 s each |
+| `test_fil` | 7 tests OK | 11.6 s for the three |
+| `test_model` | 17 tests OK (65.7 ms and 108.7 ms; the IMU reads 1.771 m/s² during a 9 N push) | |
+| `test_push` | 9 tests OK | |
+| `identify/friction.py` | frictionloss 0.0100 N·m | 1 s |
+| `push.py --rated 0.45`, each candidate, 6 points × 20 seeds | travel-term and long-multiply 120/120; capped-recovery 80/120 (falls at PT-05 and PT-06); baseline 0/120 (misses AC-2 everywhere) | 50 s for the four |
 
-The whole verification (the tests, the friction fit, the sweep of `rehearsal/seed-checks/sweep/` with 4 processes and
-the four push-test runs) took 74 s. Before the fix round (2026-12-09, `rb1-twin-c65121d0571d`), travel-term and
-long-multiply passed 120/120 and capped-recovery 80/120 (falls at PT-05 and PT-06); the change is the limit cycle
-above.
+The sweep of `rehearsal/seed-checks/sweep/` (1760 runs, 4 processes) took 60 s. Before this round
+(`rb1-twin-cc98108e344d` with the candidates of #73), every candidate passed 0/120 at a rated 0.45 N·s; the change is
+#80's compensation in the candidates (see "Limit cycle").
 
 The x86_64 build of the image was not run here. Nothing in it is specific to arm64: `mujoco-core`, NumPy and PyYAML
 publish manylinux wheels for both, and `--only-binary=:all:` makes a missing wheel fail the build rather than compile.
