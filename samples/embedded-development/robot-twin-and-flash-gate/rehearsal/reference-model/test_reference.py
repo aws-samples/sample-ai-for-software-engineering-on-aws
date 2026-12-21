@@ -64,6 +64,13 @@ class Model(unittest.TestCase):
         self.assertEqual(imu.read(9), imu.samples[7])  # the sample taken 2 ms before the read
         self.assertAlmostEqual(imu.read(9)[0][2] / 4096, 8.0, delta=0.02)
 
+    def test_the_imu_latency_is_the_fact(self):
+        # IMU-LATENCY [RB1-NOTES p.3 §2.3]: the model refuses to start with another latency than the fact entry's.
+        self.assertEqual(ref.IMU_LATENCY_S, self.facts["IMU-LATENCY"]["ms"] / 1000)
+        other = dict(self.facts, **{"IMU-LATENCY": {"ms": 3}})
+        with self.assertRaises(ValueError):
+            ref.Robot(other)
+
 
 class Firmware(unittest.TestCase):
     def test_a_library_that_is_not_its_build_is_refused(self):

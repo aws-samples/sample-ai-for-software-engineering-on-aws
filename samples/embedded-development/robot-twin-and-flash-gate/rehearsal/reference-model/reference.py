@@ -3,12 +3,13 @@
 """RB-1's reference model: the stand-in for the real robot that the recorded pushes come from (facilitators only).
 
 Written separately from the twin (twin/): its own MJCF model (rb1_ref.xml), its own firmware binding, procedure and
-judging, and three effects the twin leaves out, each a design choice of this file or the model:
+judging, and three effects the first twin left out, the first two design choices of this file or the model:
 
 - static friction: a dry friction of 0.010 N*m at each wheel hinge (rb1_ref.xml, frictionloss);
 - the motor driver's deadband: the bridge loses twice the PWM dead time per period, 2 x 1 us x 20 kHz = 4 % of duty
   (PWM), and a duty below that gives no torque;
-- IMU latency: the firmware reads the IMU sample taken 2 ms earlier (IMU_LATENCY_S), on the IMU's 1 ms grid.
+- IMU latency: the firmware reads the IMU sample taken 2 ms earlier (IMU_LATENCY_S), on the IMU's 1 ms grid. A design
+  choice of the same value until RB1-NOTES rev 1.1 gave it (IMU-LATENCY); now checked against that fact at start-up.
 
 The release firmware runs in the loop: the host build librb1_fil.so of #73's baseline, refused unless it has the SHA-256
 its build record (candidate.json) gives. The parameters come from the same fact entries as the twin's, read at run time.
@@ -32,7 +33,7 @@ MAKE_CAL = SAMPLE / "reference-project" / "tools" / "make-calibration.py"
 G = 9.81
 Q16 = 65536
 
-IMU_LATENCY_S = 0.002   # design choice: the IMU's digital low-pass filter delays each sample by about 2 ms
+IMU_LATENCY_S = 0.002   # IMU-LATENCY, 2 ms, the IMU's digital low-pass filter (checked against the fact at start-up)
 IMU_PERIOD_S = 0.001    # IMU-RATE, 1000 Hz (checked against the fact at start-up)
 STAND_S = 0.8           # design choice: on the stand for 0.8 s (the firmware needs 0.5 s at rest)
 STANDUP_S = 0.6         # design choice: a person stands the robot up in 0.6 s
@@ -198,7 +199,7 @@ class Robot:
                   (m.geom_size[m.geom("tyre_l").id][0], f["WHEEL-RADIUS"]["m"]),
                   (2 * m.body_pos[wl][1], f["TRACK-WIDTH"]["m"]), (m.site_pos[m.site("imu").id][2], f["IMU-MOUNT"]["m"]),
                   (m.body_inertia[wl][1], f["MASS-WHEEL"]["kg"] * f["WHEEL-RADIUS"]["m"] ** 2 / 2),
-                  (IMU_PERIOD_S, 1 / f["IMU-RATE"]["hz"])]
+                  (IMU_PERIOD_S, 1 / f["IMU-RATE"]["hz"]), (IMU_LATENCY_S, f["IMU-LATENCY"]["ms"] / 1000)]
         for got, want in checks:
             if not math.isclose(got, want, rel_tol=1e-4):
                 raise ValueError(f"rb1_ref.xml has {got}, the fact entries {want}")

@@ -31,7 +31,7 @@ Each is a design choice, with the value used:
 | --- | --- | --- |
 | Static friction | A dry friction of 0.010 N·m at each wheel hinge (MuJoCo's `frictionloss`), which also holds the wheel still below that torque | About 2 % of MOTOR-STALL (0.45 N·m), the order of a small gearmotor's friction and cogging |
 | Motor deadband | The bridge loses twice the PWM dead time per period, 2 × 1 µs × 20 kHz = 4 % of duty, and below 4 % gives no torque | From PWM (20 kHz, 1 µs dead time) [RB1-NOTES p.3 §2.1] |
-| IMU latency | The firmware reads the sample the IMU took 2 ms earlier, on its 1 ms grid (IMU-RATE) | The group delay of an IMU's digital low-pass filter at a 1 kHz output rate is of this order |
+| IMU latency | The firmware reads the sample the IMU took 2 ms earlier, on its 1 ms grid (IMU-RATE) | The group delay of an IMU's digital low-pass filter at a 1 kHz output rate is of this order; since RB1-NOTES rev 1.1 the fact IMU-LATENCY, which the model checks at start-up |
 
 Other design choices, which are not differences the plan relies on:
 
@@ -59,6 +59,13 @@ no push and no firmware; it prints only the files it writes) into `twin/data/cha
 `test_characterize.py` regenerates it byte for byte. `generate.py` now uses seed 73190421 for the validation set and
 puts the robot on its stand again when the firmware does not start balancing; `answer-key-diagnostic.json` is the
 answer key of the first dataset, seed 20261210, now a diagnostic set (`twin/verification-plan.md` §8).
+
+## After RB1-NOTES rev 1.1
+
+Revision 1.1 of the notes gives the IMU's output latency, 2 ms (IMU-LATENCY), the value this model already used. The
+model now checks `IMU_LATENCY_S` against that fact entry at start-up and refuses another
+(`test_the_imu_latency_is_the_fact`); nothing it computes changed. The twin takes the same latency from the notes
+(#74, `rb1-twin-08f8c3fb4031`), so all three effects of the table above are now in both.
 
 ## Run
 
