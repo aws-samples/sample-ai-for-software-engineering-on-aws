@@ -514,17 +514,18 @@ class OneActionAtATime(fx.GateCase):
         self.assertFalse(self.events("reconcile"))
 
 
-def fake_qemu(flash_arg, cwd):
-    """A process whose command line is a QEMU's on flash_arg (as `ps` shows it): it only sleeps."""
-    return subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "qemu-system-arm", "-object",
-                             f"memory-backend-file,id=psram,size=16M,mem-path={flash_arg},share=on"], cwd=cwd)
+def fake_qemu(flash_arg, cwd, args=None):
+    """A process whose arguments are a QEMU's on flash_arg (or args): it only sleeps. The gate reads its real process
+    information, as for a QEMU."""
+    args = args or ["-object", f"memory-backend-file,id=psram,size=16M,mem-path={flash_arg},share=on"]
+    return subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "qemu-system-arm", *args], cwd=cwd)
 
 
 class OtherQemu(fx.GateCase):
     """Other QEMU processes on the flash file, found by file identity (S1); a stored pid that is no longer QEMU's."""
 
-    def qemu(self, flash_arg, cwd=None):
-        p = fake_qemu(flash_arg, cwd or self.dir)
+    def qemu(self, flash_arg, cwd=None, args=None):
+        p = fake_qemu(flash_arg, cwd or self.dir, args)
         self.addCleanup(lambda: p.poll() is None and p.kill())
         end = time.time() + 10
         while "qemu-system-arm" not in subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(p.pid)],
@@ -577,6 +578,91 @@ class OtherQemu(fx.GateCase):
         gate.stop_qemu(self.flash)
         self.assertIsNone(other.poll(), "stop_qemu killed a process that is not the bench's QEMU")
         self.assertIsNone(rs.board_process())
+
+    def spaced(self, name):
+        """A symbolic link to the flash file at self.dir/name, its folders made."""
+        link = self.dir / name
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(self.flash)
+        return link
+
+    def test_a_qemu_on_a_path_with_a_space_is_refused_before_the_write_and_stopped(self):
+        """Review of 0578c3e, S1', as measured there: `ps` cut the mem-path at the space, the cut path did not stat,
+        and the QEMU was skipped: _strays [], before_write passed, stop_qemu left it running."""
+        p = self.qemu(self.spaced("a dir/flash link.bin"))
+        self.assertEqual(list(gate._strays(self.flash)), [p.pid])
+        with self.assertRaisesRegex(gate.NotWritten, f"QEMU {p.pid} runs on the flash file"):
+            gate.before_write("flash", "r-test", gate.flash_conditions, self.flash)
+        gate.stop_qemu(self.flash)
+        p.wait(10)
+
+    def test_every_spelling_of_a_qemu_memory_file_is_found(self):
+        """Other inputs of the same parsing: several spaces, '=' and ',' in the path (',,' in an option list),
+        -mem-path's own argument, -object's JSON form, a relative path with a space."""
+        cases = {
+            "several spaces": lambda: ["-object", f"mem-path={self.spaced('a  b   c/fl ash.bin')}"],
+            "an equals sign": lambda: ["-object", f"memory-backend-file,mem-path={self.spaced('k=v d/a=b.bin')},share=on"],
+            "a comma": lambda: ["-object", "memory-backend-file,id=m,mem-path="
+                                + str(self.spaced("x,y dir/f,g.bin")).replace(",", ",,") + ",share=on"],
+            "-mem-path": lambda: ["-mem-path", str(self.spaced("legacy, dir/flash link.bin"))],
+            "JSON": lambda: ["-object", json.dumps({"qom-type": "memory-backend-file", "id": "m", "size": 16 << 20,
+                                                    "mem-path": str(self.spaced("json dir/flash link.bin"))})],
+        }
+        for what, args in cases.items():
+            with self.subTest(what):
+                p = self.qemu(None, args=args())
+                self.assertIn(p.pid, gate._strays(self.flash))
+                p.kill()
+                p.wait(10)
+        with self.subTest("relative"):
+            self.spaced("rel dir/flash link.bin")
+            p = self.qemu("flash link.bin", cwd=self.dir / "rel dir")
+            self.assertIn(p.pid, gate._strays(self.flash))
+
+    def test_a_qemu_whose_memory_file_cannot_be_stated_is_refused(self):
+        """Its file might be the flash file: _strays raises, the write is refused, and a reconcile is not off."""
+        p = self.qemu(self.dir / "gone dir" / "flash.bin")
+        try:
+            with self.assertRaisesRegex(rs.GateError,
+                                        f"QEMU {p.pid} uses mem-path .*gone dir/flash.bin, which the bench cannot stat"):
+                gate._strays(self.flash)
+            with self.assertRaisesRegex(gate.NotWritten, f"QEMU {p.pid} uses mem-path"):
+                gate.before_write("flash", "r-test", gate.flash_conditions, self.flash)
+            rs.set_target("unknown", "flash of abababababab was interrupted (request r0)")
+            with contextlib.redirect_stdout(io.StringIO()), \
+                    self.assertRaisesRegex(rs.GateError, "another QEMU runs on the flash file"):
+                console.reconcile(yes=True, by="alice (test)")
+            self.assertEqual(rs.target()["state"], "unknown")
+        finally:  # here: tearDown's stop_qemu would refuse it too
+            p.kill()
+            p.wait(10)
+
+    def test_a_reconcile_is_not_known_when_board_json_names_another_flash_file(self):
+        """Review of 0578c3e: probe() did not compare board.json's flash file with RB1_FLASH. Here the bench's QEMU
+        answers on its link but runs on another file: refused; through a symbolic link to RB1_FLASH it is known."""
+        other = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(other.kill)
+        (self.dir / "socks").mkdir(exist_ok=True)
+        elsewhere = self.dir / "other-flash.bin"
+        elsewhere.write_bytes(self.flash.read_bytes())
+        link = self.dir / "flash-link.bin"
+        link.symlink_to(self.flash)
+        answers = mock.Mock(**{"selftest_result.return_value": 0, "read_register.return_value": 1})
+        for flash, want in ((elsewhere, None), (link, "known")):
+            with self.subTest(str(flash.name)):
+                rs.set_board_process({"pid": other.pid, "sock_dir": str(self.dir / "socks"), "flash": str(flash)})
+                rs.set_target("unknown", "flash of abababababab was interrupted (request r0)")
+                with mock.patch.object(gate, "attach", return_value=answers), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    if want is None:
+                        with self.assertRaisesRegex(rs.GateError, f"the bench's QEMU \\(board.json\\) runs on "
+                                                                  f"{elsewhere}, not on the flash file"):
+                            console.reconcile(yes=True, by="alice (test)")
+                        self.assertEqual(rs.target()["state"], "unknown")
+                        self.assertFalse(self.events("reconcile"))
+                    else:
+                        self.assertEqual(console.reconcile(yes=True, by="alice (test)"), want)
+        rs.set_board_process(None)
 
 
 class Recovery(fx.GateCase):
@@ -633,6 +719,73 @@ class Recovery(fx.GateCase):
         self.assertTrue(seen["flashing"])
         self.assertIn("stays off during a flash or a recovery", seen.get("refused", ""))
         self.assertFalse(rs.robot()["motion_switch"])
+
+
+class RecoveryAtTheTimeOfUse(fx.GateCase):
+    """Review of 0578c3e: console.recover passed no check to gate.begin, so what it checked before the request was not
+    checked again at the time of use, after the person typed the digest prefix. Here the flash or the backup changes
+    while the prefix is typed: refused at the start, nothing written. travel-term 2 runs; baseline 1, the previous
+    image, is in the secondary slot."""
+
+    factory = ("travel-term", 2)
+
+    def setUp(self):
+        super().setUp()
+        board.write_slot(self.flash, board.SECONDARY_OFF, fx.signed("baseline", 1))
+        saved = os.environ.pop("RB1_BOOTLOADER_DIR", None)  # had the recovery gone on, no board starts
+        if saved:
+            self.addCleanup(os.environ.__setitem__, "RB1_BOOTLOADER_DIR", saved)
+
+    def recover_while(self, change, kind, backup=None):
+        """console.recover, with change() done while the person types the digest prefix (the shown digest's)."""
+        shown = (gate.previous_image(self.flash)[0]["build_digest"] if kind == "previous"
+                 else mf.sha256((rs.state_dir() / "backups" / backup).read_bytes()))
+        seen = {}
+
+        def person(prompt):
+            self.assertIn(shown, prompt)
+            change()
+            seen["flash"] = self.flash.read_bytes()
+            return shown[:8]
+        with mock.patch("builtins.input", person), self.assertRaises(rs.GateError) as cm:
+            console.recover(kind, backup, None, "alice (test)")
+        self.assertIn("at the start, after the approval", str(cm.exception))
+        self.assertEqual(self.events("decision")[-1]["verdict"], "approved")
+        self.assertFalse(self.events("write"), "a refused recovery wrote")
+        self.assertEqual(self.flash.read_bytes(), seen["flash"], "a refused recovery changed the flash")
+        self.assertEqual(rs.target()["state"], "off")
+        return str(cm.exception)
+
+    def test_the_secondary_slot_replaced_while_the_prefix_is_typed(self):
+        why = self.recover_while(lambda: board.write_slot(self.flash, board.SECONDARY_OFF,
+                                                          fx.signed("long-multiply", 3)), "previous")
+        self.assertIn("the secondary slot changed since the request", why)
+        self.assertNotEqual(gate.previous_image(self.flash)[0]["sequence"], 1)
+
+    def test_the_running_image_replaced_while_the_prefix_is_typed(self):
+        """The previous rule at the time of use: baseline 1 now runs, so the secondary slot's baseline 1 is not
+        older."""
+        why = self.recover_while(lambda: board.write_slot(self.flash, board.PRIMARY_OFF,
+                                                          fx.signed("baseline", 1, confirm=True)), "previous")
+        self.assertIn("the secondary slot's image (sequence 1) is not older than the running image (sequence 1)", why)
+
+    def test_the_backup_changed_while_the_prefix_is_typed(self):
+        bak = gate.backup(self.flash, "test")[0]
+
+        def change():
+            data = bytearray(bak.read_bytes())
+            data[board.SECONDARY_OFF] ^= 0xFF
+            bak.write_bytes(bytes(data))
+        self.assertIn(f"{bak.name} changed since the request", self.recover_while(change, "backup", bak.name))
+
+    def test_the_calibration_area_changed_while_the_prefix_is_typed(self):
+        bak = gate.backup(self.flash, "test")[0]
+
+        def change():
+            with open(self.flash, "r+b") as f:
+                f.seek(board.CAL_OFF)
+                f.write(b"\x00")
+        self.assertIn("the calibration area changed since the request", self.recover_while(change, "backup", bak.name))
 
 
 class FakeLink:

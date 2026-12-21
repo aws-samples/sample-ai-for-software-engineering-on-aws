@@ -369,6 +369,23 @@ class Board(fx.GateCase):
         self.assertFalse(board.pid_alive(b.proc.pid), "the QEMU on the link still runs")
         self.assertEqual(gate._strays(self.flash), {})
 
+    def test_a_qemu_on_a_path_with_spaces_is_refused_before_the_write_and_stopped(self):
+        """Review of 0578c3e, S1': a QEMU on the flash file through a path with spaces in it. `ps` cut its mem-path at
+        the first space, the cut path did not stat and the QEMU was skipped: before_write passed, stop_qemu left it."""
+        (self.dir / "a dir  with spaces").mkdir(exist_ok=True)
+        link = self.dir / "a dir  with spaces" / "flash link.bin"
+        link.symlink_to(self.flash)
+        b = board.Board(link, gate.bootloader())
+        self.addCleanup(b.kill)
+        b.cont()
+        b.wait_boots(1, gate.BOOT_WAIT_S)
+        self.assertIn(b.proc.pid, gate._strays(self.flash))
+        with self.assertRaisesRegex(gate.NotWritten, f"QEMU {b.proc.pid} runs on the flash file"):
+            gate.before_write("flash", "r-test", gate.flash_conditions, self.flash)
+        gate.stop_qemu(self.flash)
+        self.assertFalse(board.pid_alive(b.proc.pid), "the QEMU on the path with spaces still runs")
+        self.assertEqual(gate._strays(self.flash), {})
+
     def test_a_reconcile_of_the_running_board_is_known(self):
         gate.power(True, self.token)
         rs.set_target("unknown", "flash of abababababab was interrupted (request r0)")

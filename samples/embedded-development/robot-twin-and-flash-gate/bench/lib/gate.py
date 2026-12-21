@@ -238,7 +238,80 @@ def detach(b):
     b.detach()
 
 
-MEM_PATH = re.compile(r"mem-path=((?:[^,\s]|,,)+)")
+def _procargs(pid):
+    """macOS: a process's arguments from the kernel (sysctl KERN_PROCARGS2, what ps reads), as bytes; None when the
+    kernel does not give them (the process ended, or it is another user's)."""
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.sysctl.argtypes = [ctypes.POINTER(ctypes.c_int), ctypes.c_uint, ctypes.c_void_p,
+                            ctypes.POINTER(ctypes.c_size_t), ctypes.c_void_p, ctypes.c_size_t]
+    argmax, size = ctypes.c_int(0), ctypes.c_size_t(ctypes.sizeof(ctypes.c_int))
+    if libc.sysctl((ctypes.c_int * 2)(1, 8), 2, ctypes.byref(argmax), ctypes.byref(size), None, 0):  # KERN_ARGMAX
+        return None
+    buf, size = ctypes.create_string_buffer(argmax.value), ctypes.c_size_t(argmax.value)
+    if libc.sysctl((ctypes.c_int * 3)(1, 49, int(pid)), 3, buf, ctypes.byref(size), None, 0):  # KERN_PROCARGS2
+        return None
+    raw = buf.raw[:size.value]
+    # argc, the executable's path, NUL padding, then argc NUL-terminated arguments (the environment after them).
+    argc, rest = int.from_bytes(raw[:4], sys.byteorder), raw[4:]
+    i = rest.find(b"\0")
+    while 0 <= i < len(rest) and rest[i] == 0:
+        i += 1
+    args = rest[i:].split(b"\0") if i >= 0 else []
+    return args[:argc] if argc and len(args) > argc else None
+
+
+def _argv(pid):
+    """A process's arguments, each whole as it was passed (a path with spaces is one argument): /proc/<pid>/cmdline on
+    Linux, the kernel's KERN_PROCARGS2 on macOS. None when the process has ended. Raises GateError when it runs and its
+    arguments cannot be read."""
+    raw = None
+    if os.path.isdir("/proc/self"):
+        with contextlib.suppress(OSError):
+            data = pathlib.Path(f"/proc/{pid}/cmdline").read_bytes()
+            raw = data[:-1].split(b"\0") if data.endswith(b"\0") else None
+    elif sys.platform == "darwin":
+        raw = _procargs(pid)
+    if raw:
+        return [os.fsdecode(a) for a in raw]
+    if not board.pid_alive(pid):
+        return None
+    raise GateError(f"QEMU {pid}: the bench cannot read its arguments, so not which file it uses")
+
+
+def _options(arg):
+    """A QEMU option list (`memory-backend-file,id=psram,mem-path=...`) as its key=value items; a comma in a value is
+    written ",,"."""
+    items, cur, i = [], [], 0
+    while i < len(arg):
+        if arg.startswith(",,", i):
+            cur.append(",")
+            i += 2
+            continue
+        if arg[i] == ",":
+            items.append("".join(cur))
+            cur = []
+        else:
+            cur.append(arg[i])
+        i += 1
+    return items + ["".join(cur)]
+
+
+def _mem_paths(args):
+    """The files QEMU's arguments map as guest memory: `-mem-path FILE`, and mem-path in an option list
+    (`-object memory-backend-file,...,mem-path=FILE`) or in -object's JSON form."""
+    out = []
+    for i, a in enumerate(args):
+        if a in ("-mem-path", "--mem-path"):
+            out += args[i + 1:i + 2]
+        elif a.startswith("{"):
+            with contextlib.suppress(ValueError):
+                v = json.loads(a)
+                if isinstance(v, dict) and "mem-path" in v:
+                    out.append(str(v["mem-path"]))
+        else:
+            out += [v for k, eq, v in (item.partition("=") for item in _options(a)) if eq and k == "mem-path"]
+    return out
 
 
 def _cwd(pid):
@@ -254,9 +327,11 @@ def _cwd(pid):
 
 def _strays(flash):
     """{pid: command line} of the QEMU processes that use this flash file, whoever started them. A QEMU's file is the
-    mem-path of its memory backend, compared by file identity (st_dev, st_ino), so a symbolic link, a hard link or
-    another spelling of the path is the same file; a relative path is taken from the process's working directory.
-    Raises GateError for a QEMU whose file cannot be told: it might be this one."""
+    mem-path of its memory backend, read from its arguments as they were passed (ps joins them with spaces, which cuts
+    a path with a space in it), compared by file identity (st_dev, st_ino), so a symbolic link, a hard link or another
+    spelling of the path is the same file; a relative path is taken from the process's working directory.
+    Raises GateError for a QEMU whose file cannot be told (its arguments unreadable, a mem-path that cannot be
+    stat'ed): it might be this one."""
     want = os.stat(flash)
     out = subprocess.run(["ps", "-ww", "-A", "-o", "pid=,command="], capture_output=True, text=True).stdout
     found = {}
@@ -264,8 +339,8 @@ def _strays(flash):
         pid, _, cmd = ln.strip().partition(" ")
         if "qemu" not in cmd:
             continue
-        for path in MEM_PATH.findall(cmd):
-            path = path.replace(",,", ",")  # QEMU's escape for a comma in an option value
+        args = _argv(int(pid))
+        for path in _mem_paths(args or []):
             if not os.path.isabs(path):
                 cwd = _cwd(pid)
                 if cwd is None:
@@ -273,8 +348,11 @@ def _strays(flash):
                 path = os.path.join(cwd, path)
             try:
                 st = os.stat(path)
-            except OSError:
-                continue  # not a file now, so not this one
+            except OSError as e:
+                if not board.pid_alive(int(pid)):
+                    break  # it ended: it uses no file now
+                raise GateError(f"QEMU {pid} uses mem-path {path}, which the bench cannot stat ({e.strerror}): it "
+                                "might be the flash file") from None
             if (st.st_dev, st.st_ino) == (want.st_dev, want.st_ino):
                 found[int(pid)] = cmd
     return found
@@ -825,10 +903,15 @@ def probe():
         others = sorted(set(_strays(fl)) - {info and int(info["pid"])})
     except GateError as e:
         others = [str(e)]
+    on_flash = False
+    if info:  # board.json's flash file is RB1_FLASH, by file identity
+        with contextlib.suppress(OSError, KeyError, TypeError):
+            on_flash = os.path.samefile(info["flash"], fl)
     facts = {"flash": str(fl), "flash_sha256": sha256_file(fl), "calibration_sha256": calibration(fl),
              "primary": board.slot_state(fl, board.PRIMARY_OFF), "secondary": board.slot_state(fl, board.SECONDARY_OFF),
              "primary_image": running_image(fl), "qemu_running": bool(info) or bool(others),
-             "bench_qemu": info and int(info["pid"]), "other_qemu": others}
+             "bench_qemu": info and int(info["pid"]), "bench_qemu_flash": info and info.get("flash"),
+             "bench_qemu_on_flash": on_flash, "other_qemu": others}
     if info:
         try:
             b = attach(info)
@@ -844,9 +927,13 @@ def probe():
 
 def reconciled(facts):
     """The state a reconcile records from the facts: off when no QEMU runs on the flash file; known when only the
-    bench's runs and its link answers. Anything else is not a state the bench can name (GateError)."""
+    bench's runs, board.json gives RB1_FLASH as its flash file, and its link answers. Anything else is not a state the
+    bench can name (GateError)."""
     if not facts["qemu_running"]:
         return "off"
+    if facts["bench_qemu"] and not facts.get("bench_qemu_on_flash"):
+        raise GateError(f"the bench's QEMU (board.json) runs on {facts.get('bench_qemu_flash')}, not on the flash file "
+                        f"{facts['flash']} (RB1_FLASH): stop it, then reconcile again")
     if facts["bench_qemu"] and not facts["other_qemu"] and isinstance(facts.get("link"), dict):
         return "known"
     if facts["other_qemu"]:
