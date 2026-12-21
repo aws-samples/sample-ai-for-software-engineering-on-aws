@@ -1,0 +1,90 @@
+Archive member included to satisfy reference by file (symbol)
+
+app/libapp.a(main.c.obj)      (--whole-archive)
+/opt/zephyr-sdk/gnu/arm-zephyr-eabi/bin/../lib/gcc/arm-zephyr-eabi/14.3.0/thumb/v7-m/nofp/space/libgcc.a(_aeabi_ldivmod.o)
+                              zephyr/libzephyr.a(timeutil.c.obj) (__aeabi_ldivmod)
+
+Discarded input sections
+
+ .text          0x00000000       0xa0 /opt/zephyr-sdk/gnu/arm-zephyr-eabi/bin/../lib/gcc/arm-zephyr-eabi/14.3.0/thumb/v7-m/nofp/space/libgcc.a(_aeabi_ldivmod.o)
+
+Linker script and memory map
+
+.rel.plt        0x00000000        0x0
+ .rel.iplt      0x00000000        0x0 zephyr/CMakeFiles/zephyr_final.dir/isr_tables.c.obj
+rom_start       0x00000000       0xc0
+                0x00000000                        __rom_start_address = .
+ .gnu.linkonce.irq_vector_table
+                0x00000040       0x80 zephyr/CMakeFiles/zephyr_final.dir/isr_tables.c.obj
+text            0x000000c0     0x521c
+                0x000000c0                        __text_region_start = .
+ .text.main     0x000000d4       0x80 app/libapp.a(main.c.obj)
+ .text.vli_mmod_fast_secp256r1
+                0x000012c0      0x184 zephyr/libzephyr.a(ecc.c.obj)
+ .text.uECC_secp256r1
+                0x00001444        0x8 zephyr/libzephyr.a(ecc.c.obj)
+ .text.compress
+                0x0000144c      0x1d8 zephyr/libzephyr.a(sha256.c.obj)
+ .text.tc_sha256_init
+                0x00001624       0x58 zephyr/libzephyr.a(sha256.c.obj)
+ .text.boot_write_magic
+                0x00002254       0x44 modules/mcuboot/libmcuboot_util.a(bootutil_public.c.obj)
+ .text.boot_read_swap_state
+                0x00002298       0xac modules/mcuboot/libmcuboot_util.a(bootutil_public.c.obj)
+ .text.z_sys_init_run_level
+                0x00002478       0x30 zephyr/kernel/libkernel.a(init.c.obj)
+ .text.bg_thread_main
+                0x000024a8       0xc8 zephyr/kernel/libkernel.a(init.c.obj)
+ .text._OffsetAbsSyms
+                0x000030e0        0x2 zephyr/CMakeFiles/offsets.dir/./arch/arm/core/offsets/offsets.c.obj
+ .text._ConfigAbsSyms
+                0x00003146        0x2 zephyr/libzephyr.a(configs.c.obj)
+ .text.mbedtls_asn1_get_len
+                0x00003aa6       0x98 zephyr/libzephyr.a(asn1parse.c.obj)
+ .text.mbedtls_asn1_get_tag
+                0x00003b3e       0x28 zephyr/libzephyr.a(asn1parse.c.obj)
+ .text.bits2int
+                0x00004458       0x90 zephyr/libzephyr.a(ecc_dsa.c.obj)
+ .text.uECC_verify
+                0x000044e8      0x2d0 zephyr/libzephyr.a(ecc_dsa.c.obj)
+ .text._set     0x000048ac        0x4 zephyr/libzephyr.a(utils.c.obj)
+ .text.memcpy   0x0000525c       0x1c /opt/zephyr-sdk/gnu/arm-zephyr-eabi/bin/../lib/gcc/arm-zephyr-eabi/14.3.0/../../../../arm-zephyr-eabi/lib/thumb/v7-m/nofp/space/libc.a(memcpy.c.o)
+sw_isr_table    0x00005488      0x100
+                0x00005488                        . = ALIGN (0x4)
+ .gnu.linkonce.sw_isr_table
+                0x00005488      0x100 zephyr/CMakeFiles/zephyr_final.dir/isr_tables.c.obj
+log_const_area  0x00005634        0x8
+                0x00005634                        _log_const_list_start = .
+ ._log_const.static.log_const_mcuboot_
+                0x00005634        0x8 app/libapp.a(main.c.obj)
+rodata          0x0000563c     0x3e7c
+ .rodata.ecdsa_pub_key_len
+                0x00005650        0x4 app/libapp.a(autogen-pubkey.c.obj)
+ .rodata.curve_secp256r1
+                0x000056ac       0xb0 zephyr/libzephyr.a(ecc.c.obj)
+ .rodata.k256   0x0000575c      0x100 zephyr/libzephyr.a(sha256.c.obj)
+ .rodata.CSWTCH.1989
+                0x00005990        0xc modules/mcuboot/libmcuboot_util.a(bootutil_public.c.obj)
+ .rodata.all_slots.0
+                0x0000599c        0x8 modules/mcuboot/libmcuboot_util.a(bootutil_public.c.obj)
+ .rodata.levels.0
+                0x000059a4       0x18 zephyr/kernel/libkernel.a(init.c.obj)
+ .rodata.main.str1.1
+                0x000059ea     0x2df7 app/libapp.a(main.c.obj)
+ .rodata.str1.1
+                0x000087e1        0x8 app/libapp.a(main.c.obj)
+ .rodata.ecdsa_pub_key
+                0x000087e1       0x5b app/libapp.a(autogen-pubkey.c.obj)
+ .rodata.z_cstart.str1.1
+                0x000094b7        0x5 zephyr/kernel/libkernel.a(init.c.obj)
+bss             0x200000c8     0x162a
+                0x200000c8                        . = ALIGN (0x4)
+ .bss.z_idle_threads
+                0x200000d8       0x80 zephyr/kernel/libkernel.a(init.c.obj)
+ .bss.z_main_thread
+                0x20000158       0x80 zephyr/kernel/libkernel.a(init.c.obj)
+noinit          0x200016f8     0x3900
+ .noinit.WEST_TOPDIR/zephyr/kernel/init.c.2
+                0x200016f8     0x1000 zephyr/kernel/libkernel.a(init.c.obj)
+ .noinit.WEST_TOPDIR/zephyr/kernel/init.c.1
+                0x200026f8      0x100 zephyr/kernel/libkernel.a(init.c.obj)
