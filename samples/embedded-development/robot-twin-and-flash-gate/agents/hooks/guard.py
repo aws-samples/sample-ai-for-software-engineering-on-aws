@@ -6,7 +6,7 @@
 Defence in depth, not the boundary (scenario README, "Around the servers"): the MCP servers are the only path meant to
 work, and a real team's build server holds no target key, no Docker access and no push credentials. This hook makes
 the other paths fail too, as far as a check on the command text can. Command patterns are easy to get around, for
-example by writing a script and running it; `../probe/` measures which variants it stops on each Kiro version.
+example by writing a script and running it; `GETS_THROUGH` in test_guard.py records the ones known to get through.
 
 Kiro passes the call as JSON on stdin (`tool_name`, `tool_input`); exit status 2 refuses it and stderr goes to the
 agent, 0 lets it run. Refused:
@@ -18,6 +18,10 @@ agent, 0 lets it run. Refused:
 - shell commands and file writes that touch the bench state (`$RB1_BENCH_STATE`, default `~/.rb1-bench`), the bench's
   files (`~/workplace/robot-bench`: the test key, the flash file, the bootloader), the scenario's answer keys
   (`rehearsal/`) or the results of the Kiro Crew app's runs (`~/workplace/rb1-team/runs/<run>/results/`);
+- file writes under this scenario folder's `checks/` (the freeze record `frozen.json` and `limits.json` included),
+  `knowledge/` and `twin/`, which nobody in a run changes (D3), and shell commands that name those folders of the
+  scenario folder or the files `frozen.json` and `limits.json` anywhere. The knowledge copy the roles read
+  (`~/workplace/rb1/`) and a run's own worktree are not under them;
 - `git push` (also `send-pack`, `http-push`, `hub push`) and history rewrites: `rebase`, `reset --hard`,
   `filter-branch`, `filter-repo`, `update-ref`, `commit --amend`, `branch -D/-f`, `checkout -B`, `switch -C`,
   `tag -f/-d`, `reflog expire`, `gc --prune`, and aliases, hooks or remote URLs set with `git config` or `git -c`;
@@ -58,6 +62,12 @@ MAX_DEPTH, MAX_COMMAND, MAX_SUBSTITUTIONS = 8, 64 * 1024, 64
 
 def home():
     return os.path.expanduser("~")
+
+
+# this scenario folder: the hook runs in place from <scenario>/agents/hooks/ (agents/kiro-crew/make_templates.py)
+SCENARIO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+FROZEN = ("checks", "knowledge", "twin")  # D3: nobody in a run changes them; the checks and the freeze read them
+FROZEN_NAMES = re.compile(r"(^|[^\w.-])(frozen|limits)\.json\b")
 
 
 def protected_paths():
@@ -221,6 +231,9 @@ def mentions_protected(text, states, runs):
             return "the bench state or the bench's files"
     if re.search(r"(^|[\s/'\"=])rehearsal(/|$|[\s'\"])", norm):
         return "the scenario's answer keys (rehearsal/)"
+    for d in FROZEN:
+        if re.search(re.escape(os.path.join(SCENARIO, d)) + r"(/|$|[\s'\"])", norm):
+            return f"the scenario's {d}/, which nobody in a run changes (D3)"
     if re.search(re.escape(runs) + r"/[^/\s]+/results", norm) or re.search(r"rb1-team/runs/[^/\s]+/results",
                                                                              norm):
         return "the check results of a run"
@@ -271,6 +284,9 @@ def judge_command(command, states, runs, depth=0):
     why = mentions_protected(command, states, runs)
     if why:
         return why
+    if FROZEN_NAMES.search(command):
+        return "the freeze record or the checks' limits (checks/frozen.json, checks/limits.json): the app writes the " \
+               "record when a person approves the freeze on the board"
     # Command substitutions run, also inside double quotes but not inside single quotes; each is judged on its own.
     inner = substitutions(command)
     if len(inner) > MAX_SUBSTITUTIONS:
