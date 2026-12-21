@@ -90,7 +90,7 @@
     "source": "[VP §4] with the IMU's noise and bias of each of the seeds 1 to 5"
   },
   "fidelity_dataset_manifest_sha256": {
-    "value": "f59ae5de612cabc8f348d0e0eac18e2484c89286032cb9b67e26b5346ff2ab14",
-    "source": "[VP §7] The SHA-256 of manifest.json is f59ae5de612cabc8f348d0e0eac18e2484c89286032cb9b67e26b5346ff2ab14."
+    "value": "5106c584973bad36604c6711f319454129a444af1370cda7f0bc6db4bcab2b1b",
+    "source": "[VP §7] The SHA-256 of manifest.json is 5106c584973bad36604c6711f319454129a444af1370cda7f0bc6db4bcab2b1b."
   }
 }
