@@ -5,6 +5,7 @@
 Every parameter here comes from a fact entry (../../knowledge/facts/, read at run time, never copied) or the model,
 or is marked as a design choice. The twin judges by these physical quantities, not by the firmware's estimates.
 """
+import collections
 import math
 import pathlib
 
@@ -36,8 +37,8 @@ class Imu:
     choice: no extra filter in the IMU). That is 0.007 * sqrt(500) = 0.157 deg/s (2.6 LSB) for the gyroscope and
     150e-6 * sqrt(500) = 3.35e-3 g (13.7 LSB) for the accelerometer. Bias: each seed draws the gyroscope's power-on
     bias per axis uniformly within +-bias_dps of IMU-GYRO; IMU-ACCEL gives no bias, so the accelerometer has none.
-    Samples are independent from one 5 ms read to the next. Left out: IMU latency (the reference model of build
-    plan item 3 has it, the twin does not)."""
+    Samples are independent from one 5 ms read to the next. The IMU's latency (IMU-LATENCY) is in the true signals
+    it is given: Plant.imu_true() returns the motion of two samples before."""
 
     def __init__(self, facts, rng):
         gy, ac = facts["IMU-GYRO"], facts["IMU-ACCEL"]
@@ -85,6 +86,13 @@ class Plant:
         self.push_site = self.m.site("push").id
         self.accel_adr = self.m.sensor_adr[self.m.sensor("accel").id]
         self.gyro_adr = self.m.sensor_adr[self.m.sensor("gyro").id]
+        # IMU-LATENCY, in samples at IMU-RATE, from the model (model/rb1.xml). The physics step is the IMU's sample
+        # period, so the IMU's true signal of each step is kept and imu_true() returns the one imu_delay steps back.
+        if not math.isclose(self.m.opt.timestep * facts["IMU-RATE"]["hz"], 1.0):
+            raise ValueError("the physics step must be the IMU's sample period (IMU-RATE)")
+        self.imu_delay = int(self.m.numeric("imu_latency_samples").data[0])
+        self.imu_latency_s = self.imu_delay * self.m.opt.timestep
+        self._imu_past = collections.deque(maxlen=max(self.imu_delay, 1))
         self.hold_eq = self.m.equality("hold_axle").id
         self.torque = [0.0, 0.0]
 
@@ -107,6 +115,9 @@ class Plant:
             self.d.eq_active[self.hold_eq] = 1
             self.m.eq_data[self.hold_eq, 3:6] = self.d.xpos[self.body]
         mujoco.mj_forward(self.m, self.d)
+        # Held still in this pose until now, so the IMU's last samples are of this pose at rest.
+        self._imu_past.clear()
+        self._imu_past.extend([self._imu_now()] * self.imu_delay)
 
     # --- Physical quantities, from the state after the last call to step() or set_pose() ---
     def tilt_deg(self):
@@ -130,10 +141,17 @@ class Plant:
             out.append(float(v6[3:5] @ heading))
         return out
 
-    def imu_true(self):
-        """Specific force (m/s^2) and rate (rad/s) at the IMU, in its axes."""
+    def _imu_now(self):
         s = self.d.sensordata
         return s[self.accel_adr:self.accel_adr + 3].copy(), s[self.gyro_adr:self.gyro_adr + 3].copy()
+
+    def imu_true(self):
+        """Specific force (m/s^2) and rate (rad/s) at the IMU, in its axes, as the IMU outputs them now: the motion
+        imu_delay physics steps (IMU-LATENCY) before the current state."""
+        if not self.imu_delay:
+            return self._imu_now()
+        a, w = self._imu_past[-self.imu_delay]
+        return a.copy(), w.copy()
 
     def encoders(self):
         """Cumulative counts, left and right: the wheel's angle relative to the body, ENCODER-RES per turn."""
@@ -165,9 +183,11 @@ class Plant:
     def step(self, duty, motors_on, battery_v, force_x=0.0):
         """One 5 ms loop cycle: the duty held for the whole cycle, the torque updated every physics step with the
         wheel's speed (its back-EMF), and a horizontal force force_x (N, +x forward) at the push point. Returns
-        the mean motor torque per wheel over the cycle. Afterwards the state, the sensors included, is the one at
-        the end of the cycle, evaluated with this cycle's force still acting: the accelerometer sampled at the end
-        of a cycle of the push reads the push, as a real IMU does (tests/test_model.py, ImuSeesThePush)."""
+        the mean motor torque per wheel over the cycle. Afterwards the state is the one at the end of the cycle,
+        evaluated with this cycle's force still acting. The IMU's sample of each physics step is the state at that
+        step's start with that step's force and torque (MuJoCo's sensors of mj_step2, before it integrates), so
+        imu_true() at the end of a cycle of the push, the motion IMU-LATENCY earlier, reads the push, as a real IMU
+        does (tests/test_model.py, ImuSeesThePush, ImuLatency)."""
         d, m = self.d, self.m
         sums = [0.0, 0.0]
         for _ in range(self.substeps):
@@ -182,6 +202,7 @@ class Plant:
                 d.xfrc_applied[self.body, :3] = f
                 d.xfrc_applied[self.body, 3:] = np.cross(d.site_xpos[self.push_site] - d.xipos[self.body], f)
             mujoco.mj_step2(m, d)
+            self._imu_past.append(self._imu_now())
         mujoco.mj_forward(m, d)
         d.xfrc_applied[self.body] = 0.0
         self.torque = [s / self.substeps for s in sums]

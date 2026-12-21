@@ -84,9 +84,9 @@ forward. The body has a free joint with its origin on the axle; each wheel has a
 | Wheel inertia | 8.0e-5 kg·m² about the axle, a uniform disc | design assumption, the same as the firmware's `FF_TORQUE_GAIN` |
 | Wheel hinge friction | 0.0100 N·m on each hinge (MuJoCo `frictionloss`) | identified from the stand characterisation (below) |
 | Motor driver deadband | 4 % of duty | PWM (dead time and frequency), derived below |
-| IMU | 0.050 m above the axle on the body's z axis | IMU-MOUNT |
+| IMU | 0.050 m above the axle on the body's z axis; output 2 ms late (two samples) | IMU-MOUNT; IMU-LATENCY |
 | Push point | 0.060 m above the centre of mass, along the body's z axis | PUSH-POINT |
-| Body shell (for a fall) | a box to 0.200 m above the floor | BODY-HEIGHT; the box's size is a design choice |
+| Body shell (for a fall) | a box 0.060 m deep from 0.030 m below the axle to 0.200 m above the floor; its lower edge touches the floor at 25.5° either way | BODY-DEPTH, BODY-BOTTOM, BODY-HEIGHT; the width is a design choice |
 | Physics step | 1 ms, 5 per loop cycle; `implicitfast` integrator | design choice; LOOP-PERIOD |
 | Contact | friction 1.5, condim 3, time constant 5 ms, critically damped | design choice (see below) |
 
@@ -147,13 +147,21 @@ noise of density n seen through the Nyquist band, the standard deviation per sam
 0.007 · √500 = 0.157 °/s (2.6 LSB) for the gyroscope (IMU-GYRO) and 150 µg · √500 = 3.35 mg (13.7 LSB) for the
 accelerometer (IMU-ACCEL). Each 5 ms read takes an independent sample. Each seed draws the gyroscope's power-on bias
 per axis uniformly within ±0.5 °/s; IMU-ACCEL gives no bias, so the accelerometer has none. While a push acts the
-accelerometer reads it: the state at the end of a cycle is evaluated with that cycle's force still applied
-(`tests/test_model.py`, `ImuSeesThePush`, against the rigid-body specific force). Before the fix round after item 3B
-it was evaluated with the force cleared, so the IMU never saw a push.
+accelerometer reads it: the IMU's sample of each physics step is MuJoCo's sensor reading at that step's start with that
+step's force applied (`tests/test_model.py`, `ImuSeesThePush`, against the rigid-body specific force). Before the fix
+round after item 3B it was evaluated with the force cleared, so the IMU never saw a push.
 
-**Known omissions:** IMU latency (no fact entry gives one, so the twin reads the latest sample with no delay; item
-3B's reference model has a latency, so it is one source of the twin's measured error), wheel slip, speed-dependent
-bearing friction, gear backlash, motor inductance and battery sag under load.
+**IMU latency** (IMU-LATENCY, RB1-NOTES rev 1.1 §2.3): each output sample is the motion 2 ms before it is available,
+two samples at 1000 Hz. The physics step is the IMU's sample period, so `Plant` keeps the true signal of each step and
+the IMU outputs the one two steps back (`<numeric name="imu_latency_samples">` in the model, checked against the fact
+entry). On the stand and in the hand, which are kinematic, the IMU reads the prescribed motion 2 ms earlier; at the
+release the robot has been held still, so its last samples are of the release pose at rest.
+`tests/test_model.py` (`ImuLatency`) checks the model's value against IMU-LATENCY and IMU-RATE, and the IMU's output
+after each cycle against MuJoCo's own signal of the step two samples before. Revision 1.0 of the notes gave no latency,
+so before this the twin read the latest sample with no delay.
+
+**Known omissions:** wheel slip, speed-dependent bearing friction, gear backlash, motor inductance and battery sag
+under load.
 
 ### Limit cycle
 
@@ -190,14 +198,15 @@ Each test:
 2. **Stood up and held:** a smooth turn about the axle over 0.5 s to the balance angle plus the seed's initial tilt,
    then held still until the firmware's mode is BALANCING (at most 2 s, else the test fails). Steps 1 and 2 are
    kinematic: the IMU reads what a body turning about a fixed axle reads (f_x = h·θ̈ − g·sin θ, f_z = g·cos θ − h·θ̇²,
-   rate θ̇), plus its noise and bias; the encoders read 0.
+   rate θ̇) 2 ms before (IMU-LATENCY), plus its noise and bias; the encoders read 0.
 3. **Released** at rest in that pose, wheels on the floor. 1.0 s of balancing, then the push: a constant horizontal
    force for 50 ms at the push point (PUSH-POINT), impulse = fraction × rated impulse. "From the front" pushes the
-   robot backwards (−x), "from the back" forwards. Then `observe_s` (4.0 s) after the end of the push.
+   robot backwards (−x), so the tilt first goes negative, and "from the back" forwards (+x), as PUSH-POINT and
+   RB1-NOTES rev 1.1 §6.5 define them. Then `observe_s` (4.0 s) after the end of the push.
 
-Each `rb1_fil_step()` is one 5 ms cycle: the IMU and the encoders are sampled from the state at its start, the firmware
-steps, and its duty drives the motors for the next five physics steps. One process holds one firmware instance; the
-tests and the sweep run other candidates in processes of their own.
+Each `rb1_fil_step()` is one 5 ms cycle: the encoders are sampled from the state at its start and the IMU gives its
+output then (the motion 2 ms earlier), the firmware steps, and its duty drives the motors for the next five physics
+steps. One process holds one firmware instance; the tests and the sweep run other candidates in processes of their own.
 
 **Seeds.** A seed draws, in this order from NumPy's `default_rng(seed)`: the gyroscope's bias on three axes, the
 initial tilt (uniform within ±0.5°, `initial_tilt_deg`), the battery voltage (uniform 6.6–8.4 V, BATTERY-VOLTAGE),
