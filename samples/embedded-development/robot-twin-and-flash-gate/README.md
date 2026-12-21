@@ -417,6 +417,10 @@ names, code, data or identifying details; no credentials or account identifiers;
 | `twin/` | MuJoCo model, firmware-in-the-loop harness, the recorded pushes (LeRobot format), the simple simulator and the rewritten controller |
 | `bench/` | Emulated board setup, simulated robot state, operator console, flash gate |
 | `app/` | This scenario's Kiro Crew app: orchestrator, board and scorecard |
+| `docs/` | Design notes, among them the Kiro Crew app's (`kiro-crew-app.md`) |
+| `agents/` | The robot roles' Kiro Crew agent templates and the bypass hook |
+| `scripts/` | What `setup.sh` and `cleanup.sh` run, with their tests |
+| `vendor/` | The four AI-DLC experts the roles use, copied from AI-DLC Workflows with its licence |
 | `setup.sh`, `cleanup.sh` | Build the containers and the emulated board and install the Kiro Crew app; remove what setup recorded |
 | `cloud/` | The optional AWS profile |
 | `evidence/` | Evidence page generator |

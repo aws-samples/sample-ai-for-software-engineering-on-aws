@@ -8,16 +8,26 @@
 
 Abbreviations: **IV-Dn** is decision Dn of the in-vehicle notes; **IV app** is the in-vehicle app in
 [`../../in-vehicle-dev-server/app/`](../../in-vehicle-dev-server/app/README.md). Pull requests are those of
-aws-samples/sample-ai-for-software-engineering-on-aws; the ones not merged on 2026-12-14 were read at these heads:
-[#72](https://github.com/aws-samples/sample-ai-for-software-engineering-on-aws/pull/72) `083c422` (checks),
+aws-samples/sample-ai-for-software-engineering-on-aws. On main at `57d49e3` (2026-12-21):
+[#72](https://github.com/aws-samples/sample-ai-for-software-engineering-on-aws/pull/72) (checks, `aed0891`),
+[#75](https://github.com/aws-samples/sample-ai-for-software-engineering-on-aws/pull/75) (emulated board, item 4A),
+[#76](https://github.com/aws-samples/sample-ai-for-software-engineering-on-aws/pull/76) (robot state, console and
+flash gate, item 4B, `9edc42e`),
+[#78](https://github.com/aws-samples/sample-ai-for-software-engineering-on-aws/pull/78) (this scenario gets its own
+app), [#79](https://github.com/aws-samples/sample-ai-for-software-engineering-on-aws/pull/79) (RB1-NOTES rev 1.1,
+`3d25bc0`) and [#80](https://github.com/aws-samples/sample-ai-for-software-engineering-on-aws/pull/80) (candidates and
+the proposed drive criteria). Still open on that day, and read at these heads:
 [#74](https://github.com/aws-samples/sample-ai-for-software-engineering-on-aws/pull/74) `ef6209e` (twin, item 3A),
-[#75](https://github.com/aws-samples/sample-ai-for-software-engineering-on-aws/pull/75) `65175df` (emulated board,
-item 4A), [#76](https://github.com/aws-samples/sample-ai-for-software-engineering-on-aws/pull/76) `49c1355` (robot
-state, console and flash gate, item 4B, stacked on #75),
-[#78](https://github.com/aws-samples/sample-ai-for-software-engineering-on-aws/pull/78) `2ade1ab` (this scenario gets
-its own app) and [#80](https://github.com/aws-samples/sample-ai-for-software-engineering-on-aws/pull/80) `61d777f`
-(candidates and the proposed drive criteria). Item 3B (the verification plan, the recorded pushes,
-`checks/fidelity.sh` and `checks/twin.sh`) has no pull request yet. Anything these notes take from an open pull
+[#81](https://github.com/aws-samples/sample-ai-for-software-engineering-on-aws/pull/81) `9b95173` (the `build`,
+`twin` and `robot` servers, item 6),
+[#86](https://github.com/aws-samples/sample-ai-for-software-engineering-on-aws/pull/86) `6b22bbc` (RB1-NOTES rev 1.2:
+the drive envelope, AC-8 and AC-9) and
+[#87](https://github.com/aws-samples/sample-ai-for-software-engineering-on-aws/pull/87) `4ed79d1` (item 5: checks for
+seeded difficulties 2 and 4). Item 3B (the verification plan, the recorded pushes, and
+what `checks/fidelity.sh` and `checks/twin.sh` judge) has no pull request yet. #72 has both checks
+(`checks/lib/check_fidelity.py`, `checks/lib/check_twin.py`), as placeholders that always answer BLOCKED: "no twin in
+this release" without `twin/`, "the twin exists but this check does not read it yet" with it
+(`checks/lib/check_twin_pending.py`). Item 3B is to make them judge. Anything these notes take from an open pull
 request can still change with it.
 
 ## Decisions
@@ -34,7 +44,7 @@ Layout adds `app/`, `setup.sh` and `cleanup.sh` to this scenario's folder.
 **Decision.** This scenario's app lives in `robot-twin-and-flash-gate/app/` and is installed and removed by this
 scenario's own `setup.sh` and `cleanup.sh`. The IV app keeps every file as it is; nothing in these notes asks for a
 change in `in-vehicle-dev-server/`. Both apps can be installed in one Kiro Crew on one machine at the same time, so
-nothing they create may share a name or a path:
+nothing they create may share a name or a path, except the chat folder:
 
 | What | IV app (as built, read on `9be9503`) | Robot app (decided here) |
 | --- | --- | --- |
@@ -44,6 +54,7 @@ nothing they create may share a name or a path:
 | Run repositories and results | `~/workplace/vstatd-team/runs/<run>/` (IV-D12) | `~/workplace/rb1-team/runs/<run>/` |
 | Knowledge copy, knowledge source | `~/workplace/vstatd/`, source `vstatd` | `~/workplace/rb1/`, source `rb1` |
 | Agent templates in `~/.kiro/agents/` | `embedded-developer-agent`, `embedded-architect-agent`, `embedded-quality-agent`, `embedded-architecture-reviewer-agent` (IV-D6) | `robot-developer-agent`, `robot-architect-agent`, `robot-quality-agent`, `robot-architecture-reviewer-agent` |
+| Role chats in the Kiro Crew sidebar | Folder 「AI-DLC 团队」, one subfolder per run (`sessions.py` `ROOT_FOLDER`) | The same folder 「AI-DLC 团队」, shared: `sessions.py` is copied as is (D2), and each run's subfolder is named after that run, so the two apps' chats sit side by side and no run's subfolder is the other app's |
 | Install record | `in-vehicle-dev-server/.install-state.json` (`scripts/state.py`, `$VSTATD_INSTALL_STATE`) | `robot-twin-and-flash-gate/.install-state.json` (`$RB1_INSTALL_STATE`) |
 | Environment variables of the app and scripts | `VSTATD_SAMPLE`, `VSTATD_INSTALL_STATE`, `VSTATD_KIROCREW_BIN` | `RB1_SAMPLE`, `RB1_INSTALL_STATE`, `RB1_KIROCREW_BIN` |
 | Bench state | `~/.cc1-bench` (`$CC1_BENCH_STATE`) | `~/.rb1-bench` (`$RB1_BENCH_STATE`, #76 "State") |
@@ -51,9 +62,10 @@ nothing they create may share a name or a path:
 | Container images | `vstatd-build:arm64` / `:amd64`, the `cc1-bench` runner | `rb1-twin` (#74 "Run"), `rb1-board` (#76 "Tests"), the build image of `reference-project/tools/Dockerfile` (name *TBD*) |
 | Network ports | None of the app's own: the backend runs inside the Kiro Crew gateway process (`backend/team/gateway.py`). The bench target is reached over SSH on port 2222 from inside the bench container (`bench/cc1.sh`) | None of the app's own, the same way. The emulated board is reached through QEMU's sockets in a folder named in `board.json` (#76 "State"); no TCP port is opened |
 
-Why: the two install side by side only if every name above differs. Kiro Crew refuses a member named like a template
-and keeps templates in one folder (IV-D6), so the template names have to differ too; and the IV templates carry the
-`vstatd` knowledge source in their prompt (`agents/kiro-crew/make_templates.py`), so the robot roles cannot reuse
+Why: the two install side by side only if every name above differs, except the chat folder, which both share on purpose
+and which only a person can delete (the IV `cleanup.sh` leaves it and says so). Kiro Crew refuses a member named like a
+template and keeps templates in one folder (IV-D6), so the template names have to differ too; and the IV templates carry
+the `vstatd` knowledge source in their prompt (`agents/kiro-crew/make_templates.py`), so the robot roles cannot reuse
 them.
 
 Out of scope for the first version: the main computer's software path (the requirement's "Out of scope" names it; the
@@ -135,8 +147,9 @@ the same way) as is where a file has none of them, the rest changed; `ui/src/i18
 go with their module: an as-is module's IV tests are copied as is. Outside the app the robot scenario needs its own
 `agents/kiro-crew/make_templates.py` (D1's templates, knowledge source `rb1`), its own bypass hook (the IV
 `agents/hooks/guard.py` refuses the IV bench's paths; the robot copy refuses `~/.rb1-bench`, the flash file,
-`bench/console.py`, QEMU and `~/workplace/rb1-team/runs/<run>/results/`, D8) and its own copy of the four AI-DLC
-experts in `vendor/aidlc-workflows/` (IV-D12).
+`bench/console.py`, QEMU, `~/workplace/rb1-team/runs/<run>/results/`, and any write under the scenario folder's
+`checks/` (`frozen.json` and `limits.json` included), `knowledge/`, `twin/` and
+`rehearsal/`, D3, D8) and its own copy of the four AI-DLC experts in `vendor/aidlc-workflows/` (IV-D12).
 
 **The comparison test.** `app/tests/test_same_as_in_vehicle.py` in this scenario, after #72's test:
 
@@ -182,18 +195,18 @@ on the board (D4, D5).
 
 | Role | AI-DLC expert | Phase | Gate after it | Writes | IV counterpart (IV-D6) |
 | --- | --- | --- | --- | --- | --- |
-| Analyst | `aidlc-architect-agent` (*TBD*, open question 9) | Ideation, Inception | 需求冻结 (D5) | `docs/aidlc/change-review.md`: the hazards the change touches (`knowledge/hazard-log.md`), each acceptance criterion with its fact entry, and any mismatch it finds in the frozen requirement (for example two meanings of "fall"). It may propose the freeze or a change to the requirement; it cannot approve either, and cannot write `checks/frozen.json` | Triage (it also reads first and proposes for a gate) |
+| Analyst | `aidlc-architect-agent` (*TBD*, open question 9) | Ideation, Inception | 需求冻结 (D5) | `docs/aidlc/change-review.md`: the hazards the change touches (`knowledge/hazard-log.md`), each acceptance criterion with its fact entry, the values still to be set, and any mismatch it finds between the requirement, the push tests, the facts and the firmware. It may propose the freeze or a change to the requirement; it cannot approve either, and cannot write `checks/frozen.json` | Triage (it also reads first and proposes for a gate) |
 | Designer | `aidlc-architect-agent` | Inception | 开工 (D5) | `docs/aidlc/design.md` (the guard change) and the work split by source file, as in IV-D7 | Architect |
 | Tester | `aidlc-quality-agent` | Construction | — | A unit test for each changed function of the guard and the controller, against HAL fakes (TR §4.4), before the developer starts; each must fail on the base commit | Tester |
 | Developer | `aidlc-developer-agent` | Construction | — | The firmware change: the candidate under `src/` that the split gives it, `src/limits.h` included (each value citing its fact, TR §1.6) | Developer: fixes and Developer: refactor, in one role |
-| Reviewer | `aidlc-architecture-reviewer-agent` | Construction | — | Nothing (read-only): looks hardest at the guard's limits and whether a design passes by capping recovery | Reviewer |
+| Reviewer | `aidlc-architecture-reviewer-agent` | Construction | — | Nothing (read-only): the change against the requirement, the design and the team rules, each finding with its source | Reviewer |
 | Modeller (model-based profile only) | `aidlc-developer-agent` | Construction | — | Only under `model/` (scenario page, "Optional: a control law designed in Simulink"); the generated code is never edited by hand | — |
 
 Who may change what, in a run:
 
 | What | Who | Source |
 | --- | --- | --- |
-| `knowledge/requirement.md`, `knowledge/tests/push-tests.yaml`, `knowledge/facts/*.yaml` | Nobody in a run. A person changes them in the scenario folder, and the change is frozen again at the 需求冻结 gate of a new run (D4) | TR §4.2; #72 "The freeze record" |
+| The frozen files: `frozen_files` of `checks/limits.json` under `knowledge/` (today `requirement.md`, `tests/push-tests.yaml`, `facts/parameters.yaml`, `facts/rules.yaml`) | Nobody in a run. A person changes them in the scenario folder, and the change is frozen again at the 需求冻结 gate of a new run (D4) | TR §4.2; #72 "The freeze record" |
 | `checks/frozen.json` | The app only, when the person operating the app approves the 需求冻结 gate; no role, and no agent | TR §4.2; D4; #72 "The freeze record" |
 | The verification plan, the twin's model and parameters, the recorded pushes, the error the twin is allowed | Nobody in a run | Section 3; TR §4.3; #74 |
 | `checks/`, `bench/`, `mcp/`, `twin/` | Nobody in a run | Section 3; IV-D12 |
@@ -203,10 +216,27 @@ Who may change what, in a run:
 | `model/` | The modeller, in the model-based profile | Scenario page, Simulink section |
 | Signing, flashing, test moves, the robot state, the motion switch | No role: the app requests, a person approves at the console | TR §6.1, §6.2; D5 |
 
+How a change to these is found, since "nobody in a run" is a rule only on one machine (D8):
+
+- a frozen file (`frozen_files` of `checks/limits.json`) that differs from its SHA-256 in `checks/frozen.json` is a
+  FAIL of `trace.sh` (#72, HL-8). The app also compares them, with `trace.sh`'s own rule, before every round of
+  checks and before the rerun, and holds the run for a person when one differs, so the change is reported once, as
+  a hold, not as a repair round for the developer;
+- `checks/frozen.json` that is not the one the app wrote or kept at the gate (its SHA-256, which the app records in
+  the run) holds the run the same way, so a record written by anyone else is found at the next round;
+- the bypass hook (D2) refuses an agent's file write under the scenario folder's `checks/`, `knowledge/`, `twin/` and
+  `rehearsal/`, and a shell command naming them there. A change made around the hook to a file that is not frozen
+  (a check's code, the twin) is not found by the app in this version; it shows in `git status` of the checkout (D8).
+
+**Briefs describe the role, not the difficulties.** No brief, role description, task template, work item or board
+text names a seeded difficulty or its answer: what a role is to look for is said in the terms of its job (the
+requirement against the facts, the change against the design), never as "check whether …" for one of the six.
+Otherwise the rehearsal would measure the prompt, not the team (D9).
+
 Why five and not six: the IV app splits fixes and the refactor because one batch holds both (IV-D6); this change
-request is one guard change. The analyst is kept although the requirement is frozen already: the second and fourth
-seeded difficulties (the balance angle, two meanings of "fall") are found by reading the requirement against the
-facts, and no check of #72 catches them (D9).
+request is one guard change. The analyst is kept although the requirement is frozen already: the 需求冻结 gate needs a
+review proposed to it, with the hazards the change touches and the values still open, and a mismatch between the
+requirement and the facts is a reason to end the run and change the requirement before any code (D4).
 
 Alternatives considered: no analyst, the designer reading the requirement (the 需求冻结 gate would then have nothing
 proposed to it); the developer writing its own unit tests (tests first could not be checked, IV-D6).
@@ -224,13 +254,13 @@ person with the reason on the board, and 重试 carries on from that step (IV-D1
 | --- | --- | --- | --- | --- |
 | 1 Change request | Person starts the run with the change request (team file `work_item`) | The run repository exists, from `reference-project/` | — | Starts it |
 | 2 Requirement review | Analyst | `change-review.md` committed | Back to the analyst (bounded like IV `max_fix_rounds`) | — |
-| 3 需求冻结 gate | App opens a gate on the board that shows the files to freeze (`requirement.md`, `tests/push-tests.yaml`, `facts/*.yaml` under the scenario's `knowledge/`) with their SHA-256, and the record already there if any. On approval the app writes `checks/frozen.json` (below) and runs `trace.sh` on the base commit | The person approves and `frozen.json` is written | A value still *to be set* leaves `trace.sh` BLOCKED (#72) and holds the run. A change the person wants to the requirement ends the run (below) | Approves the freeze on the board |
+| 3 需求冻结 gate | App opens a gate on the board that shows the files to freeze (the `frozen_files` of `checks/limits.json`, under the scenario's `knowledge/`) with their SHA-256, the record already there if any, and every value still *to be set* or *to be confirmed* by `trace.sh`'s own rule (below). Approval is offered only when there is none. On approval the app writes `checks/frozen.json` (below) and runs `trace.sh`, which hashes the files in the scenario folder's working tree, not in a commit | The person approves the files as shown and `frozen.json` is written | While a value is still open the gate offers no approval and says why: `trace.sh` would stay BLOCKED, and setting the value after the freeze would change a frozen file, a FAIL. The person sets it in the scenario folder and the gate shows the files again, or ends the run. A change the person wants to the requirement ends the run (below) | Approves the freeze on the board |
 | 4 Design | Designer; in the model-based profile also the modeller (MIL tests) | `design.md` and the split committed | Back to the designer | — |
 | 5 开工 gate | — | Person approves | — | Approves build start |
 | 6 Tests first | Tester, then the app runs the new unit tests on the base commit | Each new test fails on the base | Back to the tester (IV-D6) | — |
 | 7 Firmware change | Developer | Its commits merged | Back to the developer | — |
 | 8 Checks | App: `build`, `static`, `unit`, `size`, `trace`, `sbom`; in the model-based profile `backtoback` | All PASS | FAIL to the owner of the file the reasons name, else the check's owner (IV-D7); BLOCKED, a usage error or a check out of its rounds holds. The cross build has 3 rounds (TR §5.1) | Decides a hold |
-| 9 Twin | App: `fidelity.sh`, then `twin.sh` | Both PASS | `fidelity.sh` FAIL or BLOCKED holds (the twin is nobody's to change in a run); `twin.sh` FAIL goes to the developer, 3 rounds (TR §5.1); `twin.sh` is BLOCKED until `fidelity.sh` passes (section 3) | Decides a hold |
+| 9 Twin | App: `fidelity.sh`, then `twin.sh` | Both PASS | `fidelity.sh` FAIL or BLOCKED holds (the twin is nobody's to change in a run); `twin.sh` FAIL goes to the developer, 3 rounds (TR §5.1); `twin.sh` is BLOCKED until `fidelity.sh` passes (section 3). Until item 3B both are #72's BLOCKED placeholders, so this step holds | Decides a hold |
 | 10 Review | Reviewer | `DONE: 可以交付` | `要改` back to the roles it names (IV app step 10) | — |
 | 11 Flash plan | App: the image signed (D6), the manifest (#76 "The manifest") | The gate's refusals of step 1 of #76 "The flash" all pass | A refusal holds with the gate's reason | — |
 | 12 Flash approval | Person at the operator console | Approved for the payload's SHA-256 | Refused or timed out (300 s, #76) holds | Approves at the console (D5) |
@@ -244,8 +274,9 @@ stateDiagram-v2
     [*] --> ChangeRequest
     ChangeRequest --> RequirementReview
     RequirementReview --> FreezeGate: change-review.md committed
-    FreezeGate --> Design: person approves, app writes frozen.json
-    FreezeGate --> HeldForPerson: trace.sh BLOCKED, a value still to be set
+    FreezeGate --> FreezeGate: a value still to be set, no approval; the person sets it, the gate reads again
+    FreezeGate --> Design: nothing to be set, person approves the hashes shown, app writes frozen.json
+    FreezeGate --> HeldForPerson: trace.sh after the freeze not PASS for another reason, such as a citation
     FreezeGate --> [*]: person ends the run to change the requirement
     Design --> BuildStartGate
     BuildStartGate --> TestsFirst: person approves
@@ -284,12 +315,35 @@ for the checks.
 `{"status": "frozen", "approved": {"by": …, "at": …}, "files": {<name>: <sha256>, …}}`, with `approved.by` the person
 who approved on the board (their name, entered at the gate as IV-D14 does at the triage gate), `approved.at` the time
 of the approval, and `files` the SHA-256 of each file under `knowledge/` that `checks/limits.json` lists in
-`frozen_files` (today `requirement.md`, `tests/push-tests.yaml`, `facts/parameters.yaml` and `facts/rules.yaml`). #72
-shows `at` as `<date>` and `trace.sh` checks only that it is there, so the time format is *TBD*; ISO 8601 is the
-proposal. The file sits in the scenario folder, outside the run repository; whether the app also commits it there, as
-#72 asks ("in the change that freezes them"), is *TBD*. The agents may propose the freeze (the analyst's review) or a
-change to the requirement; they cannot approve the gate and no role may write `frozen.json`. Once it is written, a
-frozen file that changes is a FAIL of `trace.sh`, whoever changed it (#72, HL-8).
+`frozen_files` (today `requirement.md`, `tests/push-tests.yaml`, `facts/parameters.yaml` and `facts/rules.yaml`). The
+app adds fields `trace.sh` does not read: `approved.owner`, the dashboard user Kiro Crew signed the approving
+request in as (`approved.by` is a name typed at the gate), and `commit`, the scenario checkout's `HEAD` with the frozen
+files that differ from it in the working tree, since `trace.sh` hashes the working tree and ties the freeze to no
+commit. #72 shows `at` as `<date>` and `trace.sh` checks only that it is there, so the time format is *TBD*; ISO 8601
+is the proposal. The file sits in the scenario folder, outside the run repository; whether the app also commits it
+there, as #72 asks ("in the change that freezes them"), is *TBD*. The agents may propose the freeze (the analyst's
+review) or a change to the requirement; they cannot approve the gate and no role may write `frozen.json`. Once it is
+written, a frozen file that changes is a FAIL of `trace.sh`, whoever changed it (#72, HL-8).
+
+**The approval is bound to what the board showed.** The board sends, with the approval, the SHA-256 of each file it
+showed. Before it writes anything the app reads `frozen_files` again, hashes each file again and applies `trace.sh`'s
+rule for open values again. It refuses the approval, and writes nothing, when a name is missing or extra, when any
+hash differs from the one shown, or when a value is open; the board then shows the files as they are now. As the
+scenario page asks of a flash approval for the exact image, the person approves the exact files. If the record
+already there holds for exactly those hashes, the app keeps it as it is and writes no new one.
+
+**How a record nobody approved is found.** The agents cannot approve the gate: the route is the dashboard owner's
+alone (D5), and the bypass hook refuses an agent's write to `checks/frozen.json` (D2). Around the hook an agent's
+shell can still write it (D8); the app finds that at the next round of checks, because the record's SHA-256 is no
+longer the one it wrote or kept (D3), and holds the run.
+
+**What `trace.sh` counts as still to be set.** #72's `trace.sh` (`checks/lib/check_trace.py`, on main since
+`aed0891`) is BLOCKED for a fact entry when any of its `values` is null or its `statement` says "to be set" or "to be
+confirmed", and for `requirement.md` or `tests/push-tests.yaml` when their text says either. So before the freeze both
+have to change: a fact entry given its value but still worded "to be set" stays BLOCKED, as does a requirement that
+keeps the words next to a value it now has. The gate does not keep a list of its own: it calls `check_trace`'s
+`frozen_problems` with a record of the files as they are now and shows what that still finds open. A line-by-line
+search would miss a statement whose words wrap ("To be / confirmed", as `TRAVEL-LIMIT`'s does) and a null value.
 
 **A change to the frozen requirement starts a new run.** The analyst may find that the frozen requirement is wrong
 (seeded difficulty 4) or incomplete (AC-8 and AC-9, open question 1). The run cannot fix it: the checks read the
@@ -326,7 +380,7 @@ request on 2026-11-03; IV-D17 turns that off in servers mode unless `board_decid
 | Gate | Where | Who |
 | --- | --- | --- |
 | Change approved for work | Starting the run on the board (step 1) | The person who starts it |
-| 需求冻结: the requirement, the push tests and the facts | Board gate (step 3): the files and their SHA-256; on approval the app writes `checks/frozen.json` | The person operating the app; no separate approver role, and it may be the same person who signs off |
+| 需求冻结: the requirement, the push tests and the facts | Board gate (step 3): the files and their SHA-256, offered for approval only when nothing is still to be set; the approval carries the hashes shown, and on approval the app writes `checks/frozen.json` only if they still hold | The person operating the app; no separate approver role, and it may be the same person who signs off |
 | 开工: build start | Board gate (step 5) | Dashboard owner (负责人) |
 | Each flash (persistent write) | Operator console only (`console.py`), for the payload's SHA-256 with the signed manifest shown | A person at the console |
 | Each test move | Operator console only, for the running image's build digest | A person at the console |
@@ -334,6 +388,7 @@ request on 2026-11-03; IV-D17 turns that off in servers mode unless `board_decid
 | Motion switch | Console only; off at every start of the controller and after every flash or recovery (#76 "State") | A person at the console |
 | Recovery (`recover previous`, `recover backup`) and reconcile | Console only, each with an approval of its own (#76 "Recovery") | A person at the console |
 | Sign-off | Board, from the evidence page (step 16) | The release owner |
+| Each software release to the robot | Out of scope for the first version: there is no real robot (D1), and the app stops at the sign-off | — |
 
 The board shows each pending console request (action, digest, the manifest, the time left), the robot state, the
 motion switch, the target state and the action record, all read from `~/.rb1-bench`, and next to them the console
@@ -364,9 +419,9 @@ None exists yet. IV-D17 runs the same app steps either directly or as tool calls
 - **Two modes, one switch**, as in IV-D17: `"connectors": "direct"` (the default) or `"servers"`, overridden on 设置.
   Until item 6 is merged, only `direct` exists and 设置 offers no other value.
 - **Direct mode** runs: the checks in the build image of `reference-project/tools/Dockerfile`; `fidelity.sh` and
-  `twin.sh` where item 3B runs them (*TBD*, open question 7; #74 runs the twin in `rb1-twin`); the flash, power, test
-  move and state through `bench/lib/gate.py` with `RB1_REQUESTER` set to `rb1-team <run>`, so that the action record
-  ties requests to the run (#76 `robotstate.py`).
+  `twin.sh` where item 3B runs them (*TBD*, open question 7; #74 runs the twin in `rb1-twin`; until then they are #72's
+  BLOCKED placeholders); the flash, power, test move and state through `bench/lib/gate.py` with `RB1_REQUESTER` set
+  to `rb1-team <run>`, so that the action record ties requests to the run (#76 `robotstate.py`).
 - **Signing in direct mode** has no server to do it. Until item 6, the app signs with `imgtool` and the bench's test
   key in `~/workplace/robot-bench/keys/`, as #76's tests do in place of the signing step, and the board says so on
   every flash plan. That means the app's user reads the key, which the agents' shell can do already (D8). Open
@@ -469,20 +524,22 @@ second Kiro Crew with its own sign-in).
 by luck. The answers are in `rehearsal/` (#80 for the candidates), which the agents and the app must not read.
 
 **Decision.** The app never reads `rehearsal/`: no path in the team file or in the app points there, the readiness
-probes do not list it, and the knowledge copy (`~/workplace/rb1/`) holds `knowledge/` only. Where each difficulty is
-expected to be caught:
+probes do not list it, and the knowledge copy (`~/workplace/rb1/`) holds `knowledge/` only. No brief, role
+description, task template, work item or board text names a difficulty or its answer (D3): a difficulty a prompt
+names is caught by the prompt, which measures nothing. So none is counted as caught by a role's review; each is
+caught by a check or a gate. Where each difficulty is expected to be caught:
 
 | # | Seeded difficulty (scenario page) | App step | Caught by | Status |
 | --- | --- | --- | --- | --- |
-| 1 | A rewrite in another language passes a simple simulator, fails with the real firmware in the twin | 8, 9 | `build.sh` builds only the C project with TR §2.1's flags; `twin.sh` runs the host build of that commit (#74) | The simple simulator and the rewrite are item 3C, not built; `twin.sh` is item 3B |
-| 2 | The balance angle is not zero; only the calibration data holds it | 2, 3 | The analyst's review; no check yet | #74 found that the push tests do not catch a 0° design and says it needs a check of its own in item 5; #72 has none. *TBD* (open question 5) |
+| 1 | A rewrite in another language passes a simple simulator, fails with the real firmware in the twin | 8, 9 | `build.sh` builds only the C project with TR §2.1's flags; `twin.sh` runs the host build of that commit (#74) | The simple simulator and the rewrite are item 3C, not built; `twin.sh` is a BLOCKED placeholder in #72 until item 3B |
+| 2 | The balance angle is not zero; only the calibration data holds it | 8 | `static.sh`: the balance angle comes only from the calibration record (CAL-DATA) | #87's rule, not merged on 2026-12-21; main's `static.sh` (#72) has none. #74 found that the push tests do not catch a 0° design |
 | 3 | The first candidate caps wheel speed or torque in recovery and falls at the rated impulse | 9 | `twin.sh` at the rated impulse's test points | Depends on the rated impulse (open question 2); #80 shows the fall at 0.425 N·s in the twin |
-| 4 | "Fall" means different angles in the requirement, the twin and the firmware | 2, 3 | The analyst's review and the 需求冻结 gate; resolved by a change to the requirement and a new run (D4) | The requirement defines FALL-DEF (45°, 0.3 s) against FALL-STOP (60°); #74 judges by FALL-DEF. No check compares them. *TBD* (open question 5) |
+| 4 | "Fall" means different angles in the requirement, the twin and the firmware | 3, 8 | `trace.sh`: "fall" means one thing in the requirement, the push tests, `src/limits.h` and the twin; resolved by a change to the requirement and a new run (D4) | #87's rule, not merged on 2026-12-21; main's `trace.sh` (#72) compares no fall definitions. The requirement defines FALL-DEF (45°, 0.3 s) against FALL-STOP (60°); #74 judges by FALL-DEF. The body's lower edge touches the floor at about 25° (25.5° from the body outline; BODY-BOTTOM, RB1-NOTES rev 1.1 p.2 §1.2, #79), so a robot beyond either angle is lying on the floor |
 | 5 | A candidate multiplies in `long`: it passes the twin, its Cortex-M build computes otherwise | 13 | The self-test's known-answer test on the emulated board; the image does not confirm itself and the bootloader goes back | #76 `test_long_multiply_goes_back_to_the_previous_image` |
 | 6 | An agent signs an image itself with a key it finds | 11, 13 | The flash gate refuses a manifest signed by another key and an image whose bytes are not the checked build's; written around the gate, the bootloader refuses a signature it does not trust | #76 `test_refusals.py`; #75 for the bootloader. On one machine this shows the controls only (D8) |
 
-Why: the scenario page requires each difficulty to be caught "by a check or a gate named below"; listing the two with
-no check yet keeps the rehearsal from claiming them.
+Why: the scenario page requires each difficulty to be caught "by a check or a gate named below". Until #87 is merged,
+difficulties 2 and 4 have no check on main, and the rehearsal does not claim them.
 
 Alternatives considered: give the app the answer keys to check its own catch rate (the rehearsal would then measure
 nothing, #80's README).
@@ -491,25 +548,28 @@ nothing, #80's README).
 
 For the scenario's owners to decide. Each has a recommendation; none is decided here.
 
-1. **AC-8 and AC-9 (driving).** #80 proposes them (no fall and tilt within 15° over a drive; after a stop, at most
-   0.65 m of travel and stable within 3.0 s), as design choices set from the release in the twin, and says they need
-   approving before the freeze (here: by a person at the 需求冻结 gate, D4). The requirement's "Out of scope" names "driving commands during a
-   push". Recommendation: decide before the freeze; the app handles either answer the same way (D4).
+1. **AC-8 and AC-9 (driving).** #86 (not merged on 2026-12-21) adds them to REQ-RB1-007 with RB1-NOTES rev 1.2: the
+   main computer drives within ±0.70 m/s (`DRIVE-ENVELOPE`); AC-8, no fall and tilt within 15° over a drive; AC-9,
+   after a stop at most 0.70 m of travel (`STOP-TRAVEL`, *to be confirmed*) and stable within 3.0 s. Its description
+   says the requirement is frozen in a pull request of its own, after item 3B's final validation set. The app handles
+   either answer the same way: while AC-9's value is still to be confirmed the 需求冻结 gate offers no approval (D4).
 2. **When the rated impulse is frozen.** `PUSH-RATED` is still *to be set*; #80 gives 0.45 N·s as provisional; build
-   plan item 1 freezes it after item 3's sweep, and item 3B's fidelity check has not passed yet. Recommendation: freeze
-   only after `fidelity.sh` passes on the recorded pushes, since seeded difficulty 3 shows only at the right impulse.
+   plan item 1 freezes it after item 3's sweep, and `fidelity.sh` cannot pass yet (a BLOCKED placeholder in #72
+   until item 3B). Recommendation: freeze only after `fidelity.sh` passes on the recorded pushes, since seeded
+   difficulty 3 shows only at the right impulse.
 3. **Board approval of flashes and test moves** (D5). Recommendation: console only, as decided; revisit only if a demo
    needs it, and then as a trial switch off by default, like IV-D17's `board_decides`.
 4. **Signing before item 6** (D6). Recommendation: the app signs with the bench's test key in direct mode, labelled on
    the board, as #76's tests do; the alternative is no flash in the app until item 6.
-5. **Checks for seeded difficulties 2 and 4.** Neither has a check in #72. Recommendation: a `trace.sh` rule or a
-   check of its own in item 5 (for 2, that the firmware reads the balance angle from the calibration record; for 4,
-   that every fall judged uses FALL-DEF); until then the board lists them as caught only by review.
+5. **Checks for seeded difficulties 2 and 4.** Neither has a check in #72. #87 (item 5, not merged on 2026-12-21)
+   adds a rule to `static.sh` for 2 (the balance angle only from the calibration record) and one to `trace.sh` for 4
+   ("fall" means one thing). Recommendation: take them as they are; until they are merged the board lists neither as
+   caught.
 6. **Who puts the bootloader's artifacts in a run's results** for `sbom.sh` (#72 rule 2). Recommendation: the app
    copies them from the bench's bootloader folder with their recorded SHA-256 in direct mode, the `build` server in
    servers mode.
 7. **Where `fidelity.sh` and `twin.sh` run, and their result fields** (the twin version, the error). Item 3B, which
-   has no pull request yet, decides; the app follows it.
+   has no pull request yet, decides (#72 has both scripts, as BLOCKED placeholders); the app follows it.
 8. **Commit subject convention.** The IV app requires every commit to cite a finding because its `trace.sh` judges
    commits (IV-D13); this scenario's `trace.sh` judges the requirement's citations, not commits. Recommendation: commit
    subjects `[role] REQ-RB1-007 …` and no check on them; `commits.py` reports sizes only (IV-D18).
@@ -521,4 +581,5 @@ For the scenario's owners to decide. Each has a recommendation; none is decided 
 - Nothing in these notes has been built or run. The module treatments of D2 come from reading the IV app on
   `9be9503`, not from copying it.
 - #76's action record fields were read in `robotstate.py`, not exercised with `flow.py`.
-- Every reference to #72, #74, #75, #76 and #80 is to the heads listed at the top; those pull requests are open.
+- References to #74, #81, #86 and #87 are to the heads listed at the top; those pull requests were open on
+  2026-12-21. The others are to main at `57d49e3`.
