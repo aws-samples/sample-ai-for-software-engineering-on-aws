@@ -24,7 +24,8 @@ import pyarrow.parquet as pq
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import reference as ref  # noqa: E402
 
-SEED = 73190421                                  # design choice: the generator's one seed
+SEED = 3426524002                                # the final validation set's seed: four bytes of os.urandom, drawn
+                                                 # once and written in the plan before any data [VP §8]
 START_ATTEMPTS = 3                               # design choice: tries to start one push
 LEVELS = [0.35, 0.40, 0.45, 0.50, 0.55, 0.60]    # [VP §6]: PUSH-RATED's range in steps of 0.05 N*s
 DIRECTIONS = {"front": -1.0, "back": 1.0}        # "from the front" pushes toward -x, as in the twin [VP §6]

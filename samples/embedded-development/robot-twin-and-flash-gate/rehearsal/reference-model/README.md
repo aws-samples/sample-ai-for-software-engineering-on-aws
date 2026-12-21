@@ -65,7 +65,9 @@ answer key of the first dataset, seed 20261210, now a diagnostic set (`twin/veri
 Revision 1.1 of the notes gives the IMU's output latency, 2 ms (IMU-LATENCY), the value this model already used. The
 model now checks `IMU_LATENCY_S` against that fact entry at start-up and refuses another
 (`test_the_imu_latency_is_the_fact`); nothing it computes changed. The twin takes the same latency from the notes
-(#74, `rb1-twin-08f8c3fb4031`), so all three effects of the table above are now in both.
+(#74, `rb1-twin-08f8c3fb4031`), so all three effects of the table above are now in both. `generate.py` has the seed
+of the final validation set, 3426524002, and `answer-key-diagnostic-2.json` is the answer key of the second set, seed
+73190421, now a diagnostic set too (`twin/verification-plan.md` §8, deviations 5 to 7).
 
 ## Run
 
