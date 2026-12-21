@@ -37,6 +37,49 @@ peak tilt and time to recover, their errors, both verdicts, the guard band and J
 A PyPI mirror can be given to the image build with `--build-arg PIP_INDEX_URL=<mirror>/simple`; `requirements.txt` pins
 PyPI's SHA-256 of each wheel.
 
+## Last run: the final validation set (judged once)
+
+2026-12-21, on a Mac (Apple silicon, Docker Desktop, linux/arm64), image `rb1-twin-fidelity` (local image ID
+`sha256:4264e00d4e1eb5814110f0b407f7bb770a021d66f0639a2978c0b65b30526728`), on commit `527a26a`, the freeze of the
+final validation set (verification plan §7, deviation 7 of §8). Twin `rb1-twin-08f8c3fb4031`; dataset manifest
+`5106c584…cab2b1b`; release firmware `baseline` of `57d49e3`, its host library built for arm64 (`a64c5c7b8e04…`).
+`last-run/fidelity.json` is the check's whole result.
+
+**`checks/fidelity.sh`: FAIL.** 11 of 12 pushes meet §5. Episode 7, a push from the front of 0.465 N·s, misses T1:
+the twin's peak tilt is 6.61°, the recording's 6.00° (+10.3 %, 10 % allowed). T2: the largest error is 0.122 s
+(0.25 s allowed). T3: 52 verdicts checked outside the guard band, all the same as recorded; three AC-5 verdicts in the
+guard band are listed, not counted (episodes 2, 6 and 11).
+
+| Episode | Direction | Estimated J (N·s) | Peak tilt, recorded / twin (°) | Error | Time to recover, recorded / twin (s) | Error (s) | J_err (N·s) | Meets §5 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 0 | back | 0.492 | 6.12 / 6.02 | −1.5 % | 1.942 / 1.883 | −0.059 | +0.0077 | yes |
+| 1 | back | 0.452 | 5.47 / 5.57 | +1.9 % | 1.922 / 1.800 | −0.122 | −0.0083 | yes |
+| 2 | back | 0.563 | 7.25 / 6.89 | −5.0 % | 2.028 / 1.991 | −0.037 | +0.0299 | yes (AC-5 in the guard band) |
+| 3 | back | 0.348 | 4.52 / 4.33 | −4.2 % | 1.508 / 1.521 | +0.013 | +0.0154 | yes |
+| 4 | front | 0.402 | 5.71 / 5.78 | +1.2 % | 1.683 / 1.661 | −0.022 | −0.0048 | yes |
+| 5 | front | 0.500 | 6.51 / 6.92 | +6.3 % | 1.862 / 1.883 | +0.021 | −0.0298 | yes |
+| 6 | front | 0.587 | 7.52 / 7.94 | +5.5 % | 2.118 / 2.032 | −0.086 | −0.0304 | yes (AC-5 in the guard band) |
+| 7 | front | 0.465 | 6.00 / 6.61 | **+10.3 %** | 1.753 / 1.766 | +0.013 | −0.0432 | **no (T1)** |
+| 8 | front | 0.344 | 4.87 / 5.14 | +5.5 % | 1.447 / 1.499 | +0.052 | −0.0178 | yes |
+| 9 | back | 0.601 | 8.02 / 7.32 | −8.7 % | 2.093 / 2.051 | −0.042 | **+0.0573** | yes |
+| 10 | back | 0.384 | 4.87 / 4.75 | −2.5 % | 1.638 / 1.615 | −0.023 | +0.0099 | yes |
+| 11 | front | 0.544 | 7.32 / 7.44 | +1.7 % | 1.928 / 1.953 | +0.025 | −0.0091 | yes (AC-5 in the guard band) |
+
+**J_err:** the largest positive value is +0.0573 N·s (episode 9, from the back: the twin tilts 8.7 % less than the
+recording), more than the 0.05 N·s margin of §5.
+
+**What follows, by the rules of deviation 7 written before the data existed.** The twin may not decide:
+`checks/twin.sh` stays BLOCKED. The two proposals for the requirement's approver, neither frozen here:
+
+- (a) Rated impulse with the measured error as its margin: 0.525 N·s (the first fall in the sweep deviation 7 names)
+  − max(0.05, 0.0573) = 0.468 N·s, rounded down to the sweep's 0.025 N·s steps, 0.45 N·s, which is also the cap.
+- (b) A narrower context of use: the twin's verdicts on pushes from the back, 0.35 to 0.60 N·s (all 6 recorded pushes
+  from the back meet T1 to T3; their estimated impulses are 0.348 to 0.601 N·s). Pushes from the front are outside it:
+  one of the 6 misses T1.
+
+After this run the twin, the thresholds of §5 and the dataset are unchanged, and no other dataset is generated for this
+twin.
+
 ## Third-party components
 
 On top of the twin's (`../README.md`), fetched at build time and not included in the repository:
