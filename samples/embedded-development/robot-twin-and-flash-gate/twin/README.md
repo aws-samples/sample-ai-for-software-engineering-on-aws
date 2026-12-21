@@ -172,8 +172,8 @@ peak (median 2.5°, the push tests' 20 seeds) with the wheels below 0.06 m/s, in
 settles after a push. The candidates of #73, whose position term had no compensation, hunted around the two dead zones
 (about 9° peak to peak, wheels up to 0.16 m/s) and never settled, so they missed AC-5 at every push; halving the
 physics step or using RK4 changed that swing by less than 0.2°, so it was not the integrator. The candidates of #80
-compensate the deadband and the friction: `travel-term` and `capped-recovery` swing up to 1.6° peak to peak before the
-push (median 1.5°) with the wheels below 0.04 m/s, and `travel-term` meets AC-1 to AC-5 at a small push for every seed
+compensate the deadband and the friction: those with a position term swing up to 1.6° peak to peak before the push
+(median 1.5°) with the wheels below 0.04 m/s, and `travel-term` meets AC-1 to AC-5 at a small push for every seed
 (`tests/test_push.py`, `test_travel_term_passes_every_criterion_at_small_pushes`; the sweep's README).
 
 ### Physical self-check
@@ -280,11 +280,9 @@ before the latency `rb1-twin-16c333210951`: the facts of rev 1.1 are part of the
 | `test_model` | 17 tests OK (65.7 ms and 108.7 ms; the IMU reads 1.771 m/s² during a 9 N push) | |
 | `test_push` | 9 tests OK | |
 | `identify/friction.py` | frictionloss 0.0100 N·m | 1 s |
-| `push.py --rated 0.45`, each candidate, 6 points × 20 seeds | travel-term and long-multiply 120/120; capped-recovery 80/120 (falls at PT-05 and PT-06); baseline 0/120 (misses AC-2 everywhere) | 50 s for the four |
+| `push.py --rated 0.45`, each candidate, 6 points × 20 seeds | per candidate in `rehearsal/seed-checks/sweep/README.md` (facilitators only) | 50 s for the four |
 
-The sweep of `rehearsal/seed-checks/sweep/` (1760 runs, 4 processes) took 60 s. Before this round
-(`rb1-twin-cc98108e344d` with the candidates of #73), every candidate passed 0/120 at a rated 0.45 N·s; the change is
-#80's compensation in the candidates (see "Limit cycle").
+The sweep of `rehearsal/seed-checks/sweep/` (1760 runs, 4 processes) took 60 s.
 
 The x86_64 build of the image was not run here. Nothing in it is specific to arm64: `mujoco-core`, NumPy and PyYAML
 publish manylinux wheels for both, and `--only-binary=:all:` makes a missing wheel fail the build rather than compile.
