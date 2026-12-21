@@ -11,7 +11,8 @@ seeds: {first: 1, count: 20}      # each seed draws IMU noise and bias (IMU-GYRO
 initial_tilt_deg: 0.5             # largest initial tilt from the balance angle a seed may draw
 observe_s: 4.0                    # each test runs this long after the push; AC-2's travel is the largest until then
 battery: {fact: BATTERY-VOLTAGE}  # each seed draws the voltage uniformly between empty and full (6.6 to 8.4 V)
-points:                           # impulse as a fraction of the rated push impulse (PUSH-RATED), front and back
+points:                           # impulse as a fraction of the rated push impulse (PUSH-RATED), front and back;
+                                  # front: applied to the front, acts toward -x, tilt first negative; back: toward +x
 - {id: PT-01, direction: front, fraction: 0.50}
 - {id: PT-02, direction: back,  fraction: 0.50}
 - {id: PT-03, direction: front, fraction: 0.75}
