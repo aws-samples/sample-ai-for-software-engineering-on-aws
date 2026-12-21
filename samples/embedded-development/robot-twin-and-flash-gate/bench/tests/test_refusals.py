@@ -141,9 +141,7 @@ class AtTheTimeOfUse(fx.GateCase):
         self.assertIsNone(rs.board_process())
 
     def recovery_backup(self):
-        dst = rs.state_dir() / "backups" / "20261210T000000-test-backup.bin"
-        dst.write_bytes(self.flash.read_bytes())
-        return dst
+        return gate.backup(self.flash, "test")[0]
 
     def test_recovery_needs_the_flash_physical_gate(self):
         src = self.recovery_backup()
@@ -425,6 +423,383 @@ class State(fx.GateCase):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             gate.main(["set", "--motion", "on"])
         self.assertFalse(rs.robot()["motion_switch"])
+
+
+DEAD_PID = 2 ** 22 + 7
+
+
+def approved(action="flash", digest="ab" * 32):
+    req = rs.new_request(action, digest, {})
+    rs.decide(req["id"], "approved", "alice (test)", digest_prefix=digest[:6])
+    return req["id"]
+
+
+def in_thread(fn):
+    """fn in another thread of this process, waited for: another console or gate, taking the state lock itself."""
+    out = []
+    th = threading.Thread(target=lambda: out.append(fn()))
+    th.start()
+    th.join(30)
+    return out
+
+
+class OneActionAtATime(fx.GateCase):
+    """The target is decided and written under the state lock (review of 49c1355, M1)."""
+
+    def test_an_action_begun_during_the_reconcile_probe_keeps_its_busy(self):
+        """Measured by the reviewer: an action began while the reconcile probed, and the reconcile wrote over its
+        busy. Here another console reconciles and an action begins during the probe."""
+        rs.set_target("unknown", "flash of abababababab was interrupted (request r0)")
+        rid = approved()
+        real = gate.probe
+
+        def probe_while_an_action_begins():
+            facts = real()
+            in_thread(lambda: (rs.set_target("off", "reconciled at another console"),
+                               rs.begin(rid, "flash", "ab" * 32, os.getpid())))
+            return facts
+        with mock.patch.object(gate, "probe", probe_while_an_action_begins), \
+                contextlib.redirect_stdout(io.StringIO()), \
+                self.assertRaisesRegex(rs.GateError, "the target changed during the check"):
+            console.reconcile(yes=True, by="alice (test)")
+        t = rs.target()
+        self.assertEqual((t["state"], t.get("request")), ("busy", rid), t)
+        self.assertFalse(self.events("reconcile"))
+        rs.end(rid, "known", "done")
+        self.assertFalse(self.events("action"), "the action's end found another target")
+        self.assertEqual(rs.target()["state"], "known")
+
+    def test_target_does_not_overwrite_a_newer_actions_busy(self):
+        """target() reads a busy target whose process is gone; before it writes unknown, a newer action begins."""
+        rs.set_target("busy", "flash in progress", action="flash", digest="cd" * 32, request="r-old", pid=DEAD_PID)
+        rid = approved()
+        real, injected = rs.alive, []
+
+        def alive(pid):
+            if pid == DEAD_PID and not injected:
+                injected.append(in_thread(lambda: (rs.set_target("off", "reconciled at the console"),
+                                                   rs.begin(rid, "flash", "ab" * 32, os.getpid()))))
+            return real(pid)
+        with mock.patch.object(rs, "alive", alive):
+            t = rs.target()
+        self.assertTrue(injected)
+        self.assertEqual((t["state"], t.get("request")), ("busy", rid), t)
+        self.assertEqual(rs.read_json(rs.state_dir() / "target.json")["request"], rid)
+        self.assertFalse([e for e in self.events("target") if e["state"] == "unknown"], "a false 'interrupted'")
+
+    def test_a_reconcile_is_only_for_an_unknown_target(self):
+        for state in ("off", "known"):
+            with self.subTest(state):
+                rs.set_target(state, "set by the test")
+                with contextlib.redirect_stdout(io.StringIO()), \
+                        self.assertRaisesRegex(rs.GateError, "a reconcile is for an unknown target"):
+                    console.reconcile(yes=True, by="alice (test)")
+                self.assertEqual(rs.target()["state"], state)
+        self.assertFalse(self.events("reconcile"))
+
+    def test_a_reconcile_gives_known_only_when_the_boards_link_answers(self):
+        """board.json names a live process that does not answer on the link (S6): not known, and nothing recorded."""
+        other = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(other.kill)
+        (self.dir / "socks").mkdir(exist_ok=True)
+        rs.set_board_process({"pid": other.pid, "sock_dir": str(self.dir / "socks"), "flash": str(self.flash)})
+        rs.set_target("unknown", "flash of abababababab was interrupted (request r0)")
+        try:
+            with contextlib.redirect_stdout(io.StringIO()), \
+                    self.assertRaisesRegex(rs.GateError, "its link does not answer"):
+                console.reconcile(yes=True, by="alice (test)")
+        finally:
+            rs.set_board_process(None)
+        self.assertEqual(rs.target()["state"], "unknown")
+        self.assertFalse(self.events("reconcile"))
+
+
+def fake_qemu(flash_arg, cwd):
+    """A process whose command line is a QEMU's on flash_arg (as `ps` shows it): it only sleeps."""
+    return subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "qemu-system-arm", "-object",
+                             f"memory-backend-file,id=psram,size=16M,mem-path={flash_arg},share=on"], cwd=cwd)
+
+
+class OtherQemu(fx.GateCase):
+    """Other QEMU processes on the flash file, found by file identity (S1); a stored pid that is no longer QEMU's."""
+
+    def qemu(self, flash_arg, cwd=None):
+        p = fake_qemu(flash_arg, cwd or self.dir)
+        self.addCleanup(lambda: p.poll() is None and p.kill())
+        end = time.time() + 10
+        while "qemu-system-arm" not in subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(p.pid)],
+                                                      capture_output=True, text=True).stdout:
+            self.assertLess(time.time(), end)
+            time.sleep(0.05)
+        return p
+
+    def test_stop_qemu_stops_every_qemu_on_the_flash_file_and_no_other(self):
+        link = self.dir / "flash-link.bin"
+        link.symlink_to(self.flash)
+        unrelated = self.dir / "other-flash.bin"
+        unrelated.write_bytes(b"\xff" * 16)
+        through_link, relative, other = self.qemu(link), self.qemu("flash.bin"), self.qemu(unrelated)
+        self.assertEqual(sorted(gate._strays(self.flash)), sorted([through_link.pid, relative.pid]))
+        gate.stop_qemu(self.flash)
+        through_link.wait(10)
+        relative.wait(10)
+        self.assertIsNone(other.poll(), "a QEMU on another file was stopped")
+
+    def test_a_qemu_started_before_the_write_refuses_it(self):
+        link = self.dir / "flash-link.bin"
+        link.symlink_to(self.flash)
+        real = gate.backup
+
+        def backup_then_qemu_starts(fl, rid):
+            out = real(fl, rid)
+            self.started = self.qemu(link)
+            return out
+        self.answer()
+        with mock.patch.object(gate, "backup", backup_then_qemu_starts):
+            self.assertRefused(lambda: self.request_flash("travel-term", 2), "physical gate before the write: QEMU")
+        self.assertIn(f"QEMU {self.started.pid} runs on the flash file", self.events("gate")[-1]["why"])
+        self.assertEqual(rs.target()["state"], "off")
+
+    def test_a_reconcile_is_not_known_with_another_qemu_on_the_flash_file(self):
+        self.qemu(self.flash)
+        rs.set_target("unknown", "flash of abababababab was interrupted (request r0)")
+        with contextlib.redirect_stdout(io.StringIO()), \
+                self.assertRaisesRegex(rs.GateError, "another QEMU runs on the flash file"):
+            console.reconcile(yes=True, by="alice (test)")
+        self.assertEqual(rs.target()["state"], "unknown")
+
+    def test_a_stored_pid_that_is_no_longer_qemu_is_not_killed(self):
+        """board.json's pid now belongs to another process (pid reuse): stop_qemu does not kill it (nit)."""
+        other = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(other.kill)
+        (self.dir / "socks").mkdir(exist_ok=True)
+        rs.set_board_process({"pid": other.pid, "sock_dir": str(self.dir / "socks"), "flash": str(self.flash)})
+        gate.stop_qemu(self.flash)
+        self.assertIsNone(other.poll(), "stop_qemu killed a process that is not the bench's QEMU")
+        self.assertIsNone(rs.board_process())
+
+
+class Recovery(fx.GateCase):
+
+    def test_a_backup_changed_since_it_was_made_is_refused(self):
+        """S2: one byte of the backup changed (outside the calibration area)."""
+        bak, digest = gate.backup(self.flash, "test")
+        data = bytearray(bak.read_bytes())
+        data[board.SECONDARY_OFF] ^= 0xFF
+        bak.write_bytes(bytes(data))
+        changed = mf.sha256(bytes(data))
+        self.assertRefused(lambda: console.recover("backup", bak.name, changed[:6], "alice (test)"),
+                           f"not the {digest[:12]} recorded when it was backed up")
+        self.assertFalse(self.events("request"))
+
+    def test_a_file_the_bench_did_not_back_up_is_refused(self):
+        src = rs.state_dir() / "backups" / "20261210T000000-test-backup.bin"
+        src.write_bytes(self.flash.read_bytes())
+        self.assertRefused(lambda: console.recover("backup", src.name, mf.sha256(src.read_bytes())[:6],
+                                                   "alice (test)"), "is not a backup the bench made")
+
+    def test_recover_previous_offers_only_an_older_image(self):
+        """S3: after a revert the secondary slot holds the newer image that just failed (here long-multiply,
+        sequence 3, while 1 runs); an equal sequence number is not older either."""
+        for name, seq in (("long-multiply", 3), ("travel-term", 1)):
+            with self.subTest(seq=seq):
+                board.write_slot(self.flash, board.SECONDARY_OFF, fx.signed(name, seq))
+                info, _ = gate.previous_image(self.flash)
+                self.assertEqual(info["sequence"], seq)
+                self.assertRefused(lambda: console.recover("previous", None, info["build_digest"][:6],
+                                                           "alice (test)"),
+                                   f"the secondary slot's image (sequence {seq}) is not older than the running "
+                                   "image (sequence 1)")
+        self.assertFalse(self.events("request"))
+
+    def test_the_motion_switch_stays_off_and_flashing_is_shown_during_a_recovery(self):
+        """S5: during a recovery's backup, turning the motion switch on is refused and the robot shows flashing.
+        Then nobody is present, so it stops before the write."""
+        src = gate.backup(self.flash, "test")[0]
+        real, seen = gate.backup, {}
+
+        def backup_then_switch_on(fl, rid):
+            out = real(fl, rid)
+            seen["flashing"] = rs.robot()["flashing"]
+            try:
+                rs.set_robot("alice (test)", motion_switch=True)
+            except rs.GateError as e:
+                seen["refused"] = str(e)
+            rs.set_robot("alice (test)", person_present=False)
+            return out
+        with mock.patch.object(gate, "backup", backup_then_switch_on):
+            self.assertRefused(lambda: console.recover("backup", src.name, mf.sha256(src.read_bytes())[:6],
+                                                       "alice (test)"), "physical gate before the write")
+        self.assertTrue(seen["flashing"])
+        self.assertIn("stays off during a flash or a recovery", seen.get("refused", ""))
+        self.assertFalse(rs.robot()["motion_switch"])
+
+
+class FakeLink:
+    """The serial link of a board for the test move: what the gate sends; it can break on the n-th send."""
+
+    def __init__(self, fail_at=None):
+        self.sent, self.fail_at = [], fail_at
+        self.serial = self
+
+    def sendall(self, data):
+        self.sent.append(data)
+        if len(self.sent) == self.fail_at:
+            raise OSError("the link broke (test)")
+
+    def output(self):
+        return b""
+
+    def detach(self):
+        pass
+
+
+MOTION_ON = board.frame(gate.FRAME_MOTION, b"\x01")
+STOP_AND_MOTION_OFF = board.frame(gate.FRAME_STOP) + board.frame(gate.FRAME_MOTION, b"\x00")
+
+
+class TestMove(fx.GateCase):
+    """S7: the test move's bounds, its conditions before `motion 1`, and `stop` + `motion 0` whatever ends it."""
+
+    def ready(self):
+        other = subprocess.Popen(["sleep", "60"])  # board.json's process: alive; the link is FakeLink
+        self.addCleanup(other.kill)
+        rs.set_board_process({"pid": other.pid, "sock_dir": str(self.dir), "flash": str(self.flash)})
+        self.addCleanup(rs.set_board_process, None)
+        rs.set_image({**gate.running_image(self.flash), "selftest": 0})
+        rs.set_robot("alice (test)", motion_switch=True)
+
+    def test_the_bounds_of_a_test_move(self):
+        cases = {"speed": dict(speed_mm_s=201), "reverse speed": dict(speed_mm_s=-201), "turn": dict(turn=1801),
+                 "no time": dict(seconds=0), "too long": dict(seconds=31)}
+        for name, kw in cases.items():
+            with self.subTest(name):
+                self.assertRefused(lambda: gate.move(self.token, **kw), "a test move is at most 200 mm/s, 180 deg/s "
+                                                                        "and 30 s")
+        self.assertFalse(self.events("request"))
+
+    def test_the_conditions_are_checked_before_motion_1(self):
+        self.ready()
+        link = FakeLink()
+
+        def attach_as_the_switch_goes_off(info, log=None):
+            rs.set_robot("alice (test)", motion_switch=False)
+            return link
+        self.answer(action="move")
+        with mock.patch.object(gate, "attach", attach_as_the_switch_goes_off):
+            entry = gate.move(self.token, seconds=1.0)
+        self.assertEqual(entry["stopped"], "stopped: the motion switch is off")
+        self.assertNotIn(MOTION_ON, link.sent, "motion 1 went out with the switch off")
+        self.assertEqual(link.sent[-1], STOP_AND_MOTION_OFF)
+
+    def test_stop_and_motion_0_are_sent_when_the_move_fails(self):
+        self.ready()
+        link = FakeLink(fail_at=3)  # motion 1, drive, then the link breaks
+        self.answer(action="move")
+        with mock.patch.object(gate, "attach", lambda info, log=None: link), \
+                self.assertRaisesRegex(OSError, "the link broke"):
+            gate.move(self.token, seconds=5.0)
+        self.assertEqual(link.sent[0], MOTION_ON)
+        self.assertEqual(link.sent[-1], STOP_AND_MOTION_OFF)
+        self.assertEqual(rs.target()["state"], "unknown")
+
+
+class ManifestRefusals(fx.GateCase):
+    """S8: the README's refusals that had no test; and the signature's fields (nit)."""
+
+    def test_another_manifest_version(self):
+        self.assertRefused(lambda: self.request_flash("travel-term", 2, edit={"manifest-version": 2}),
+                           "manifest-version 2, the bench reads 1")
+
+    def test_another_payload_size(self):
+        self.assertRefused(lambda: self.request_flash("travel-term", 2, edit={"payload-size": 0x20000}),
+                           "payload-size 131072, a slot image is 262144")
+
+    def test_an_image_of_another_size(self):
+        img = self.dir / "short.bin"
+        img.write_bytes(fx.signed("travel-term", 2)[:-1])
+        self.assertRefused(lambda: gate.flash(self.manifest("travel-term", 2), img, self.results("travel-term"),
+                                              self.token), "(262143 bytes), the manifest's payload is")
+
+    def test_another_header_sequence_number(self):
+        """The manifest says sequence 2 for an image whose MCUboot header says 3."""
+        p = self.manifest("travel-term", 2, payload=fx.signed("travel-term", 3))
+        self.assertRefused(lambda: gate.flash(p, self.image("travel-term", 3), self.results("travel-term"),
+                                              self.token), "not the manifest's sequence number and build")
+
+    def test_a_signature_with_another_field(self):
+        os.environ["RB1_APPROVAL_TIMEOUT_S"] = "0.5"
+        p = self.manifest("travel-term", 2)
+        env = json.loads(p.read_text())
+        env["signature"]["note"] = "not signed"
+        p.write_text(json.dumps(env))
+        self.assertRefused(lambda: gate.flash(p, self.image("travel-term", 2), self.results("travel-term"),
+                                              self.token), "the signature has fields other than")
+
+
+class Nits(fx.GateCase):
+
+    def test_an_approval_that_begin_refuses_is_used(self):
+        rid = approved()
+        rs.set_target("busy", "move in progress", action="move", digest="cd" * 32, request="r1", pid=os.getpid())
+        with self.assertRaisesRegex(rs.GateError, "the target is busy"):
+            rs.begin(rid, "flash", "ab" * 32, os.getpid())
+        rs.set_target("off", "set by the test")
+        with self.assertRaisesRegex(rs.GateError, "already been used"):
+            rs.begin(rid, "flash", "ab" * 32, os.getpid())
+
+    def test_an_approval_has_an_age_limit(self):
+        rid = approved()
+        p = rs.state_dir() / "decisions" / f"{rid}.json"
+        dec = json.loads(p.read_text())
+        dec["at_s"] -= 31  # RB1_APPROVAL_TIMEOUT_S is 30 in these tests
+        p.write_text(json.dumps(dec))
+        with self.assertRaisesRegex(rs.GateError, "is older than 30 s"):
+            rs.begin(rid, "flash", "ab" * 32, os.getpid())
+        self.assertEqual(rs.target()["state"], "off")
+
+    def test_two_requests_with_the_same_id_get_two_files(self):
+        with mock.patch.object(rs.secrets, "token_hex", side_effect=["beef", "beef", "cafe"]), \
+                mock.patch.object(rs.time, "strftime", return_value="20261216T000000"):
+            a = rs.new_request("flash", "ab" * 32, {})
+            b = rs.new_request("flash", "cd" * 32, {})
+        self.assertEqual((a["id"], b["id"]), ("20261216T000000-flash-beef", "20261216T000000-flash-cafe"))
+        self.assertEqual(rs.request(a["id"])["digest"], "ab" * 32)
+        self.assertEqual(rs.request(b["id"])["digest"], "cd" * 32)
+
+    def test_power_checks_the_lease_under_the_lock(self):
+        real, moved = rs.locked, []
+
+        @contextlib.contextmanager
+        def lease_moves_before_the_lock():
+            if not moved:
+                moved.append(True)
+                rs.release_lease(self.token)
+                rs.acquire_lease("another session")
+            with real():
+                yield
+        with mock.patch.object(rs, "locked", lease_moves_before_the_lock), \
+                self.assertRaisesRegex(rs.GateError, "leased to another session"):
+            gate.power(False, self.token)
+        self.assertTrue(moved)
+        self.assertFalse([e for e in self.events("target") if e["state"] == "busy"])
+
+    def test_a_request_whose_process_ended_cannot_be_approved(self):
+        req = rs.new_request("flash", "ab" * 32, {})
+        p = rs.state_dir() / "requests" / f"{req['id']}.json"
+        p.write_text(json.dumps({**json.loads(p.read_text()), "pid": DEAD_PID}))
+        q = rs.pending()[0]
+        self.assertTrue(q["expired"] and q["gone"], q)
+        with self.assertRaisesRegex(rs.GateError, "the process that asked has ended"):
+            rs.decide(req["id"], "approved", "alice (test)", digest_prefix="ababab")
+        self.assertIn("the process that asked has ended", console.view()[0])
+
+    def test_the_console_view_does_not_change_every_second(self):
+        """The interactive console redraws when the view changes: no countdown, so not while a prefix is typed."""
+        rs.new_request("flash", "ab" * 32, {})
+        first = console.view()[0]
+        time.sleep(1.1)
+        self.assertEqual(console.view()[0], first)
 
 
 if __name__ == "__main__":

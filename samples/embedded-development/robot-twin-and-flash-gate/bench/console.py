@@ -43,7 +43,8 @@ TEXT = {
         "target": "Target  {state}: {why}",
         "lease": "Lease   {holder} until {until}", "nolease": "Lease   free",
         "none": "No pending requests.",
-        "req": "[{n}] {what}  ({tier}, {left})", "left": "{s} s left", "expired": "EXPIRED",
+        "req": "[{n}] {what}  ({tier}, {left})", "left": "until {until}", "expired": "EXPIRED",
+        "gone": "EXPIRED: the process that asked has ended",
         "digest": "    digest   {digest}", "request": "    request  {id} from {by} at {at}",
         "keys": "a <n> <digest prefix> approve   r <n> [reason] refuse   v <volts>   m|s|p|o on|off moving, stand, "
                 "person, motion switch   c reconcile   x previous | x backup <file> recovery   l log   q quit",
@@ -51,7 +52,9 @@ TEXT = {
         "ask_reconcile": "Is this the target's actual state, checked by you? Type yes: ",
         "not_reconciled": "not reconciled", "reconciled": "target {state}",
         "ask_prefix": "Recovery ({kind}): type at least the first 6 characters of {digest} to approve: ",
-        "not_done": "not done: {e}", "enter": "press Enter", "busy": "an action is still running: {why}",
+        "not_done": "not done: {e}", "enter": "press Enter",
+        "only_unknown": "a reconcile is for an unknown target; the target is {state}: {why}",
+        "changed": "the target changed during the check ({state}: {why}); nothing reconciled",
     },
     "zh": {
         "title": "RB-1 操作台  ·  状态目录 {dir}",
@@ -63,7 +66,8 @@ TEXT = {
         "target": "目标状态 {state}：{why}",
         "lease": "租约    {holder}，到 {until}", "nolease": "租约    空闲",
         "none": "没有等操作台批准的请求。",
-        "req": "[{n}] {what}（{tier}，{left}）", "left": "还剩 {s} 秒", "expired": "已超时",
+        "req": "[{n}] {what}（{tier}，{left}）", "left": "到 {until} 为止", "expired": "已超时",
+        "gone": "已超时：发起请求的进程已结束",
         "digest": "    摘要     {digest}", "request": "    请求     {id}，{by} 在 {at} 发起",
         "keys": "a <n> <摘要前缀> 批准   r <n> [原因] 拒绝   v <伏> 电压   m|s|p|o on|off 运动中、在支架上、有人在场、"
                 "运动开关   c 核对（reconcile）   x previous | x backup <文件> 恢复   l 动作记录   q 退出",
@@ -71,7 +75,9 @@ TEXT = {
         "ask_reconcile": "这是你亲自核对过的目标实际状态吗？输入 yes 确认：",
         "not_reconciled": "没有核对", "reconciled": "目标状态 {state}",
         "ask_prefix": "恢复（{kind}）：输入 {digest} 的前 6 位以上来批准：",
-        "not_done": "没做成：{e}", "enter": "按回车继续", "busy": "还有动作在进行：{why}",
+        "not_done": "没做成：{e}", "enter": "按回车继续",
+        "only_unknown": "核对只用于未知的目标状态；目标状态是 {state}：{why}",
+        "changed": "核对期间目标状态变了（{state}：{why}），没有记录核对结果",
     },
 }
 WHAT = {"zh": {"flash": "刷写控制器", "move": "测试动作", "recover": "恢复"},
@@ -89,6 +95,10 @@ def yn(v):
     return t("yes") if v else t("no")
 
 
+def state_name(state):
+    return STATE.get(LANG, {}).get(state, state)
+
+
 def view():
     r, tg, lz = rs.robot(), rs.target(), rs.lease()
     lines = [t("title", dir=rs.state_dir()), ""]
@@ -103,14 +113,17 @@ def view():
         img = r["image"]
         lines.append(t("image", seq=img.get("sequence"), digest=img.get("build_digest"),
                        confirmed=t("confirmed") if img.get("confirmed") else t("trial")))
-    lines.append(t("target", state=STATE.get(LANG, {}).get(tg["state"], tg["state"]), why=tg["why"]))
+    lines.append(t("target", state=state_name(tg["state"]), why=tg["why"]))
     lines.append(t("lease", holder=lz["holder"], until=rs.utc(lz["expires"])) if lz else t("nolease"))
     lines.append("")
     pend = rs.pending()
     if not pend:
         lines.append(t("none"))
     for i, q in enumerate(pend, 1):
-        left = t("expired") if q["expired"] else t("left", s=int(q["expires"] - time.time()))
+        # The deadline as a clock time, not a countdown: the screen is redrawn when it changes, and a countdown would
+        # redraw it every second while the person types the digest prefix.
+        until = time.strftime("%H:%M:%S", time.localtime(q["expires"]))
+        left = t("gone") if q.get("gone") else t("expired") if q["expired"] else t("left", until=until)
         lines.append(t("req", n=i, what=WHAT[LANG][q["action"]], tier=TIER.get(LANG, {}).get(q["tier"], q["tier"]),
                        left=left))
         lines.append(t("digest", digest=q["digest"]))
@@ -122,18 +135,25 @@ def view():
 
 
 def reconcile(yes=False, by=None):
+    """Records the target's actual state after a person checked it: only from unknown, known only when the bench's
+    QEMU alone runs on the flash file and its link answers (gate.reconciled). The probe takes seconds, so the state is
+    written under the state lock, and only if the target is still the unknown it was before the probe."""
     tg = rs.target()
-    if tg["state"] == "busy":
-        raise rs.GateError(t("busy", why=tg["why"]))
+    if tg["state"] != "unknown":
+        raise rs.GateError(t("only_unknown", state=state_name(tg["state"]), why=tg["why"]))
     facts = gate.probe()
     print(json.dumps(facts, indent=1))
+    state = gate.reconciled(facts)
     if not yes and input(t("ask_reconcile")).strip() != "yes":
         print(t("not_reconciled"))
         return None
-    state = "known" if facts["qemu_running"] else "off"
     by = by or rs.who()
-    rs.record("reconcile", by=by, state=state, facts=facts)
-    rs.set_target(state, f"reconciled at the operator console by {by}", facts=facts)
+    with rs.locked():
+        now = rs.target()
+        if (now["state"], now.get("since")) != ("unknown", tg.get("since")):
+            raise rs.GateError(t("changed", state=state_name(now["state"]), why=now["why"]))
+        rs.record("reconcile", by=by, state=state, facts=facts)
+        rs.set_target(state, f"reconciled at the operator console by {by}", facts=facts)
     print(t("reconciled", state=state))
     return state
 
@@ -149,6 +169,11 @@ def recover(kind, backup=None, digest=None, by=None):
     cal = gate.calibration(fl)
     if kind == "previous":
         info, data = gate.previous_image(fl)
+        now = gate.running_image(fl)["sequence"]
+        if now is None or info["sequence"] >= now:
+            # After a revert the secondary slot holds the newer image that just failed, not the previous one.
+            gate.refuse("recover", f"the secondary slot's image (sequence {info['sequence']}) is not older than the "
+                                   f"running image (sequence {now}): it is not the previous image")
         shown = info["build_digest"]
         detail = {"kind": kind, "sequence": info["sequence"], "build_digest": shown}
     elif kind == "backup":
@@ -157,6 +182,12 @@ def recover(kind, backup=None, digest=None, by=None):
             gate.refuse("recover", f"no backup {backup}")
         data = src.read_bytes()
         shown = gate.mf.sha256(data)
+        made = [e for e in rs.records() if e["event"] == "backup" and e.get("file") == src.name]
+        if not made:
+            gate.refuse("recover", f"{src.name} is not a backup the bench made (no backup entry in the action record)")
+        if made[-1]["sha256"] != shown:
+            gate.refuse("recover", f"{src.name} has SHA-256 {shown[:12]}, not the {made[-1]['sha256'][:12]} recorded "
+                                   "when it was backed up")
         if len(data) != gate.board.FLASH_SIZE:
             gate.refuse("recover", f"{src.name} is {len(data)} bytes, not a whole flash")
         if gate.mf.sha256(data[gate.board.CAL_OFF:gate.board.CAL_OFF + gate.board.CAL_SIZE]) != cal:
@@ -183,7 +214,7 @@ def recover(kind, backup=None, digest=None, by=None):
     try:
         gate.stop_qemu(fl)
         bak, before = gate.backup(fl, rid)
-        gate.before_write("recover", rid, gate.flash_conditions)
+        gate.before_write("recover", rid, gate.flash_conditions, fl)
         if kind == "previous":
             with open(fl, "r+b") as f:
                 f.seek(gate.board.SECONDARY_OFF)

@@ -14,6 +14,7 @@ robot state and asks for approvals, which only a person gives at the operator co
   gate.py log [-n N]
 
 Settings, from the environment: RB1_FLASH (the flash file), RB1_BOOTLOADER_DIR (bootloader.bin and its record),
+RB1_BOOTLOADER_SHA256 (the bootloader's pinned digest; without it, the record's),
 RB1_MANIFEST_KEY (the public key manifests are signed with), RB1_TWIN_VERSION (the current twin version),
 RB1_BENCH_STATE, RB1_APPROVAL_TIMEOUT_S, RB1_TRIAL_TIMEOUT_S, RB1_SOCK_DIR, QEMU.
 """
@@ -23,6 +24,7 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import shutil
 import signal
 import struct
@@ -52,6 +54,13 @@ CHECKS = ("build", "static", "unit", "size", "trace", "sbom", "fidelity", "twin"
 TELEMETRY = 0x30
 FRAME_DRIVE, FRAME_MOTION, FRAME_STOP = 0x10, 0x11, 0x12
 FLAG_ON_STAND, FLAG_MOTION_ENABLED = 0x02, 0x10
+# Bounds of a test move, checked before anything is asked. Speed: the scenario page's example of a test move limit, "a
+# speed of at most 0.2 m/s" (README.md, "Optional AWS profile"). Turn rate: the actuator guard's limit for what the
+# main computer commands, 180 deg/s [RB1-NOTES p.4 §3.3]; no fact sets a lower one for a test move. Duration: a design
+# choice, no fact sets it; it leaves room for the tests' 20 s move stopped from the console.
+MOVE_MAX_SPEED_MM_S = 200
+MOVE_MAX_TURN_DECIDEG_S = 1800
+MOVE_MAX_S = 30
 
 
 def trial_timeout_s():
@@ -70,10 +79,19 @@ def bootloader():
     if not d:
         raise GateError("RB1_BOOTLOADER_DIR is not set")
     path = pathlib.Path(d) / "bootloader.bin"
-    want = rs.read_json(pathlib.Path(d) / "bootloader-record.json", {}).get("files", {}).get("bootloader.bin")
+    want = bootloader_sha256()
     if not want or mf.sha256(path.read_bytes()) != want:
-        raise GateError(f"{path} does not have the SHA-256 of its bootloader-record.json")
+        source = "RB1_BOOTLOADER_SHA256" if os.environ.get("RB1_BOOTLOADER_SHA256") else "its bootloader-record.json"
+        raise GateError(f"{path} does not have the SHA-256 of {source}")
     return path
+
+
+def bootloader_sha256():
+    """RB1_BOOTLOADER_SHA256 when set: the digest a team pinned. Otherwise the record beside bootloader.bin, which only
+    shows that the two files match."""
+    return os.environ.get("RB1_BOOTLOADER_SHA256") or rs.read_json(
+        pathlib.Path(os.environ["RB1_BOOTLOADER_DIR"]) / "bootloader-record.json", {}).get("files", {}).get(
+        "bootloader.bin")
 
 
 def sha256_file(path):
@@ -214,26 +232,62 @@ def detach(b):
     b.detach()
 
 
+MEM_PATH = re.compile(r"mem-path=((?:[^,\s]|,,)+)")
+
+
+def _cwd(pid):
+    """A process's working directory: /proc on Linux, lsof on macOS; None when neither tells."""
+    with contextlib.suppress(OSError):
+        return os.readlink(f"/proc/{pid}/cwd")
+    with contextlib.suppress(OSError):
+        out = subprocess.run(["lsof", "-a", "-p", str(pid), "-d", "cwd", "-Fn"], capture_output=True, text=True,
+                             timeout=10).stdout
+        return next((ln[1:] for ln in out.splitlines() if ln.startswith("n")), None)
+    return None
+
+
 def _strays(flash):
-    """PIDs of QEMU processes that use this flash file, whoever started them."""
+    """{pid: command line} of the QEMU processes that use this flash file, whoever started them. A QEMU's file is the
+    mem-path of its memory backend, compared by file identity (st_dev, st_ino), so a symbolic link, a hard link or
+    another spelling of the path is the same file; a relative path is taken from the process's working directory.
+    Raises GateError for a QEMU whose file cannot be told: it might be this one."""
+    want = os.stat(flash)
     out = subprocess.run(["ps", "-ww", "-A", "-o", "pid=,command="], capture_output=True, text=True).stdout
-    needle = f"mem-path={flash},"
-    return [int(ln.split(None, 1)[0]) for ln in out.splitlines() if needle in ln and "qemu" in ln]
+    found = {}
+    for ln in out.splitlines():
+        pid, _, cmd = ln.strip().partition(" ")
+        if "qemu" not in cmd:
+            continue
+        for path in MEM_PATH.findall(cmd):
+            path = path.replace(",,", ",")  # QEMU's escape for a comma in an option value
+            if not os.path.isabs(path):
+                cwd = _cwd(pid)
+                if cwd is None:
+                    raise GateError(f"QEMU {pid} uses mem-path {path} relative to a folder the bench cannot read")
+                path = os.path.join(cwd, path)
+            try:
+                st = os.stat(path)
+            except OSError:
+                continue  # not a file now, so not this one
+            if (st.st_dev, st.st_ino) == (want.st_dev, want.st_ino):
+                found[int(pid)] = cmd
+    return found
 
 
 def stop_qemu(flash):
-    """Stops every QEMU on the flash file and waits until none runs: the flash file is written only then."""
+    """Stops every QEMU on the flash file and waits until none runs: the flash file is written only then. A stored
+    pid is killed only while its command line is still that QEMU's (board._Running.kill)."""
     info = rs.board_process()
     if info:
         try:
             b = attach(info)
             b.quit()
         except (GateError, OSError):
-            board._Running(info["pid"]).kill()
-    for pid in _strays(flash):
+            board._Running(info["pid"], marker=info["sock_dir"]).kill()
+    for pid, cmd in _strays(flash).items():
         with contextlib.suppress(ProcessLookupError):
             os.kill(pid, signal.SIGTERM)
-        p = board._Running(pid)
+        p = board._Running(pid, marker=cmd)
         try:
             p.wait(10)
         except subprocess.TimeoutExpired:
@@ -251,7 +305,7 @@ def logs_dir():
 
 def start_board(flash, name):
     """Starts QEMU on the flash file and lets it run. The controller restarted, so the motion switch is off."""
-    b = board.Board(flash, bootloader(), log=logs_dir() / f"{name}.log")
+    b = board.Board(flash, bootloader(), log=logs_dir() / f"{name}.log", bootloader_sha256=bootloader_sha256())
     rs.set_board_process({"pid": b.proc.pid, "sock_dir": b.sock_dir, "flash": str(flash), "started": rs.utc()})
     rs.motion_off("the controller started")
     b.cont()
@@ -268,9 +322,18 @@ def swap_type(lines):
 def running(b, flash):
     """The image the board runs: its sequence number and self-test result over the link, the primary slot's trailer.
     The self-test result is register 0x06 once it is final (Board.selftest_result): read at once it is 0 before the
-    self-test has finished too, and a confirmed image's trailer says so before the firmware runs."""
-    seq = b.read_register(board.REG_SEQUENCE, 20)
-    st = b.selftest_result(20)
+    self-test has finished too, and a confirmed image's trailer says so before the firmware runs. The sequence number
+    is read after that wait, and both values come from one start of the board: after a reset in between (a trial that
+    fails during the wait, then MCUboot goes back) both are read again."""
+    end = time.time() + BOOT_WAIT_S
+    while True:
+        starts = len(b.boots())
+        st = b.selftest_result(20)
+        seq = b.read_register(board.REG_SEQUENCE, 20)
+        if len(b.boots()) == starts:
+            break
+        if time.time() > end:
+            raise GateError("the board kept starting again while the running image was read")
     img = running_image(flash)
     return {"sequence": seq, "selftest": st, "build_digest": img["build_digest"], "confirmed": img["confirmed"],
             "slot_sequence": img["sequence"]}
@@ -313,9 +376,11 @@ def run_trial(b, flash, new_seq, new_build):
 
 
 @contextlib.contextmanager
-def bench_action(action, why):
-    """An action of the bench itself (power): one at a time, no approval; a failure leaves the target unknown."""
+def bench_action(action, why, token):
+    """An action of the bench itself (power): one at a time, no approval, the lease checked under the lock that starts
+    it; a failure leaves the target unknown."""
     with rs.locked():
+        rs.check_lease(token)
         ready_target(action)
         rs.set_target("busy", why, action=action, digest="", request=None, pid=os.getpid())
     try:
@@ -326,9 +391,8 @@ def bench_action(action, why):
 
 
 def power(on, token):
-    rs.check_lease(token)
     flash = flash_path()
-    with bench_action("power", "starting the board" if on else "stopping the board"):
+    with bench_action("power", "starting the board" if on else "stopping the board", token):
         stop_qemu(flash)
         if not on:
             rs.end(None, "off", "the board was stopped")
@@ -420,9 +484,14 @@ def begin(action, rid, digest, token, check=None):
         refuse(action, f"at the start, after the approval: {e}", digest=digest, id=rid)
 
 
-def before_write(action, rid, conditions):
-    """The physical gate once more, right before the write. Nothing is written yet, so a refusal raises NotWritten."""
+def before_write(action, rid, conditions, flash):
+    """The physical gate once more, right before the write, and no QEMU on the flash file (one may have been started
+    since stop_qemu). Nothing is written yet, so a refusal raises NotWritten."""
     why = conditions(rs.robot())
+    try:
+        why += [f"QEMU {pid} runs on the flash file" for pid in _strays(flash)]
+    except GateError as e:
+        why.append(str(e))
     rs.record("gate", action=action, id=rid, stage="before the write", passed=not why, why=why)
     if why:
         raise NotWritten("physical gate before the write: " + "; ".join(why))
@@ -497,7 +566,7 @@ def flash(manifest_path, image_path, results, token):
         rs.record("qemu", id=rid, state="stopped")
         cal = calibration(fl)
         bak, before = backup(fl, rid)
-        before_write("flash", rid, flash_conditions)
+        before_write("flash", rid, flash_conditions, fl)
         back = write_secondary(fl, payload, rid)
         if back != digest:
             raise GateError(f"read back {back[:12]}, the manifest's payload is {digest[:12]}; not retried")
@@ -560,6 +629,10 @@ def move(token, speed_mm_s=100, turn=0, seconds=1.0):
     firmware does not balance, so it enables motion but ignores the drive target. Turning the switch off at the console,
     taking the robot off its stand or leaving stops the move at once."""
     rs.check_lease(token)
+    if not (abs(speed_mm_s) <= MOVE_MAX_SPEED_MM_S and abs(turn) <= MOVE_MAX_TURN_DECIDEG_S
+            and 0 < seconds <= MOVE_MAX_S):
+        refuse("move", f"a test move is at most {MOVE_MAX_SPEED_MM_S} mm/s, {MOVE_MAX_TURN_DECIDEG_S / 10:g} deg/s and "
+                       f"{MOVE_MAX_S} s: {speed_mm_s} mm/s, {turn / 10:g} deg/s, {seconds:g} s asked")
     ready_target("move")
     info = rs.board_process()
     if not info:
@@ -578,26 +651,33 @@ def move(token, speed_mm_s=100, turn=0, seconds=1.0):
     except GateError as e:
         refuse("move", str(e), digest=img["build_digest"])
 
-    def still():  # the board still runs the approved build
+    def still():  # the board still runs the approved build, and the physical gate holds
         now = running_image(flash_path())
         if not rs.board_process() or now["build_digest"] != img["build_digest"]:
             raise GateError("the board no longer runs the approved build")
+        why = move_conditions(rs.robot())
+        if why:
+            raise GateError("physical gate: " + "; ".join(why))
     begin("move", rid, img["build_digest"], token, still)
     b = None
     try:
         b = attach(info, logs_dir() / f"{rid}.log")
         drive = board.frame(FRAME_DRIVE, struct.pack("<hh", speed_mm_s, turn))
-        b.serial.sendall(board.frame(FRAME_MOTION, b"\x01"))
-        start, stopped = len(b.output()), "after its time"
+        start, stopped, sent = len(b.output()), "after its time", False
         t0 = time.time()
-        while time.time() - t0 < seconds:
-            why = move_conditions(rs.robot())
-            if why:
-                stopped = "stopped: " + "; ".join(why)
-                break
-            b.serial.sendall(drive)
-            time.sleep(0.1)
-        b.serial.sendall(board.frame(FRAME_STOP) + board.frame(FRAME_MOTION, b"\x00"))
+        try:
+            while time.time() - t0 < seconds:
+                why = move_conditions(rs.robot())  # before every frame, the first `motion 1` included
+                if why:
+                    stopped = "stopped: " + "; ".join(why)
+                    break
+                if not sent:
+                    b.serial.sendall(board.frame(FRAME_MOTION, b"\x01"))
+                    sent = True
+                b.serial.sendall(drive)
+                time.sleep(0.1)
+        finally:  # whatever ended the move, an exception included
+            b.serial.sendall(board.frame(FRAME_STOP) + board.frame(FRAME_MOTION, b"\x00"))
         during = telemetry(b.output()[start:])
         # Telemetry sent before the firmware read `motion 0` still shows motion on: wait for the last frame to clear.
         mark, end, after = len(b.output()), time.time() + 2, []
@@ -639,22 +719,42 @@ def previous_image(flash):
 
 
 def probe():
-    """The facts a person checks before a reconcile: QEMU, both slots, the calibration area, the running image."""
+    """The facts a person checks before a reconcile: QEMU (the bench's, and any other on the flash file), both slots,
+    the calibration area, the running image over the link."""
     fl = flash_path()
+    info = rs.board_process()
+    try:
+        others = sorted(set(_strays(fl)) - {info and int(info["pid"])})
+    except GateError as e:
+        others = [str(e)]
     facts = {"flash": str(fl), "flash_sha256": sha256_file(fl), "calibration_sha256": calibration(fl),
              "primary": board.slot_state(fl, board.PRIMARY_OFF), "secondary": board.slot_state(fl, board.SECONDARY_OFF),
-             "primary_image": running_image(fl), "qemu_running": bool(rs.board_process()) or bool(_strays(fl))}
-    info = rs.board_process()
+             "primary_image": running_image(fl), "qemu_running": bool(info) or bool(others),
+             "bench_qemu": info and int(info["pid"]), "other_qemu": others}
     if info:
         try:
             b = attach(info)
             try:
-                facts["link"] = {"sequence": b.read_register(board.REG_SEQUENCE, 5), "selftest": b.selftest_result(5)}
+                st = b.selftest_result(5)  # first: both values after its wait (running())
+                facts["link"] = {"sequence": b.read_register(board.REG_SEQUENCE, 5), "selftest": st}
             finally:
                 detach(b)
         except (GateError, TimeoutError, OSError) as e:
             facts["link"] = f"no answer: {e}"
     return facts
+
+
+def reconciled(facts):
+    """The state a reconcile records from the facts: off when no QEMU runs on the flash file; known when only the
+    bench's runs and its link answers. Anything else is not a state the bench can name (GateError)."""
+    if not facts["qemu_running"]:
+        return "off"
+    if facts["bench_qemu"] and not facts["other_qemu"] and isinstance(facts.get("link"), dict):
+        return "known"
+    if facts["other_qemu"]:
+        raise GateError(f"another QEMU runs on the flash file ({facts['other_qemu']}): stop it, then reconcile again")
+    raise GateError(f"the bench's QEMU runs, but its link does not answer ({facts.get('link')}): stop it, then "
+                    "reconcile again")
 
 
 # ---- command line ---------------------------------------------------------------------------------------------------

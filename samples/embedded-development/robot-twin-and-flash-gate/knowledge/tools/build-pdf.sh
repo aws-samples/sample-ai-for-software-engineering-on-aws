@@ -60,7 +60,7 @@ pre { font-size: 7.5pt; margin: 3pt 0; }
 blockquote { margin: 4pt 0; padding-left: 6pt; border-left: 2pt solid #aaa; color: #444; }
 CSS
 
-pandoc "$work/spec.md" -f gfm -t html5 --standalone --metadata title="RB1-NOTES rev 1.0 (source $sha8)" \
+pandoc "$work/spec.md" -f gfm -t html5 --standalone --metadata title="RB1-NOTES rev 1.1 (source $sha8)" \
   --css "$work/style.css" -o "$work/rb1-robot-notes.html"
 "$chrome" --headless --disable-gpu --no-pdf-header-footer --user-data-dir="$work/profile" \
   --allow-file-access-from-files --print-to-pdf="$here/rb1-robot-notes.pdf" "file://$work/rb1-robot-notes.html" \

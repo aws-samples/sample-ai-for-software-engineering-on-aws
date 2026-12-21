@@ -30,6 +30,7 @@ import pathlib
 import secrets
 import socket
 import sys
+import threading
 import time
 from datetime import datetime, timezone
 
@@ -43,6 +44,7 @@ INPUTS = ("voltage_v", "moving", "on_stand", "person_present", "motion_switch")
 # Risk tiers (scenario page, section 4). Observe needs only the lease.
 TIERS = {"flash": "persistent write", "move": "test move", "recover": "recovery"}
 WHAT = {"flash": "Flash the controller", "move": "Test move", "recover": "Recovery"}
+WRITES = ("flash", "recover")  # the actions that write the flash: "flashing", and the motion switch stays off
 
 
 class GateError(Exception):
@@ -110,11 +112,27 @@ def records():
     return [json.loads(line) for line in p.read_text().splitlines()] if p.exists() else []
 
 
+_held = threading.local()
+
+
 @contextlib.contextmanager
 def locked():
+    """The state lock (flock on target.lock), between processes and between threads. Re-entrant within one thread, so
+    a read that may write (target()) can be called with the lock held or not."""
+    if getattr(_held, "depth", 0):
+        _held.depth += 1
+        try:
+            yield
+        finally:
+            _held.depth -= 1
+        return
     with open(state_dir() / "target.lock", "a") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
-        yield
+        _held.depth = 1
+        try:
+            yield
+        finally:
+            _held.depth = 0
 
 
 alive = board.pid_alive  # a zombie counts as gone
@@ -134,8 +152,7 @@ def robot():
     out["motion_switch"] = bool(r.get("motion_switch"))
     out["battery_pct"] = None if r.get("voltage_v") is None else round(battery_pct(r["voltage_v"]), 1)
     out["set_at"], out["set_by"] = r.get("set_at"), r.get("set_by")
-    t = target()
-    out["flashing"] = t.get("state") == "busy" and t.get("action") == "flash"
+    out["flashing"] = writing(target())
     out["image"] = r.get("image")
     return out
 
@@ -163,13 +180,17 @@ def set_robot(by, voltage_v=None, moving=None, on_stand=None, person_present=Non
             if not isinstance(value, bool):
                 raise GateError(f"{name} is true or false")
             changes[name] = value
-    if changes.get("motion_switch"):
-        t = target()
-        if t.get("state") == "busy" and t.get("action") == "flash":
-            raise GateError("the motion switch stays off during a flash [RB1-NOTES p.7 §6.2]")
     if changes:
-        _update_robot(changes, by)
+        with locked():  # under the lock that starts an action: a flash cannot begin between the check and the write
+            if changes.get("motion_switch") and writing(target()):
+                raise GateError("the motion switch stays off during a flash or a recovery [RB1-NOTES p.7 §6.2]")
+            _update_robot(changes, by)
     return robot()
+
+
+def writing(t):
+    """Whether the target is busy with an action that writes the flash (a flash or a recovery)."""
+    return t.get("state") == "busy" and t.get("action") in WRITES
 
 
 def motion_off(why):
@@ -186,14 +207,27 @@ def set_image(image):
 
 # ---- the target: the emulated board ----
 
+def _read_target():
+    return read_json(state_dir() / "target.json", {"state": "off", "why": "the emulated board is not running"})
+
+
+def _interrupted(t):
+    return t.get("state") == "busy" and not alive(int(t.get("pid", 0)))
+
+
 def target():
-    p = state_dir() / "target.json"
-    t = read_json(p, {"state": "off", "why": "the emulated board is not running"})
-    if t.get("state") == "busy" and not alive(int(t.get("pid", 0))):
-        t = {"state": "unknown", "since": utc(),
-             "why": f"{t.get('action')} of {t.get('digest', '')[:12]} was interrupted (request {t.get('request')})"}
-        write_json(p, t)
-        record("target", state="unknown", why=t["why"])
+    """The target state. A busy target whose process is gone becomes unknown: decided again under the lock on the
+    target read there, so a newer action that began in the meantime keeps its busy."""
+    t = _read_target()
+    if not _interrupted(t):
+        return t
+    with locked():
+        t = _read_target()
+        if _interrupted(t):
+            t = {"state": "unknown", "since": utc(),
+                 "why": f"{t.get('action')} of {t.get('digest', '')[:12]} was interrupted (request {t.get('request')})"}
+            write_json(state_dir() / "target.json", t)
+            record("target", state="unknown", why=t["why"])
     return t
 
 
@@ -255,12 +289,24 @@ def check_lease(token):
 # ---- requests and decisions ----
 
 def new_request(action, digest, detail):
+    """A request, created exclusively: two in the same second with the same random part get two ids, neither file
+    overwritten. `pid` is the process that waits for the decision."""
     t = timeout_s()
-    rid = time.strftime("%Y%m%dT%H%M%S") + f"-{action}-{secrets.token_hex(2)}"
-    req = {"id": rid, "action": action, "tier": TIERS[action], "what": WHAT[action], "digest": digest,
-           "detail": detail, "requested_at": utc(), "expires": time.time() + t, "timeout_s": t,
-           "requested_by": os.environ.get("RB1_REQUESTER", "bench tools")}
-    write_json(state_dir() / "requests" / f"{rid}.json", req)
+    while True:
+        rid = time.strftime("%Y%m%dT%H%M%S") + f"-{action}-{secrets.token_hex(2)}"
+        req = {"id": rid, "action": action, "tier": TIERS[action], "what": WHAT[action], "digest": digest,
+               "detail": detail, "requested_at": utc(), "expires": time.time() + t, "timeout_s": t,
+               "requested_by": os.environ.get("RB1_REQUESTER", "bench tools"), "pid": os.getpid()}
+        path = state_dir() / "requests" / f"{rid}.json"
+        tmp = path.with_name(f".{rid}.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(req, indent=1) + "\n")
+        try:
+            os.link(tmp, path)
+            break
+        except FileExistsError:
+            continue
+        finally:
+            tmp.unlink(missing_ok=True)
     record("request", **{k: req[k] for k in ("id", "action", "tier", "digest", "timeout_s", "requested_by")})
     return req
 
@@ -273,13 +319,19 @@ def decision(rid):
     return read_json(state_dir() / "decisions" / f"{rid}.json")
 
 
+def requester_gone(r):
+    """The process that made the request and waits for its decision has ended: nothing would act on an approval."""
+    return "pid" in r and not alive(int(r["pid"]))
+
+
 def pending():
     now = time.time()
     out = []
     for p in sorted((state_dir() / "requests").glob("*.json")):
         r = read_json(p)
         if r and not decision(r["id"]):
-            r["expired"] = now >= r["expires"]
+            r["gone"] = requester_gone(r)
+            r["expired"] = now >= r["expires"] or r["gone"]
             out.append(r)
     return out
 
@@ -293,12 +345,15 @@ def decide(rid, verdict, by, reason="", digest_prefix=None):
     if verdict == "approved":
         if time.time() >= r["expires"]:
             raise GateError(f"request {rid} has expired")
+        if requester_gone(r):
+            raise GateError(f"request {rid}: the process that asked has ended")
         if not digest_prefix or len(digest_prefix) < 6 or not r["digest"].startswith(digest_prefix.lower()):
             raise GateError("to approve, type at least the first 6 characters of the digest shown")
     elif verdict != "refused":
         raise GateError("a decision is approved or refused")
+    now = time.time()
     dec = {"id": rid, "verdict": verdict, "action": r["action"], "digest": r["digest"], "by": by, "reason": reason,
-           "at": utc()}
+           "at": utc(now), "at_s": now}
     path = state_dir() / "decisions" / f"{rid}.json"
     tmp = path.with_name(f".{rid}.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(dec) + "\n")
@@ -328,10 +383,21 @@ def wait_decision(rid, poll=0.1):
 
 
 def begin(rid, action, digest, pid, token=None, check=None):
-    """Starts an approved action: one at a time, each approval used once. The target must be off or known. Under the
-    same lock, at the time of use: the lease is still this session's (token), and check() (the action's own
-    conditions, which raises GateError) still holds."""
+    """Starts an approved action: one at a time, each approval used once, within RB1_APPROVAL_TIMEOUT_S of being
+    given. The approval is marked used first, so one that a later check refuses cannot start an action afterwards.
+    Under the same lock, at the time of use: the target is off or known, the lease is still this session's (token),
+    and check() (the action's own conditions, which raises GateError) still holds."""
     with locked():
+        r, dec = request(rid), decision(rid)
+        if not r or not dec or dec["verdict"] != "approved" or r["action"] != action or r["digest"] != digest \
+                or dec["digest"] != digest:
+            raise GateError("no approval for this action and digest")
+        try:
+            os.close(os.open(state_dir() / "decisions" / f"{rid}.used", os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        except FileExistsError:
+            raise GateError(f"the approval {rid} has already been used") from None
+        if time.time() - dec.get("at_s", 0) > timeout_s():
+            raise GateError(f"the approval {rid} is older than {timeout_s():g} s")
         t = target()
         if t["state"] == "busy":
             raise GateError(f"the target is busy: {t['why']} (one action at a time)")
@@ -341,14 +407,6 @@ def begin(rid, action, digest, pid, token=None, check=None):
             check_lease(token)
         if check:
             check()
-        r, dec = request(rid), decision(rid)
-        if not r or not dec or dec["verdict"] != "approved" or r["action"] != action or r["digest"] != digest \
-                or dec["digest"] != digest:
-            raise GateError("no approval for this action and digest")
-        try:
-            os.close(os.open(state_dir() / "decisions" / f"{rid}.used", os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
-        except FileExistsError:
-            raise GateError(f"the approval {rid} has already been used") from None
         set_target("busy", f"{action} in progress", action=action, digest=digest, request=rid, pid=pid,
                    before=t["state"])
 
