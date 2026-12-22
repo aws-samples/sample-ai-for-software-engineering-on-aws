@@ -14,6 +14,7 @@ import os
 import subprocess
 import time
 import unittest
+from unittest import mock
 
 import support
 from support import Bench, Refused, core, rs
@@ -238,7 +239,8 @@ class Audit(Bench):
             s.call("request_move", speed_mm_s="999")
         a = self.audit()
         self.assertEqual([(e["tool"], e["tier"], e["outcome"]) for e in a[:2]],
-                         [("lease", "observe", "ok"), ("request_flash", "persistent-write", "pending")])
+                         [("lease", "test-move or persistent-write", "ok"),
+                          ("request_flash", "persistent-write", "pending")])
         self.assertEqual({e["outcome"] for e in a if e["tool"] == "read_request"} - {"waiting"}, {"refused"})
         flash = [e for e in a if e["tool"] == "request_flash"][0]
         self.assertEqual(flash["build_digest"], r["build_digest"])
@@ -273,6 +275,228 @@ class McpLayer(Bench):
         self.assertEqual(names, sorted(core.TOOLS))
         self.assertTrue(refused)
         self.assertEqual(self.audit()[-1]["outcome"], "refused")
+
+
+class Tiers(Bench):
+    """S3 of Qiang's review of #81: the lease and the board's power are not observe-tier."""
+
+    def test_an_observe_role_cannot_take_the_lease_or_switch_the_board(self):
+        s = self.service("reviewer")
+        for tool, args in (("lease", {"action": "acquire"}), ("power", {"state": "on"}), ("power", {"state": "off"})):
+            with self.assertRaisesRegex(Refused, "not granted the test-move or persistent-write tier"):
+                s.call(tool, **args)
+        self.assertIsNone(rs.lease())
+        self.assertEqual(core.TOOLS["lease"][0], core.TOOLS["power"][0])
+        self.assertNotIn(core.OBSERVE, core.TOOLS["lease"][0])
+
+    def test_either_acting_tier_takes_the_lease(self):
+        self.config = self.write_config(extra='[roles.mover]\nclasses = ["observe", "test-move"]\n')
+        s = self.service("mover")
+        s.call("lease", action="acquire")
+        self.assertTrue(rs.lease())
+        s.call("lease", action="release")
+
+
+class TrustedPaths(Bench):
+    """S4 of the review: the server checks who can write the paths it uses, as the build and twin servers do."""
+
+    def test_a_path_others_can_write_is_refused_at_start(self):
+        self.service()
+        for name, path in (("build_results", self.results), ("build_signed", self.build / "signed"),
+                           ("bench_state", self.bench_state), ("manifest_key", self.pub), ("state", self.state),
+                           ("config", self.config)):
+            for mode in (0o777, 0o775):
+                with self.subTest(name=name, mode=oct(mode)):
+                    before = os.stat(path).st_mode & 0o7777
+                    os.chmod(path, mode if path.is_dir() else 0o666 if mode == 0o777 else 0o664)
+                    try:
+                        if mode == 0o775 and core.private_group(os.stat(path).st_gid):
+                            self.skipTest("the test user's group is private here: group-writable is allowed")
+                        with self.assertRaisesRegex(support.ConfigError, f"paths.{name}: .* writable by other"):
+                            self.service()
+                    finally:
+                        os.chmod(path, before)
+        self.service()
+
+    def test_a_folder_above_the_results_that_others_can_write_is_refused(self):
+        os.chmod(self.build, 0o777)
+        try:
+            with self.assertRaisesRegex(support.ConfigError, "paths.build_results: .* writable by other"):
+                self.service()
+        finally:
+            os.chmod(self.build, 0o700)
+
+    def test_an_unknown_trusted_reader_is_refused(self):
+        self.config = self.write_config(extra='[trust]\nreaders = ["no-such-user-rb1"]\n')
+        with self.assertRaisesRegex(support.ConfigError, "trust.readers: no user"):
+            self.service()
+
+
+class OneRequestAndTheToken(Bench):
+    """S1 and S2 of the review, through the server: gate.py --submit and RB1_LEASE (#88)."""
+
+    def test_a_second_request_of_the_session_is_refused_while_the_first_waits(self):
+        s = self.service()
+        s.call("lease", action="acquire")
+        self.sign_as_the_build_server("travel-term", 3)
+        r = s.call("request_flash", sequence="2")
+        with self.assertRaisesRegex(Refused, f"request {r['request_id']} \\(flash\\) is still open"):
+            s.call("request_flash", sequence="3")
+        self.assertEqual([q["id"] for q in rs.pending()], [r["request_id"]])
+        self.decide(r["request_id"], "refused")
+        self.assertEqual(self.wait_request(s, r["request_id"])["outcome"], "refused")
+
+    def test_the_token_is_in_no_command_line_while_a_request_waits(self):
+        s = self.service()
+        s.call("lease", action="acquire")
+        token = json.loads((self.bench_state / "lease.json").read_text())["token"]
+        r = s.call("request_flash", sequence="2")
+        ps = subprocess.run(["ps", "-ww", "-A", "-o", "pid=,command="], capture_output=True, text=True).stdout
+        self.assertIn("gate.py", ps)
+        self.assertNotIn(token, ps)
+        pid = rs.request(r["request_id"])["pid"]
+        self.assertNotIn(token, " ".join(support.gate._argv(pid)))
+        self.assertNotIn("--lease", " ".join(support.gate._argv(pid)))
+
+    def test_read_request_follows_gate_status(self):
+        self.config = self.write_config()
+        text = self.config.read_text().replace('RB1_APPROVAL_TIMEOUT_S = "60"', 'RB1_APPROVAL_TIMEOUT_S = "2"')
+        self.config.write_text(text)
+        s = self.service()
+        s.call("lease", action="acquire")
+        r = s.call("request_flash", sequence="2")
+        self.assertEqual(s.call("read_request", request_id=r["request_id"])["status"], "pending")
+        out = self.wait_request(s, r["request_id"], timeout=30)
+        self.assertEqual((out["outcome"], out["detail"]), ("expired", "no answer at the operator console within 2 s"))
+
+    def test_a_failure_that_is_not_the_gates_refusal_is_an_error(self):
+        """Nit of the review (core.py:325): exit status 1 is a refusal only with the gate's `refused: ` line."""
+        with self.assertRaises(RuntimeError):
+            core.RobotService.refused(1, "sh: qemu-system-arm: not found", "power")
+        with self.assertRaisesRegex(Refused, "the gate refused: x"):
+            core.RobotService.refused(1, "refused: x", "power")
+
+    def test_a_request_the_gate_names_is_taken_only_when_it_is_this_calls(self):
+        """Nit of the review (core.py:221-236): the digest is compared with the manifest's payload first."""
+        s = self.service()
+        s.call("lease", action="acquire")
+        rid = "20261222T000000-flash-abcd"
+        fake = json.dumps({"request_id": rid, "action": "flash", "digest": "ab" * 32, "status": "pending"})
+        with mock.patch.object(s, "gate_run", return_value=(0, fake, "")):
+            with self.assertRaisesRegex(RuntimeError, "failed on the server"):
+                s.call("request_flash", sequence="2")
+        self.assertIn("is not the manifest's payload", self.audit()[-1]["detail"])
+        self.assertIn(rid, s.requests)  # still ended with the session
+
+
+class SessionEnd(Bench):
+    """A session that ends ends its requests (as the in-vehicle bench server, mcp/bench/README.md), and gives the
+    lease back (nit of the review, core.py:129-130)."""
+
+    def test_end_session_stops_a_pending_request_so_it_cannot_be_approved(self):
+        s = self.service()
+        s.call("lease", action="acquire")
+        r = s.call("request_flash", sequence="2")
+        pid = rs.request(r["request_id"])["pid"]
+        s.end_session("the test ends the session")
+        self.assertFalse(rs.alive(pid))
+        with self.assertRaisesRegex(rs.GateError, "the process that asked has ended"):
+            self.decide(r["request_id"], "approved")
+        self.assertIsNone(rs.lease())
+        self.assertFalse(self.records("write"))
+        self.assertEqual(json.loads(subprocess.run(
+            [support.sys.executable, str(support.SAMPLE / "bench" / "lib" / "gate.py"), "status", r["request_id"]],
+            capture_output=True, text=True, env={**os.environ}).stdout)["status"], "expired")
+        ended = [e for e in self.audit() if e["tool"] == "end_session"]
+        self.assertIn(r["request_id"], ended[-1]["detail"])
+
+    def test_an_action_already_begun_is_left_to_finish(self):
+        s = self.service()
+        s.call("lease", action="acquire")
+        r = s.call("request_flash", sequence="2")
+        pid = rs.request(r["request_id"])["pid"]
+        rs.set_target("busy", "flash in progress", action="flash", digest=r["digest"], request=r["request_id"],
+                      pid=pid)
+        s.end_session("the test ends the session")
+        self.assertTrue(rs.alive(pid), "a begun action was stopped")
+        self.assertIn("whose action had begun", [e for e in self.audit() if e["tool"] == "end_session"][-1]["detail"])
+        os.kill(pid, 9)
+
+    def mcp_server(self):
+        try:
+            import mcp  # noqa: F401
+        except ImportError:
+            self.skipTest("MCP SDK not installed")
+        p = subprocess.Popen([support.sys.executable, "-m", "rb1robot", "--config", str(self.config), "--role",
+                              "developer"], cwd=str(support.HERE.parent), stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        self.addCleanup(lambda: p.poll() is None and p.kill())
+
+        def send(msg):
+            p.stdin.write(json.dumps({"jsonrpc": "2.0", **msg}) + "\n")
+            p.stdin.flush()
+
+        def answer(i):
+            while True:
+                line = p.stdout.readline()
+                if not line:
+                    self.fail("the server ended")
+                m = json.loads(line)
+                if m.get("id") == i:
+                    return m
+        send({"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                                                          "clientInfo": {"name": "test", "version": "1"}}})
+        answer(1)
+        send({"method": "notifications/initialized"})
+        for i, (tool, args) in enumerate((("lease", {"action": "acquire"}), ("request_flash", {"sequence": "2"})), 2):
+            send({"id": i, "method": "tools/call", "params": {"name": tool, "arguments": args}})
+            self.assertFalse(answer(i)["result"].get("isError"), tool)
+        return p
+
+    def test_the_server_ends_its_requests_when_its_client_goes_away_or_on_a_signal(self):
+        import signal
+        for how in ("stdin closed", "SIGTERM", "SIGHUP", "SIGINT"):
+            with self.subTest(how):
+                p = self.mcp_server()
+                req = rs.pending()[-1]
+                self.assertTrue(rs.alive(req["pid"]) and rs.lease())
+                if how == "stdin closed":
+                    p.stdin.close()
+                else:
+                    p.send_signal(getattr(signal, how))
+                p.wait(30)
+                self.assertTrue(rs.requester_gone(req), how)
+                with self.assertRaisesRegex(rs.GateError, "the process that asked has ended"):
+                    self.decide(req["id"], "approved")
+                self.assertIsNone(rs.lease(), how)
+
+
+class MoveBounds(Bench):
+    """S6 of the review: the server's own bounds of a test move, shown with values the gate would accept (at most
+    200 mm/s, 180 deg/s, 30 s) and before any gate process runs, so not by the gate's 'the board is not running'."""
+
+    def test_the_servers_bounds_refuse_before_the_gate(self):
+        self.config = self.write_config(extra="")
+        text = self.config.read_text().replace("max_speed_mm_s = 200", "max_speed_mm_s = 150")
+        self.config.write_text(text)
+        s = self.service()
+        s.call("lease", action="acquire")
+        ran = []
+        real = core.subprocess.run
+
+        def run(argv, *a, **kw):
+            ran.append(list(argv))
+            return real(argv, *a, **kw)
+        with mock.patch.object(core.subprocess, "run", run):
+            for args, why in (({"speed_mm_s": "180"}, "speed_mm_s must be a whole number from -150 to 150"),
+                              ({"speed_mm_s": "-151"}, "speed_mm_s must be a whole number from -150 to 150"),
+                              ({"turn_decideg_s": "400"}, "turn_decideg_s must be a whole number from -300 to 300"),
+                              ({"seconds": "6"}, "seconds must be a whole number from 1 to 5")):
+                with self.subTest(args):
+                    with self.assertRaises(Refused) as e:
+                        s.call("request_move", **args)
+                    self.assertEqual(str(e.exception), why)
+        self.assertEqual(ran, [], "a gate process ran for a move outside the server's bounds")
 
 
 if __name__ == "__main__":

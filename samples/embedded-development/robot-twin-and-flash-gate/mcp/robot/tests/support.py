@@ -93,10 +93,7 @@ class Bench(unittest.TestCase):
 
     def tearDown(self):
         for s in self.services:
-            for proc, _ in s.requests.values():
-                if proc.poll() is None:
-                    proc.kill()
-                    proc.wait()
+            s.end_session("the test ended")  # stops the gate processes of its pending requests
         gate.stop_qemu(self.flash)
         if self._saved is None:
             os.environ.pop("RB1_BENCH_STATE", None)
@@ -141,7 +138,7 @@ class Bench(unittest.TestCase):
                  f'gate_settings = {{ RB1_APPROVAL_TIMEOUT_S = "60", QEMU = "{qemu}" }}\n'
                  '[roles.developer]\nclasses = ["observe", "test-move", "persistent-write"]\n'
                  '[roles.reviewer]\nclasses = ["observe"]\n'
-                 '[timeouts]\nread = 60\npower = 180\nrequest = 60\n'
+                 '[timeouts]\nread = 60\npower = 180\nrequest = 120\n'
                  f'[environment]\npath = "{pathlib.Path(qemu).parent}:/usr/bin:/bin"\n'
                  f'[tools]\npython = "{sys.executable}"\n')
         cfg = self.tmp / "robot-config.toml"

@@ -11,9 +11,13 @@ bench_state = "/srv/rb1-bench/state"
 flash = "/srv/rb1-bench/flash.bin"
 bootloader = "/srv/rb1-bench/mcuboot"
 manifest_key = "/srv/rb1-bench/keys/bench-ec-p256.pub.pem"
-# The build server's published check results (the gate's --results) and its signed images, read only.
+# The build server's published check results (the gate's --results) and its signed images, read only. Owned by root,
+# this server's user or a user of trust.readers, and writable by nobody else (the server refuses to start otherwise).
 build_results = "/srv/rb1-build/state/results"
 build_signed = "/srv/rb1-build/state/signed"
+
+# [trust]
+# readers = ["rb1build"]          # the build server's user, trusted as the owner of build_results and build_signed
 
 [bench]
 # The current twin version, which the gate compares with the twin checks' (RB1_TWIN_VERSION). A person sets it.
@@ -29,12 +33,12 @@ max_seconds = 5
 classes = ["observe", "test-move", "persistent-write"]
 
 [roles.reviewer]
-classes = ["observe"]
+classes = ["observe"]             # reads only: the lease and power need test-move or persistent-write
 
 [timeouts]                        # seconds
 read = 30                         # gate.py state, log, lease
 power = 180                       # gate.py power: one MCUboot start
-request = 60                      # until the gate's request is pending at the console, or it refused
+request = 120                     # until gate.py --submit returns (it waits up to 60 s); more than 60
 
 [environment]
 path = "/usr/local/bin:/usr/bin:/bin"          # PATH of the gate's process: qemu-system-arm must be on it

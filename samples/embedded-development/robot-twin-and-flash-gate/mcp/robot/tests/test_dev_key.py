@@ -49,6 +49,7 @@ class DevKey(Bench):
         (ws / ".git").mkdir(parents=True)
         sample = self.tmp / "sample"
         (sample / "checks").mkdir(parents=True)
+        (sample / "knowledge").mkdir()  # the build server mounts checks/ and knowledge/ into a check
         (sample / "bench" / "lib").mkdir(parents=True)
         shutil.copy(support.SAMPLE / "bench" / "lib" / "manifest.py", sample / "bench" / "lib")
         cfg = self.tmp / "build-config.toml"

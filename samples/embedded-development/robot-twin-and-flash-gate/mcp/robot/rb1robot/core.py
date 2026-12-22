@@ -9,24 +9,37 @@ own, with a clean environment that names only the bench's settings from the serv
 runs `console.py` and has no tool that sets the robot's state, turns the motion switch on, approves, or recovers:
 those are the operator console's, and a person's.
 
-- A flash or a test move is a request: the server starts `gate.py flash` or `gate.py move` in its own session and
-  returns once the gate has refused it or has put its request in front of the operator console. The gate process
-  waits for the person's answer and carries the action out; `read_request` reads how it ended.
+- A flash or a test move is a request: the server runs `gate.py flash|move --submit`, which returns once the gate has
+  refused it or has put its request in front of the operator console. The gate's own process waits for the person's
+  answer and carries the action out; `read_request` reads how it ended with `gate.py status`. One request of a lease
+  waits at a time (the gate's rule).
+- A session that ends ends its requests: when the server exits (its client closed stdin, or SIGTERM, SIGHUP, SIGINT)
+  it stops, under the bench's state lock, every gate process of its requests that has not begun its action, so the
+  request expires and cannot be approved any more, and it gives the lease back. An action already begun (approved,
+  the target busy with it) is left to finish: stopping a write half-way would leave the board unknown.
 - The images it can ask to flash are the build server's signed images (`<build state>/signed/<sequence>/`), checked
   by the gate against the build server's published check results. No tool takes a path, a key or a results folder.
-- The server holds the lease's token itself: the agent asks for the lease and never sees the token.
+- The server holds the lease's token itself: the agent asks for the lease and never sees the token, and the gate gets
+  it in RB1_LEASE, never on a command line (Qiang's review of #81, S2).
+- At start the server refuses its paths (the sample, its state and configuration, the bench, the manifest key, the
+  build server's results and signed images) when someone other than root, the server's user or `trust.readers` could
+  write or replace them: an agent-writable results folder would be trusted by the gate (S4).
 - Every call is recorded with its risk tier, its result and the build digest in the server's audit log; the bench
   records the action in its own record (`actions.jsonl`).
 
 On one machine this shows the controls; it is not a boundary (README.md, Trust boundary).
 """
 
+import contextlib
 import datetime
-import itertools
+import fcntl
+import grp
 import json
 import os
 import pathlib
+import pwd
 import re
+import signal
 import stat
 import subprocess
 import sys
@@ -37,18 +50,22 @@ import tomllib
 # The risk tiers of the scenario page (section 4). Recovery is not here: it is the operator console's.
 OBSERVE, TEST_MOVE, PERSISTENT_WRITE = "observe", "test-move", "persistent-write"
 CLASSES = (OBSERVE, TEST_MOVE, PERSISTENT_WRITE)
+# The lease and the board's power are for a role that may act on the robot, not for one that only observes: a reviewer
+# holding the lease would lock the developer out (Qiang's review of #81, S3). Either acting tier grants them.
+ACTS = (TEST_MOVE, PERSISTENT_WRITE)
 TOOLS = {
     "state": (OBSERVE, ()),
     "read_records": (OBSERVE, ("count",)),
-    "lease": (OBSERVE, ("action",)),
-    "power": (OBSERVE, ("state",)),
+    "lease": (ACTS, ("action",)),
+    "power": (ACTS, ("state",)),
     "request_flash": (PERSISTENT_WRITE, ("sequence",)),
     "request_move": (TEST_MOVE, ("speed_mm_s", "turn_decideg_s", "seconds")),
     "read_request": (OBSERVE, ("request_id",)),
 }
 OPTIONAL = {("read_records", "count"), ("request_move", "speed_mm_s"), ("request_move", "turn_decideg_s"),
             ("request_move", "seconds")}
-GATE_COMMANDS = ("state", "log", "lease", "power", "flash", "move")  # the only gate.py subcommands the server runs
+# The only gate.py subcommands the server runs.
+GATE_COMMANDS = ("state", "log", "lease", "power", "flash", "move", "status")
 # The bench's settings the gate reads (bench/lib/gate.py), passed from the configuration and nothing else.
 GATE_ENV = {"bench_state": "RB1_BENCH_STATE", "flash": "RB1_FLASH", "bootloader": "RB1_BOOTLOADER_DIR",
             "manifest_key": "RB1_MANIFEST_KEY"}
@@ -74,6 +91,50 @@ def regular(path):
         return stat.S_ISREG(os.lstat(path).st_mode)
     except OSError:
         return False
+
+
+def tier_of(cls):
+    return " or ".join(cls) if isinstance(cls, tuple) else cls
+
+
+def private_group(gid):
+    """The server user's own group, with no other members: writable by it means writable by the server only."""
+    if gid != os.getgid():
+        return False
+    try:
+        members = set(grp.getgrgid(gid).gr_mem)
+        me = pwd.getpwuid(os.getuid()).pw_name
+    except KeyError:
+        return False
+    members |= {u.pw_name for u in pwd.getpwall() if u.pw_gid == gid}
+    return members <= {me}
+
+
+def check_trusted(path, name, include_self=True, extra=()):
+    """Refuses a path that someone other than root or the server's user could replace or redirect: every folder from
+    the root down must be theirs and not writable by others (a sticky folder may hold one of theirs). `extra` names
+    further users trusted for this path only. As the build and twin servers do (../build/rb1build/core.py)."""
+    path = pathlib.Path(path).resolve()
+    chain = [*reversed(path.parents), path] if include_self else list(reversed(path.parents))
+    chain = [d for d in chain if os.path.lexists(d)]  # a path still to be made is as safe as its parent
+    trusted = (0, os.getuid(), *extra)
+    for i, d in enumerate(chain):
+        st = os.lstat(d)
+        if st.st_uid not in trusted:
+            raise ConfigError(f"paths.{name}: {d} belongs to uid {st.st_uid}, not root, the server's user or a "
+                              "trusted reader")
+        other = st.st_mode & stat.S_IWOTH or (st.st_mode & stat.S_IWGRP and not private_group(st.st_gid))
+        if other:
+            nxt = chain[i + 1] if i + 1 < len(chain) else None
+            if not (st.st_mode & stat.S_ISVTX and nxt is not None and os.lstat(nxt).st_uid in trusted):
+                raise ConfigError(f"paths.{name}: {d} is writable by other users, who could replace {path}")
+
+
+def read_json(path):
+    try:
+        return json.loads(pathlib.Path(path).read_text())
+    except (OSError, ValueError):
+        return None
 
 
 def integer(name, value, low, high):
@@ -114,8 +175,19 @@ class RobotService:
             raise ConfigError(f"bench.gate_settings: not a setting of the gate: {unknown}")
         self.python = cfg.get("tools", {}).get("python", sys.executable)
         self.env_path = cfg.get("environment", {}).get("path", "/usr/local/bin:/usr/bin:/bin")
-        self.timeouts = {"read": 30, "power": 180, "request": 60, **cfg.get("timeouts", {})}
+        # request: until `gate.py --submit` returns; it waits up to 60 s for its own process to make the request, so
+        # this must be longer, or a gate process could make a request after the server gave up on it.
+        self.timeouts = {"read": 30, "power": 180, "request": 120, **cfg.get("timeouts", {})}
+        if not float(self.timeouts["request"]) > 60:
+            raise ConfigError("timeouts.request must be more than 60 s (gate.py --submit waits up to 60 s)")
         self.state = self.paths["state"]
+        readers = self.readers(cfg)
+        for name in ("sample", "state", "bench_state", "flash", "bootloader", "manifest_key"):
+            check_trusted(self.paths[name], name)
+        for name in ("build_results", "build_signed"):
+            check_trusted(self.paths[name], name, extra=readers)
+        check_trusted(config_path, "config")
+        check_trusted(pathlib.Path(__file__).resolve().parent, "the server's own code")
         (self.state / "logs").mkdir(parents=True, exist_ok=True)
         os.chmod(self.state, 0o700)
         self.audit_log = self.state / "audit.jsonl"
@@ -126,9 +198,20 @@ class RobotService:
             raise ConfigError(f"role {role}: unknown permission classes {unknown}")
         self.granted = set(granted)
         self.token = None  # the lease's token: the server's, never returned
-        self.requests = {}  # request id -> (process, log) of the gate process that waits for it
-        self.count = itertools.count()
+        self.requests = {}  # request id -> {action, digest} of this session's requests
         self.lock = threading.Lock()
+        self.ended = False
+
+    @staticmethod
+    def readers(cfg):
+        """trust.readers: the build server's user, trusted as the owner of paths.build_results and build_signed."""
+        out = []
+        for user in cfg.get("trust", {}).get("readers", []):
+            try:
+                out.append(pwd.getpwnam(str(user)).pw_uid)
+            except KeyError:
+                raise ConfigError(f"trust.readers: no user {user!r}") from None
+        return out
 
     # ------------------------------------------------------------------------------------------ audit and calls
 
@@ -155,9 +238,10 @@ class RobotService:
     def call(self, tool, /, **args):
         """One tool call through the guardrails, audited with its tier, its result and the build digest."""
         cls = TOOLS.get(tool, (None,))[0] if isinstance(tool, str) else None
-        entry = {"tool": tool if isinstance(tool, str) else repr(tool), "tier": cls, "args": args}
-        why = self.malformed(tool, args) or (None if cls in self.granted else
-                                             f"role {self.role!r} is not granted the {cls} tier")
+        entry = {"tool": tool if isinstance(tool, str) else repr(tool), "tier": tier_of(cls), "args": args}
+        allowed = set(cls if isinstance(cls, tuple) else (cls,)) & self.granted
+        why = self.malformed(tool, args) or (None if allowed else
+                                             f"role {self.role!r} is not granted the {tier_of(cls)} tier")
         if why:
             self.audit({**entry, "outcome": "refused", "detail": why})
             raise Refused(why if why != "unknown tool" else f"unknown tool {entry['tool']}")
@@ -176,12 +260,15 @@ class RobotService:
 
     # ------------------------------------------------------------------------------------------ the gate
 
-    def env(self):
+    def env(self, lease=False):
         """The gate's environment: PATH, HOME and the bench's settings of the configuration; nothing of the server's
-        own environment (no key, no other bench), so a request reaches only the bench the configuration names."""
+        own environment (no key, no other bench), so a request reaches only the bench the configuration names. With
+        `lease`, the lease's token in RB1_LEASE: the gate reads it there, never from its arguments."""
         env = {"PATH": self.env_path, "HOME": str(self.state), "LANG": "C.UTF-8", "PYTHONNOUSERSITE": "1",
                "RB1_TWIN_VERSION": self.twin_version, "RB1_REQUESTER": f"robot server ({self.holder})",
                **{v: str(self.paths[k]) for k, v in GATE_ENV.items()}, **self.settings}
+        if lease:
+            env["RB1_LEASE"] = self.lease_token()
         return env
 
     def argv(self, command, *args):
@@ -189,17 +276,19 @@ class RobotService:
             raise Refused(f"the robot server does not run gate.py {command}")
         return [self.python, "-I", str(self.gate), command, *map(str, args)]
 
-    def gate_run(self, command, *args, timeout):
+    def gate_run(self, command, *args, timeout, lease=False):
         """Runs a gate command to its end: (exit status, standard output, the refusal or error line)."""
         try:
             r = subprocess.run(self.argv(command, *args), capture_output=True, text=True, timeout=timeout,
-                               env=self.env(), cwd=self.state)
+                               env=self.env(lease), cwd=self.state, stdin=subprocess.DEVNULL)
         except subprocess.TimeoutExpired:
             raise RuntimeError(f"gate.py {command} did not answer within {timeout} s") from None
         return r.returncode, r.stdout, r.stderr.strip().splitlines()[-1:] and r.stderr.strip().splitlines()[-1]
 
     @staticmethod
     def refused(rc, err, command):
+        """A refusal is exit status 1 with the gate's `refused: ` line; any other failure (a missing qemu-system-arm,
+        a crash) is an error, not a refusal."""
         if rc == 1 and isinstance(err, str) and err.startswith("refused: "):
             raise Refused(f"the gate refused: {err[len('refused: '):]}")
         if rc != 0:
@@ -210,43 +299,95 @@ class RobotService:
             raise Refused("this session does not hold the lease; call lease with action acquire")
         return self.token
 
-    def pending(self):
-        rc, out, err = self.gate_run("state", timeout=self.timeouts["read"])
-        self.refused(rc, err, "state")
-        return {r["id"]: r for r in json.loads(out).get("pending", [])}
+    def submit(self, command, args, expect):
+        """`gate.py flash|move ... --submit`: returns once the gate's own process has put its request in front of the
+        operator console, or the gate has refused. The request the gate names is taken as this call's only when it
+        is for this action and has what this call asked for (`expect(request)` is None)."""
+        rc, out, err = self.gate_run(command, *args, "--submit", timeout=self.timeouts["request"], lease=True)
+        self.refused(rc, err, command)
+        try:
+            req = json.loads(out)
+            rid = req["request_id"]
+        except (ValueError, TypeError, KeyError):
+            raise RuntimeError(f"gate.py {command} --submit printed no request") from None
+        if not isinstance(rid, str) or not REQUEST_ID.fullmatch(rid):
+            raise RuntimeError(f"gate.py {command} --submit printed a request id that is not one")
+        self.requests[rid] = {"action": command, "digest": req.get("digest")}  # ended with the session, whatever
+        why = None if req.get("action") == command else f"it is a {req.get('action')!r} request"
+        why = why or expect(req)
+        if why:
+            raise RuntimeError(f"the request gate.py returned is not this call's: {why}")
+        detail = req.get("detail") or {}
+        build = detail.get("build_digest") or ((detail.get("manifest") or {}).get("build-digest") or {}).get("value")
+        return {"outcome": "pending", "request_id": rid, "digest": req["digest"], "build_digest": build,
+                "tier": req.get("tier"), "detail": detail, "expires": req.get("expires"),
+                "next": "a person approves or refuses it at the operator console; read_request tells how it ended"}
 
-    def start_request(self, command, *args):
-        """Starts a gate process that asks for a person's approval, and returns once its request is pending at the
-        operator console, or the gate has refused (or ended) without one."""
-        before = set(self.pending())
-        log = self.state / "logs" / f"{time.strftime('%Y%m%dT%H%M%S')}-{command}-{os.getpid()}-{next(self.count)}.out"
-        fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, "w") as f:
-            proc = subprocess.Popen(self.argv(command, *args), stdout=f, stderr=subprocess.STDOUT, env=self.env(),
-                                    cwd=self.state, start_new_session=True)
-        deadline = time.monotonic() + float(self.timeouts["request"])
-        while True:
-            new = {rid: r for rid, r in self.pending().items() if rid not in before and r.get("action") == command}
-            if new:
-                rid, req = sorted(new.items())[-1]
-                self.requests[rid] = (proc, log)
-                detail = req.get("detail") or {}
-                build = detail.get("build_digest") or ((detail.get("manifest") or {}).get("build-digest") or {}).get(
-                    "value")
-                return {"outcome": "pending", "request_id": rid, "digest": req["digest"], "build_digest": build,
-                        "tier": req["tier"],
-                        "detail": req["detail"], "expires_in_s": round(req["expires"] - time.time()),
-                        "next": "a person approves or refuses it at the operator console; read_request tells how "
-                                "it ended"}
-            rc = proc.poll()
-            if rc is not None:
-                lines = log.read_text(errors="replace").strip().splitlines()
-                self.refused(rc, lines[-1] if lines else "", command)
-                return {"outcome": "done without a request", "result": "\n".join(lines[-40:])}
-            if time.monotonic() > deadline:
-                proc.kill()
-                raise RuntimeError(f"gate.py {command} made no request within {self.timeouts['request']} s")
-            time.sleep(0.2)
+    # ------------------------------------------------------------------------------------------ the end of a session
+
+    def end_session(self, why="the session ended"):
+        """When the server ends (its client went away, a signal): every gate process of this session's requests that
+        has not begun its action is stopped, under the bench's state lock (the lock robotstate.begin takes), so none
+        can begin while this runs: its request then expires (the process that asked has ended) and cannot be
+        approved. An action already begun (the target busy with that request) is left to finish. Then the lease is
+        given back. Takes no lock of the server's: the call in progress may hold it. Runs once."""
+        if self.ended:
+            return
+        self.ended = True
+        with contextlib.suppress(Exception):
+            stopped, left = self.end_requests()
+            self.audit({"tool": "end_session", "tier": None, "args": {}, "outcome": "ok",
+                        "detail": f"{why}: stopped the gate processes of {len(stopped)} request(s) {stopped}"
+                                  + (f"; left {left}, whose action had begun" if left else "")})
+        if self.token:
+            with contextlib.suppress(Exception):
+                rc, _, err = self.gate_run("lease", "release", timeout=self.timeouts["read"], lease=True)
+                self.audit({"tool": "lease", "tier": tier_of(ACTS), "args": {"action": "release"},
+                            "outcome": "ok" if rc == 0 else "error",
+                            "detail": f"{why}: the lease given back" if rc == 0 else
+                            f"{why}: lease release exited with {rc}: {err}"})
+                self.token = None
+
+    def end_requests(self):
+        """(stopped, left): the request ids whose gate process was stopped, and those left because their action had
+        begun."""
+        bench = self.paths["bench_state"]
+        if not self.requests or not os.path.isdir(bench):
+            return [], []
+        fd = os.open(bench / "target.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            deadline = time.monotonic() + 10
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() > deadline:
+                        raise RuntimeError("the bench's state lock stayed held for 10 s") from None
+                    time.sleep(0.05)
+            target = read_json(bench / "target.json") or {}
+            stopped, left = [], []
+            for rid in list(self.requests):
+                if target.get("state") == "busy" and target.get("request") == rid:
+                    left.append(rid)
+                    continue
+                pid = (read_json(bench / "requests" / f"{rid}.json") or {}).get("pid")
+                if isinstance(pid, int) and self.gate_process(pid):
+                    with contextlib.suppress(ProcessLookupError):
+                        os.kill(pid, signal.SIGKILL)
+                    end = time.monotonic() + 5
+                    while self.gate_process(pid) and time.monotonic() < end:
+                        time.sleep(0.02)
+                    stopped.append(rid)
+            return stopped, left
+        finally:
+            os.close(fd)
+
+    def gate_process(self, pid):
+        """Whether pid runs this server's gate.py (not a pid reused by another process), and is not a zombie."""
+        r = subprocess.run(["ps", "-o", "stat=,command=", "-p", str(pid)], capture_output=True, text=True, timeout=10)
+        state, _, cmd = r.stdout.strip().partition(" ")
+        return r.returncode == 0 and not state.startswith("Z") and str(self.gate) in cmd
 
     # ------------------------------------------------------------------------------------------ tools
 
@@ -274,7 +415,7 @@ class RobotService:
             self.token = lease["token"]
             return {"holder": lease["holder"], "acquired": lease["acquired"]}
         if action == "release":
-            rc, out, err = self.gate_run("lease", "release", self.lease_token(), timeout=self.timeouts["read"])
+            rc, out, err = self.gate_run("lease", "release", timeout=self.timeouts["read"], lease=True)
             self.refused(rc, err, "lease")
             self.token = None
             return {"released": True}
@@ -283,7 +424,7 @@ class RobotService:
     def _power(self, state):
         if state not in ("on", "off"):
             raise Refused("state must be one of on, off")
-        rc, out, err = self.gate_run("power", state, "--lease", self.lease_token(), timeout=self.timeouts["power"])
+        rc, out, err = self.gate_run("power", state, timeout=self.timeouts["power"], lease=True)
         self.refused(rc, err, "power")
         img = json.loads(out)
         return {"board": img, **({"digest": img["build_digest"]} if img.get("build_digest") else {})}
@@ -294,33 +435,56 @@ class RobotService:
         manifest, image = signed / "manifest.json", signed / "rb1_fw.signed.bin"
         if not (regular(manifest) and regular(image)):
             raise Refused(f"the build server has signed no image with sequence number {seq}")
-        token = self.lease_token()
-        return self.start_request("flash", manifest, image, "--results", self.paths["build_results"],
-                                  "--lease", token)
+        self.lease_token()
+        payload = (((read_json(manifest) or {}).get("manifest") or {}).get("payload-digest") or {}).get("value")
+
+        def expect(req):  # the gate verified the manifest; the request must be for its payload
+            if req.get("digest") != payload:
+                return f"its digest {str(req.get('digest'))[:12]} is not the manifest's payload {str(payload)[:12]}"
+            return None
+        return self.submit("flash", [manifest, image, "--results", self.paths["build_results"]], expect)
 
     def _request_move(self, speed_mm_s="100", turn_decideg_s="0", seconds="1"):
         speed = integer("speed_mm_s", speed_mm_s, -self.max_speed, self.max_speed)
         turn = integer("turn_decideg_s", turn_decideg_s, -self.max_turn, self.max_turn)
         secs = integer("seconds", seconds, 1, self.max_seconds)
-        token = self.lease_token()
-        return self.start_request("move", "--lease", token, "--speed", speed, "--turn", turn, "--seconds", secs)
+        self.lease_token()
+
+        def expect(req):
+            d = req.get("detail") or {}
+            asked = (speed, turn, float(secs))
+            got = (d.get("speed_mm_s"), d.get("turn_decideg_s"), d.get("seconds"))
+            return None if got == asked else f"it moves {got}, this call asked {asked}"
+        return self.submit("move", ["--speed", speed, "--turn", turn, "--seconds", secs], expect)
 
     def _read_request(self, request_id):
         if not isinstance(request_id, str) or not REQUEST_ID.fullmatch(request_id) or request_id not in self.requests:
             raise Refused("no request of this session with that id")
-        proc, log = self.requests[request_id]
-        rc = proc.poll()
-        lines = log.read_text(errors="replace").strip().splitlines()
-        if rc is None:
-            return {"request_id": request_id, "outcome": "waiting", "detail": "the gate waits for the operator "
-                    "console, or carries the action out"}
-        if rc == 0:
-            try:
-                result = json.loads("\n".join(lines))
-            except ValueError:
-                result = "\n".join(lines[-40:])
-            digest = (result.get("digests") or {}).get("build") if isinstance(result, dict) else None
-            return {"request_id": request_id, "outcome": "done", "result": result,
-                    **({"digest": digest} if digest else {})}
-        return {"request_id": request_id, "outcome": "refused" if rc == 1 else "failed",
-                "detail": lines[-1] if lines else f"exit {rc}"}
+        rc, out, err = self.gate_run("status", request_id, timeout=self.timeouts["read"])
+        self.refused(rc, err, "status")
+        st = json.loads(out)
+        status = st.get("status")
+        base = {"request_id": request_id, "status": status, "target": st.get("target")}
+        if status in ("pending", "approved"):
+            return {**base, "outcome": "waiting", "detail": st.get("why") or "the gate waits for the operator console",
+                    **({"expires_in_s": st["expires_in_s"]} if "expires_in_s" in st else {})}
+        if status == "done":
+            result = st.get("result") or {}
+            digest = (result.get("digests") or {}).get("build") or result.get("build_digest")
+            return {**base, "outcome": "done", "result": result, **({"digest": digest} if digest else {})}
+        if status in ("refused", "expired", "failed"):
+            return {**base, "outcome": status, "detail": st.get("why")}
+        raise RuntimeError(f"gate.py status gave {status!r}")
+
+
+def end_on_exit(service):
+    """The server's exit handlers: on a normal exit (the client closed stdin) and on SIGTERM, SIGHUP and SIGINT, end
+    the session (RobotService.end_session) and exit at once, without waiting for the call in progress."""
+    import atexit
+    atexit.register(service.end_session)
+
+    def on_signal(signum, _frame):
+        service.end_session(f"the server got signal {signal.Signals(signum).name}")
+        os._exit(128 + signum)
+    for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(sig, on_signal)
