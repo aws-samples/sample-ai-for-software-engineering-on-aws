@@ -1,4 +1,4 @@
-# Physical and interface parameters extracted from RB1-NOTES rev 1.1. Synthetic, written for this sample.
+# Physical and interface parameters extracted from RB1-NOTES rev 1.2. Synthetic, written for this sample.
 # Every entry cites its page and section; tools/check_knowledge.py checks that its numbers are on that page.
 # The twin reads its model parameters from these entries, not from numbers of its own [TR §4.3].
 facts:
@@ -108,8 +108,8 @@ facts:
            secondary: 0x00050000, scratch: 0x00090000, slot_kib: 256, sector_kib: 4}
   source: '[RB1-NOTES p.6 §5.1]'
 - id: IMAGE-FORMAT
-  statement: A 512-byte header with size and sequence number; after the image a TLV area with the SHA-256 and an
-    ECDSA P-256 signature over header and image; the slot ends with the image trailer.
+  statement: A 512-byte header with size and version, whose build number is the sequence number; after the image a
+    TLV area with the SHA-256 and an ECDSA P-256 signature over header and image; the slot ends with the image trailer.
   values: {header_bytes: 512}
   source: '[RB1-NOTES p.6 §5.3]'
 - id: PUSH-POINT

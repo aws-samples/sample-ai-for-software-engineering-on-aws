@@ -369,7 +369,9 @@ class Board:
         notes give the self-test [RB1-NOTES p.6 §5.5]. Read at once it can be 0 for an image whose self-test then
         fails: for a trial image the wait for image-ok covers that, for a confirmed one (a factory image, the image
         after a revert, any later start) image-ok is set before the firmware runs. Raises TimeoutError when the
-        image does not run that long within timeout s of wall time."""
+        image does not run that long within timeout s of wall time. A reset during the wait is not reported: the
+        value is then the next start's, so a caller that needs one start compares boots() before and after (the
+        flash gate's running() does)."""
         self.wait_for(lambda: self.firmware_time_s() >= SELFTEST_BUDGET_S, timeout,
                       f"{SELFTEST_BUDGET_S:g} s of firmware time")
         return self.read_register(REG_SELFTEST, timeout)
@@ -404,6 +406,111 @@ class Board:
                 os.unlink(p)
         if os.path.isdir(self.sock_dir):
             os.rmdir(self.sock_dir)
+
+    # ---- a QEMU that keeps running between processes (the flash gate, bench/lib/gate.py) ----
+
+    @classmethod
+    def attach(cls, sock_dir, pid, log=None, timeout=5):
+        """A Board on a QEMU that already runs (started by Board in this or another process): its serial port and
+        monitor connected again. QEMU's socket chardevs (server=on) take a new client after the last one left; the
+        output before this call is not in output()."""
+        b = cls.__new__(cls)
+        b.qemu, b.cmd = None, None
+        b.sock_dir = str(sock_dir)
+        b.mon_path, b.serial_path = os.path.join(b.sock_dir, "mon"), os.path.join(b.sock_dir, "serial")
+        b.qemu_out = os.path.join(b.sock_dir, "qemu.out")
+        gdb = os.path.join(b.sock_dir, "gdb")
+        b.gdb_path = gdb if os.path.exists(gdb) else None
+        b.log = open(log, "ab") if log else None
+        b.buf, b.lock, b.proc = bytearray(), threading.Lock(), _Running(pid, marker=b.sock_dir)
+        b.serial = _connect_unix(b.serial_path, timeout)
+        b.mon = _connect_unix(b.mon_path, timeout)
+        b.mon.settimeout(10)
+        b._mon_read()
+        b.reader = threading.Thread(target=b._read_serial, daemon=True)
+        b.reader.start()
+        return b
+
+    def detach(self):
+        """Leaves QEMU running: closes this process's connections only (close() also removes the sockets)."""
+        _DETACHED.append(self.proc)  # a Popen kept, so it is not collected (and warned about) while QEMU runs
+        for s in (self.serial, self.mon):
+            try:
+                s.close()
+            except OSError:
+                pass
+        if self.log:
+            self.log.close()
+            self.log = None
+
+
+_DETACHED = []
+
+
+def _connect_unix(path, timeout):
+    end = time.time() + timeout
+    while True:
+        s = socket.socket(socket.AF_UNIX)
+        try:
+            s.connect(path)
+            return s
+        except OSError:
+            s.close()
+            if time.time() > end:
+                raise ConnectionError(f"nothing answers on {path}") from None
+            time.sleep(0.05)
+
+
+def pid_alive(pid):
+    """Whether a process runs; a zombie (exited, not yet reaped by its parent) counts as gone, and a zombie child of
+    this process is reaped."""
+    if pid <= 0:
+        return False
+    try:
+        if os.waitpid(pid, os.WNOHANG)[0] == pid:
+            return False
+    except ChildProcessError:
+        pass
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    st = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    return bool(st) and not st.startswith("Z")
+
+
+class _Running:
+    """The part of subprocess.Popen that Board uses, for a QEMU this Board did not start. kill() signals the pid only
+    while its command line still contains marker (the QEMU's socket folder, say): a pid stored earlier may belong to
+    another process by now."""
+
+    def __init__(self, pid, marker=None):
+        self.pid, self.stdout, self.marker = int(pid), None, marker
+
+    def poll(self):
+        return None if pid_alive(self.pid) else 0
+
+    def wait(self, timeout=None):
+        end = time.time() + (timeout or 1e9)
+        while pid_alive(self.pid):
+            if time.time() > end:
+                raise subprocess.TimeoutExpired("qemu", timeout)
+            time.sleep(0.05)
+        return 0
+
+    def kill(self):
+        if self.marker is not None:
+            cmd = subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(self.pid)], capture_output=True,
+                                 text=True).stdout
+            if self.marker not in cmd:
+                return  # gone, or another process with that pid now
+        try:
+            os.kill(self.pid, 9)
+        except ProcessLookupError:
+            pass
+        self.wait(10)
 
 
 class Gdb:

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Check that the RB-1 knowledge is consistent: every citation points at a page and section that exist, every fact's
-numbers are on the page it cites, the requirement, the push tests and the hazard log cite only facts and sections that
-exist, and the PDF matches the Markdown (same pages, built from the current file).
+numbers are on the page it cites, the requirement, the push and drive tests and the hazard log cite only facts and
+sections that exist, the test points are within their limits, and the PDF matches the Markdown (same pages, built from
+the current file).
 
 Needs Python 3.9+ and PyYAML; the PDF check needs poppler-utils (pdftotext, pdfinfo). --no-pdf skips it.
 Exit status: 0 all consistent, 1 a problem found, 2 usage error.
@@ -26,6 +27,7 @@ FACTS = HERE / "facts"
 CITE = re.compile(r"\[RB1-NOTES p\.(\d+) §([\d.]+)\]")
 TR_CITE = re.compile(r"\[TR §([\d.]+)\]")
 FACT_REF = re.compile(r"fact: ([A-Z][A-Z0-9-]+)")
+TEST_FILES = ("tests/push-tests.yaml", "tests/drive-tests.yaml")
 REQ_FACT = re.compile(r"`([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)`")
 problems = []
 
@@ -58,6 +60,51 @@ def page_numbers(text):
         except ValueError:
             pass
     return out
+
+
+def test_file_problems(name, tests, facts, point_problem):
+    """The problems of a test file (push or drive tests): unique point IDs, each point valid, frozen seeds, and pass
+    thresholds that each name an existing fact."""
+    out = []
+    points = tests.get("points") or []
+    ids = [pt.get("id") for pt in points]
+    if len(ids) != len(set(ids)) or not ids:
+        out.append(f"{name}: point IDs missing or not unique")
+    for pt in points:
+        msg = point_problem(pt)
+        if msg:
+            out.append(f"{name} {pt.get('id')}: {msg}")
+    if not (tests.get("seeds") or {}).get("count"):
+        out.append(f"{name}: the seeds are not frozen")
+    for key, val in (tests.get("pass") or {}).items():
+        if not isinstance(val, dict) or val.get("fact") not in facts:
+            out.append(f"{name} pass.{key}: must name an existing fact")
+    if not tests.get("pass"):
+        out.append(f"{name}: no pass thresholds")
+    return out
+
+
+def push_point_problem(pt):
+    """A push point: from the front or the back, a fraction of the rated push impulse in (0, 1]."""
+    f = pt.get("fraction")
+    if (isinstance(f, bool) or not isinstance(f, (int, float)) or not 0 < f <= 1
+            or pt.get("direction") not in ("front", "back")):
+        return "fraction must be in (0, 1] and direction front or back"
+    return None
+
+
+def drive_point_problem(envelope_m_s):
+    """A drive point: forward or back, a step or a ramp, a speed above 0 and within the drive envelope."""
+    def check(pt):
+        speed = pt.get("speed_m_s")
+        if pt.get("direction") not in ("forward", "back") or pt.get("kind") not in ("step", "ramp"):
+            return "direction must be forward or back and kind step or ramp"
+        if envelope_m_s is None:
+            return "no drive envelope to check the speed against (envelope: {fact: …} with m_s)"
+        if isinstance(speed, bool) or not isinstance(speed, (int, float)) or not 0 < speed <= envelope_m_s:
+            return f"speed_m_s must be above 0 and within the drive envelope, {envelope_m_s} m/s"
+        return None
+    return check
 
 
 def has_section(page, sec):
@@ -116,30 +163,27 @@ def main():
     texts = {name: (HERE / name).read_text(encoding="utf-8")
              for name in ("team-rules.md", "requirement.md", "hazard-log.md")}
     texts["rb1-robot-notes.md"] = notes
-    texts["tests/push-tests.yaml"] = (HERE / "tests" / "push-tests.yaml").read_text(encoding="utf-8")
-    tests = yaml.safe_load(texts["tests/push-tests.yaml"])
-    ids = [pt["id"] for pt in tests.get("points", [])]
-    if len(ids) != len(set(ids)) or not ids:
-        problem("tests/push-tests.yaml: point IDs missing or not unique")
-    for pt in tests.get("points", []):
-        if not 0 < pt["fraction"] <= 1 or pt["direction"] not in ("front", "back"):
-            problem(f"tests/push-tests.yaml {pt['id']}: fraction must be in (0, 1] and direction front or back")
-    if not (tests.get("seeds") or {}).get("count"):
-        problem("tests/push-tests.yaml: the seeds are not frozen")
-    for key, val in (tests.get("pass") or {}).items():
-        if not isinstance(val, dict) or val.get("fact") not in facts:
-            problem(f"tests/push-tests.yaml pass.{key}: must name an existing fact")
-    if not tests.get("pass"):
-        problem("tests/push-tests.yaml: no pass thresholds")
+    for name in TEST_FILES:
+        texts[name] = (HERE / name).read_text(encoding="utf-8")
+    push = yaml.safe_load(texts["tests/push-tests.yaml"]) or {}
+    for p in test_file_problems("tests/push-tests.yaml", push, facts, push_point_problem):
+        problem(p)
+    drive = yaml.safe_load(texts["tests/drive-tests.yaml"]) or {}
+    env = drive.get("envelope")
+    env_fact = facts.get(env.get("fact")) if isinstance(env, dict) else None
+    envelope = (env_fact.get("values") or {}).get("m_s") if env_fact else None
+    for p in test_file_problems("tests/drive-tests.yaml", drive, facts, drive_point_problem(envelope)):
+        problem(p)
     for name, text in texts.items():
         for p, sec in CITE.findall(text):
             cite_ok(name, p, sec)
         for sec in TR_CITE.findall(text):
             if f"**§{sec}**" not in tr and f"## §{sec} " not in tr:
                 problem(f"{name}: [TR §{sec}] — no such section in the team rules")
-    for ref in FACT_REF.findall(texts["tests/push-tests.yaml"]):
-        if ref not in facts:
-            problem(f"tests/push-tests.yaml: fact {ref} does not exist")
+    for name in TEST_FILES:
+        for ref in FACT_REF.findall(texts[name]):
+            if ref not in facts:
+                problem(f"{name}: fact {ref} does not exist")
     for ref in REQ_FACT.findall(texts["requirement.md"]):
         if ref not in facts:
             problem(f"requirement.md: fact {ref} does not exist")

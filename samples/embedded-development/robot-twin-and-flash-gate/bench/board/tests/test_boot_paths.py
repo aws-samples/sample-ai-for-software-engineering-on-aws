@@ -135,8 +135,10 @@ class BootPaths(unittest.TestCase):
         """The board runs the image with sequence number seq, its self-test passed (register 0x06 read once it is
         final, Board.selftest_result) and, when confirmed, the primary slot's trailer says so: in the flash file and,
         through the monitor, in the board's memory."""
-        self.assertEqual(b.read_register(board.REG_SEQUENCE, REG_WAIT_S), seq)
+        starts = len(b.boots())
         self.assertEqual(b.selftest_result(REG_WAIT_S), 0, "self-test failed")
+        self.assertEqual(b.read_register(board.REG_SEQUENCE, REG_WAIT_S), seq)  # after the wait: from the same start
+        self.assertEqual(len(b.boots()), starts, "the board started again while it was read")
         if confirmed:
             b.wait_for(lambda: self.primary()["image_ok"] == 0x01, REG_WAIT_S, "image-ok set")
             word = b.read_word(board.PSRAM_BASE + board.PRIMARY_OFF + board.IMAGE_OK_OFF)
@@ -366,14 +368,19 @@ class BootPaths(unittest.TestCase):
         image = bytearray(board.sign(ENV["bin"]["travel-term"], ENV["key"], 2))
         off, n = tlv(image, 0x22)
         image[off + n - 1] ^= 0xFF
-        self.assertEqual(tlv(image, 0x10), tlv(board.sign(ENV["bin"]["travel-term"], ENV["key"], 2), 0x10))
+        signed_again = board.sign(ENV["bin"]["travel-term"], ENV["key"], 2)  # another signature, the same SHA-256
+        h_off, h_n = tlv(image, 0x10)
+        self.assertEqual(tlv(signed_again, 0x10), (h_off, h_n))
+        self.assertEqual(image[h_off:h_off + h_n], signed_again[h_off:h_off + h_n], "the SHA-256 TLV changed")
         self.assertRefused(bytes(image))
 
     # ---- the known limit ----
 
     def test_accepts_a_lower_sequence_number_written_around_the_gate(self):
-        """MCUboot does not compare sequence numbers in swap mode (README, "Action gate"): an older image with a valid
-        signature written straight into the flash file is swapped in and kept. Only the flash gate refuses it."""
+        """This bootloader is built without downgrade prevention (CONFIG_MCUBOOT_DOWNGRADE_PREVENTION=n in
+        tools/mcuboot/mcuboot.conf; README, "Differences from the robot notes"), so it does not compare sequence
+        numbers: an older image with a valid signature written straight into the flash file is swapped in and kept.
+        Only the flash gate refuses it."""
         self.factory("travel-term", 5)
         self.secondary("baseline", 2)
         b = self.start()
