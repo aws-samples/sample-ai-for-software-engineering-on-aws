@@ -288,8 +288,8 @@ function LaneSituation({ lane, run, onRole, onRetry }: { lane: Lane; run: RunDet
       if (lane.awaiting_member) {
         return (
           <div className="kt-situation tone-warn">
-            <strong>⏸ 没开工：Kiro Crew「代理」里还没有成员 {lane.awaiting_member}</strong>
-            <span className="kt-deps">在「代理」→「添加团队成员」加上它（模板选同名），加上就自动开工</span>
+            <strong>⏸ 没开工：app 里还没有 agent {lane.awaiting_member}</strong>
+            <span className="kt-deps">重跑 setup.sh 注册它，加上就自动开工</span>
           </div>
         )
       }

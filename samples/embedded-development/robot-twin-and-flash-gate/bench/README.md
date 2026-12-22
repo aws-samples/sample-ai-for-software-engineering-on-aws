@@ -41,7 +41,7 @@ flash path, never balance, interrupt timing or a real flash part.
 | Flash at address 0 | Flash offset 0 is `0x21000000`, so MCUboot jumps to `0x21010200` | The PSRAM's address |
 | An erased flash reads 0xff | The simulator is set to erase to 0xff (Zephyr's board default is 0x00); a new flash file is written as 0xff | A new file of zeros reads as a bad trailer |
 | — | The MPU is off in MCUboot (`CONFIG_ARM_MPU=n`) | So it can jump into the PSRAM |
-| The bootloader does not compare sequence numbers | The same: MCUboot's downgrade prevention is not turned on (`CONFIG_MCUBOOT_DOWNGRADE_PREVENTION=n`), and a hardware counter needs a trusted store; a test pins this. MCUboot 2.5.0 has downgrade prevention for swap using scratch too (`check_downgrade_prevention()` in `boot/bootutil/src/loader.c`, with the build number compared under `CONFIG_BOOT_VERSION_CMP_USE_BUILD_NUMBER`); whether to turn it on is a design question of item 4 [RB1-NOTES p.6 §5.4], left to the team | README, "Action gate" |
+| The bootloader does not compare sequence numbers | The same: MCUboot's downgrade prevention is not turned on (`CONFIG_MCUBOOT_DOWNGRADE_PREVENTION=n`), and a hardware counter needs a trusted store; a test pins this. MCUboot 2.5.0 has downgrade prevention for swap using scratch too (`check_downgrade_prevention()` in `boot/bootutil/src/loader.c`, with the build number compared under `CONFIG_BOOT_VERSION_CMP_USE_BUILD_NUMBER`); RB1-NOTES rev 1.2 §5.4 (#86, not merged yet) has the bootloader refuse a lower sequence number; the bench turns it on in a pull request of its own once #86 is in | README, "Action gate" |
 
 The layout itself is the notes': calibration `0xC000` (4 KiB), primary slot `0x10000` and secondary slot `0x50000`
 (256 KiB, 64 sectors each), scratch `0x90000` (8 KiB, two sectors), 4 KiB sectors, a write block of 4 bytes.
@@ -278,9 +278,12 @@ signing step (build plan item 6). One key signs both, as the signing step will.
 
 ### The flash
 
-`gate.py flash MANIFEST IMAGE --results DIR --lease TOKEN`, in this order:
+`gate.py flash MANIFEST IMAGE --results DIR`, with the lease's token in `RB1_LEASE` (see "The lease's token"), waits
+for the answer and the flash and prints the entry it appended to the action record (`--submit` returns with the
+request: see "A request that returns at once"), in this order:
 
-1. **Refusals**, before anything is written or a request is made: no lease, or another session's; another action in
+1. **Refusals**, before anything is written or a request is made: no lease, or another session's; another request
+   of this lease still open (waiting for its answer, or approved and not started yet); another action in
    progress; the target `unknown`; the manifest or the image as above; the sequence rule against the image in the
    primary slot (lower refused, equal only for the same build); the check results (below); then the physical gate
    [RB1-NOTES p.7 §6.1]: battery below 50 %, not on its stand, nobody present, the motion switch on, the robot moving.
@@ -292,9 +295,13 @@ signing step (build plan item 6). One key signs both, as the signing step will.
    may have been approved and run during the approval wait, so a lower sequence number approved after a newer one is
    refused here, before anything is written.
 3. QEMU stopped: the bench's own (`board.json`, through the monitor's `quit`) and any other QEMU on that flash file,
-   and the flash file is written only once none runs. Another QEMU's file is the `mem-path` of its memory backend,
-   compared with the flash file by file identity (device and inode), so a symbolic link, a hard link or a relative
-   path is the same file; a stored pid is killed only while its command line is still that QEMU's. A backup of the
+   and the flash file is written only once none runs. Another QEMU's file is the `mem-path` of its memory backend
+   (`-object memory-backend-file,...,mem-path=`, also in its JSON form, or `-mem-path`), read from its arguments as
+   they were passed (`/proc/<pid>/cmdline` on Linux, the kernel's `KERN_PROCARGS2` on macOS; `ps` joins them with
+   spaces, which cuts a path with a space in it), compared with the flash file by file identity (device and inode),
+   so a symbolic link, a hard link or a relative path is the same file. A QEMU whose arguments cannot be read, or
+   whose `mem-path` cannot be `stat`ed, might be on the flash file: the write is refused. A stored pid is killed only
+   while its command line is still that QEMU's. A backup of the
    whole flash file in `backups/`, checked against its SHA-256. Then **the physical gate once more**, and no QEMU on
    the flash file, right before the write: a person can leave or lift the robot off its stand, or start a QEMU, while
    QEMU stops and the backup is copied. A refusal here writes nothing, so
@@ -333,7 +340,7 @@ item 3, so **the tests use fixtures in that format**; the twin version field is 
 
 ### The test move
 
-`gate.py move --lease TOKEN [--speed MM_S] [--turn DECI_DEG_S] [--seconds S]` needs the lease, one approval at the
+`gate.py move [--speed MM_S] [--turn DECI_DEG_S] [--seconds S] [--submit]` needs the lease, one approval at the
 console for the build digest of the image the board runs, the motion switch on, the robot on its stand and a person
 present; the flash's battery threshold does not apply. A move is at most 200 mm/s (the scenario page's example limit,
 "a speed of at most 0.2 m/s", [README](../README.md), "Optional AWS profile"), 180 °/s of turn (the actuator guard's
@@ -350,10 +357,47 @@ approved build, the lease and the conditions are checked again at the time of us
 switch, the stand and a person present before each frame, `motion 1` included, every 100 ms: turning the switch off,
 taking the robot off its stand or leaving stops the move at once.
 
-**Power.** `gate.py power on|off --lease TOKEN` starts or stops the emulated board. It is not one of the design page's
+**Power.** `gate.py power on|off` starts or stops the emulated board. It is not one of the design page's
 risk tiers; it sits with *observe* (the lease, no approval): it moves nothing, the firmware starts with motion
 disabled, and the bench turns the motion switch off at every start. It refuses while the target is `busy` or
 `unknown`; the lease is checked under the lock that starts it.
+
+### The lease's token
+
+`gate.py lease acquire HOLDER` prints the lease with its token. `power`, `flash`, `move` and `lease release` read the
+token from `RB1_LEASE`, never from the command line: a process's arguments can be read by every user of the host (`ps`,
+`/proc/<pid>/cmdline`) for as long as it runs, and a flash waits minutes for its answer; its environment only by its
+own user. There is no `--lease` option, for a person either: the gate cannot tell who runs it, and `export RB1_LEASE=`
+is one line (review of #81, S2).
+
+One request of a lease is open at a time: a flash or a move is refused before its request while another of the same
+lease waits for its answer or is approved and not started yet. The check and the new request are under the state lock,
+so two at once cannot both pass (review of #81, S1). Each request records the lease's `id` (in `lease.json`, not
+secret), not its token.
+
+### A request that returns at once
+
+`gate.py flash --submit` and `gate.py move --submit` return as soon as the request is in front of the console, with
+its id as JSON (`request_id`, `status`, `digest`, `detail`, `expires`), or with the refusal when one comes before any
+request. The same command without `--submit` runs as a process of its own, in a session of its own, with this
+environment (`RB1_LEASE` included, never in its arguments): it makes the request, waits for the answer and carries the
+action out, as the command without `--submit` does; the command returns once that process's request is in
+`requests/`. `gate.py status ID` then reads where the request stands:
+
+| Status | When |
+| --- | --- |
+| `pending` | No answer yet, before the time-out, and the gate process waits |
+| `approved` | Approved; the gate process checks the gate again and carries it out |
+| `refused` | Refused at the console, or refused after the approval (the physical gate, the time of use, right before the write) |
+| `expired` | No answer within `RB1_APPROVAL_TIMEOUT_S` (a refusal, recorded by `bench (timeout)`), or the gate process ended while it waited; it cannot be approved any more |
+| `done` | Carried out: the action's entry in the record (a flash's `result` says confirmed, reverted, ...) |
+| `failed` | Failed after the approval, or the gate process ended without a result (killed, say): the target is then `unknown` |
+
+Every rule above is the blocking command's, in that process: the approval for the digest prefix, used once; one action
+at a time under the state lock; a request whose process has ended cannot be approved; a busy target whose process is
+gone is `unknown`. Nothing new is stored: the status is read from the request, its decision, the target and the action
+record. The process's output is in `logs/<request id>.out`. This replaces the `robot` server's own background process
+(build plan item 6), which had to look for its new request in `gate.py state`.
 
 ### Recovery
 
@@ -369,6 +413,10 @@ is in `console.py`, not in the agents' module: `gate.py` has no recovery command
 - `console.py recover backup --backup FILE`: the whole flash file from a backup, refused unless the action record
   has the backup with this SHA-256 (the file changed since, or the bench never made it), or if the backup's
   calibration area differs from the flash's [RB1-NOTES p.6 §5.1]. The approval is for the backup's SHA-256.
+
+The person types the digest prefix after these checks, so they are made again at the time of use, under the state
+lock that starts the recovery: the secondary slot (or the backup file) and the calibration area are what they were
+when the request was made, and the previous image is still older than the running one.
 
 Both write flash, so both need the flash's physical gate [RB1-NOTES p.7 §6.1] before the request and again right
 before the write, and the robot shows "flashing" with the motion switch held off while they run. Both stop QEMU, back
@@ -390,17 +438,21 @@ with `zh`) shows it in Chinese, with the words of the in-vehicle Kiro Crew app (
 
 A reconcile is for an `unknown` target only. It shows the facts (QEMU on the flash file, both slots, the calibration
 area, the running image over the link), and the person confirms them. It records `off` when no QEMU runs on the flash
-file, `known` when only the bench's QEMU runs and its link answers, and refuses anything else (another QEMU, a link that
-does not answer): the person stops that QEMU first. The probe takes seconds, so the state is written under the state
+file, `known` when only the bench's QEMU runs, `board.json` gives `RB1_FLASH` as its flash file and its link answers,
+and refuses anything else (another QEMU, the bench's QEMU on another file, a link that does not answer): the person
+stops that QEMU first. The probe takes seconds, so the state is written under the state
 lock, and only if the target is still the same `unknown`.
 
 ```bash
 export RB1_FLASH=~/workplace/robot-bench/flash.bin RB1_BOOTLOADER_DIR=~/workplace/robot-bench/mcuboot \
     RB1_MANIFEST_KEY=~/workplace/robot-bench/keys/bench-ec-p256.pub.pem RB1_TWIN_VERSION=<twin version>
 python3 bench/console.py --lang zh                       # in a terminal of its own
-python3 bench/lib/gate.py lease acquire alice            # the agents' side
-python3 bench/lib/gate.py power on --lease <token>
-python3 bench/lib/gate.py flash travel-term.manifest.json travel-term.signed.bin --results <results> --lease <token>
+python3 bench/lib/gate.py lease acquire alice            # the agents' side: prints the token
+export RB1_LEASE=<token>
+python3 bench/lib/gate.py power on
+python3 bench/lib/gate.py flash travel-term.manifest.json travel-term.signed.bin --results <results>  # waits
+python3 bench/lib/gate.py flash travel-term.manifest.json travel-term.signed.bin --results <results> --submit
+python3 bench/lib/gate.py status <request id>                 # pending until a person answers at the console
 ```
 
 ### Differences from the in-vehicle bench
@@ -410,7 +462,7 @@ python3 bench/lib/gate.py flash travel-term.manifest.json travel-term.signed.bin
 | Supply voltage and KL15 | Battery %, moving, on its stand, a person present, the motion switch | The robot notes' conditions [RB1-NOTES p.7 §6] |
 | A deploy is approved for the build digest | A flash is approved for the payload's SHA-256, the exact bytes written, with the manifest showing the build digest; a test move for the build digest of the running image | The gate writes a signed image, not a build; the bytes written are what the person approves |
 | A deploy needs the target `known` | A flash runs from `off` or `known` | The gate stops QEMU itself before it writes |
-| A reconcile from any state but `busy`, written after the probe without the lock | From `unknown` only, written under the lock if the target did not change during the probe | Review of this pull request (M1); the in-vehicle console is to follow in a pull request of its own |
+| A reconcile from any state but `busy`, written after the probe without the lock | From `unknown` only, written under the lock if the target did not change during the probe | Review of #76 (M1); the in-vehicle console follows in #85 |
 | No lease | One session holds the robot at a time | Scenario page, section 4 |
 | No recovery | Recovery, its own tier and approval, from the console | Scenario page, section 4 |
 | No check of check results at the bench | Every check PASS for the build being flashed | Scenario page, "Action gate" |
@@ -449,16 +501,23 @@ that nothing was written.
 | `test_flash.py` `test_travel_term_is_flashed_and_confirms_itself` | Approved through `console.py`, whose Chinese status shows the request: backup, write, read-back, test swap, confirmation, the board runs sequence 2, the record has every digest, the motion switch is off (and a start of the controller turned it off) | pass | pass |
 | `test_long_multiply_goes_back_to_the_previous_image` | Its known-answer test fails, the board resets itself, MCUboot goes back: the record says `reverted`, sequence 1 runs | pass | pass |
 | `test_the_gates_time_out_resets_through_the_monitor` | The trial image held at `boot_confirm_primary` by a hardware breakpoint (QEMU's gdbstub), a time-out of 1 s: the gate resets the board through the monitor after 1 s and MCUboot goes back | pass | pass |
-| `test_a_lower_sequence_approved_after_a_newer_flash_is_refused` | Two flash requests pending, sequence 5 and 3; 5 approved and confirmed first, then 3 approved: refused at the time of use, nothing written, 5 still runs | pass | pass |
+| `test_a_lower_sequence_approved_after_a_newer_flash_is_refused` | With the one-open-request rule taken out, two flash requests pending, sequence 5 and 3; 5 approved and confirmed first, then 3 approved: refused at the time of use, nothing written, 5 still runs | pass | pass |
 | `test_a_refusal_right_before_the_write_starts_the_board_again` | The board ran; nobody present after the backup: refused before the write, nothing written, the board started again and `known` | pass | pass |
 | `test_an_interrupted_write_leaves_the_target_unknown_and_the_backup_restores_it` | `gate.py flash` killed about 12 sectors into the write: QEMU was stopped, only the secondary slot changed, the target is `unknown`; flash, move, power and recovery are refused, `gate.py state` works; `console.py reconcile` gives `off`; `console.py recover backup` gives back the flash file byte for byte and sequence 1 runs | pass | pass |
+| `test_gate_py_flash_waits_for_the_result_and_prints_the_entry_it_appended` | `gate.py flash` with no option is still running when its request is made, and ends after the approval with exit 0 and, as its output, the flash entry it appended to the record (`confirmed`, sequence 2) | pass | pass |
+| `test_a_request_that_returned_at_once_is_carried_out_after_the_approval` | `gate.py flash --submit` returns `pending` with the request id; approved with `console.py approve`, the gate's own process flashes and `gate.py status` reads `done`, `confirmed`, the target `known`, sequence 2 runs | pass | pass |
 | `test_recovery_marks_the_previous_image_for_the_next_start` | After `travel-term` confirmed, `previous` writes `baseline` back as a test image (its image and TLVs equal the factory image's) and it confirms itself | pass | pass |
 | `test_a_test_move` | Refused with the switch off; with it on and the battery at 11 %, the firmware reports motion enabled and `on_stand`, wheels at 0, motion off afterwards; turning the switch off, or nobody present, ends a 20 s move at once | pass | pass |
 | `test_flash.py` `ConfirmedImageWithAFailingSelfTest` | `long-multiply` as the confirmed factory image: after `power on` the image record has the known-answer bit (0x40), a test move is refused before any request, and a restored backup of that flash is `restored, self-test failed` | pass | pass |
 | `test_refusals.py` (42 tests) | Each refusal of step 1, each in its own test (a field missing and the check results with sub-tests), including an unknown signed field, a private key as the verifying key and an equal sequence number for another build (and a re-flash of the same build passing it); an approval used once and only for its digest; the physical gate checked again after the approval and right before the write; the lease changing hands during the approval wait; recovery under the flash's physical gate, before the request and before the write; a read-back mismatch leaves the target `unknown` without a retry; the lease; the state directory's modes; the record only grows; the motion switch during a flash; the console's settings, scenario and Chinese view | 42 pass | 42 pass |
+| `test_refusals.py` `Submit` (10 tests) | `gate.py flash --submit` returns `pending` before any answer (and a refusal before a request at once); `status` reads `pending`, `approved` during the write, `failed` with the target `unknown`, `refused` at the console and after the approval, `expired` after the time-out and when the gate process was killed while it waited (neither can be approved then); a gate process killed during the write leaves the target `unknown`; a second request is refused while the first runs; an unknown id and a path as the id are refused. `gate.py flash` with no option waits for the answer and ends with it (`--wait` is refused as unknown). One open request per lease: a second flash, by `--submit` or not, and a move request are refused while the first waits, approved-not-started counts as open, and of two `--submit`s at once one passes. The token: while a request waits, no process's arguments (`ps -ww -A`, and each gate process's own) hold it, `--submit`'s gate process included; without `RB1_LEASE` the gate refuses, and `--lease` is refused as unknown | 10 pass | 10 pass |
+| `test_refusals.py` `Lease.test_gate_py_releases_the_lease_of_rb1_lease` | `gate.py lease release TOKEN` is refused (exit 2), `RB1_LEASE` with another token is refused, `RB1_LEASE` with the token releases the lease | pass | pass |
+| `test_flash.py` `test_a_qemu_on_a_path_with_spaces_is_refused_before_the_write_and_stopped` | A QEMU started on the flash file through a symbolic link in a folder with spaces in its name: found by its arguments, the write refused while it runs, then stopped | pass | pass |
+| `test_refusals.py` `OtherQemu` (4 tests added) | A QEMU on a path with a space is found, refused before the write and stopped; the same with several spaces, `=` and `,` (written `,,`) in the path, `-mem-path FILE`, `-object`'s JSON form and a relative path with a space; a QEMU whose `mem-path` cannot be `stat`ed refuses the write and the reconcile; `board.json` naming another flash file than `RB1_FLASH` refuses the reconcile, a symbolic link to `RB1_FLASH` gives `known` | 4 pass | 4 pass |
+| `test_refusals.py` `RecoveryAtTheTimeOfUse` (4 tests) | While the person types the digest prefix the secondary slot is replaced, the running image is replaced (the previous image no longer older), the backup file changes, or the calibration area changes: each refused at the start, after the approval, nothing written | 4 pass | 4 pass |
 
-`test_refusals.py` in 10.9 s and `test_flash.py` (9 tests) in 72.0 s on 8.2.2 (in the board image on an arm64 host);
-20.7 s and 78.7 s on 11.1.3. Every read of a running image's self-test now waits for 2 s of firmware time.
+`test_refusals.py` (83 tests) in 53.9 s and `test_flash.py` (14 tests) in 92.2 s on 8.2.2 (in the board image on an
+arm64 host); 91.1 s and 108.3 s on 11.1.3. Every read of a running image's self-test now waits for 2 s of firmware time.
 
 Not tested here: the interactive console (its subcommands are); power loss during the write beyond killing the
 process (the file has no power-loss model); the real check results (#72) and the real twin version (item 3); a

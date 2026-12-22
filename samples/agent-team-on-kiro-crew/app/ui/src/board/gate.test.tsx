@@ -79,6 +79,6 @@ test('the start form says an optional post whose member is not on Crew sits the 
     matched: ['双十一'], why: '', others: [], roster: [], teams: [],
   } as RoutePick
   render(<TeamPick pick={pick} />)
-  expect(screen.getByTestId('kt-pick-unhired')).toHaveTextContent('动效设计师还没入职，这次不参与（在 Crew「代理」里加上 taoyuan-motion-agent，再交给团队就会带上它）')
+  expect(screen.getByTestId('kt-pick-unhired')).toHaveTextContent('动效设计师还没入职，这次不参与（app 里加上 agent taoyuan-motion-agent，再交给团队就会带上它）')
   expect(screen.getByText(/测试工程师还没加入团队/)).toHaveTextContent('没加的话轮到它时会停下等')
 })

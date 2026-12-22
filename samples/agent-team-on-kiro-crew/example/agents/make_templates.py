@@ -1,19 +1,23 @@
-"""Build the Kiro agent templates of the example company's team: AWS AI-DLC's official experts (their definitions
-verbatim as the prompt, plus how to work in Kiro Crew at that company) and one expert the company adds itself (brand motion).
+"""Build the agents of the example company's team, which the app ships to Kiro Crew: AWS AI-DLC's official experts
+(their definitions verbatim as the prompt, plus how to work in Kiro Crew at that company) and one expert the company
+adds itself (brand motion).
 
-    python3 make_templates.py <vendor/aidlc-workflows/agents> <out dir> <kirocrew binary>
+    python3 make_templates.py <vendor/aidlc-workflows/agents> <out dir>
 
-桃源科技: the 14 experts under their official names and taoyuan-motion-agent. Each template is named after its member
-plus ``-template`` (aidlc-product-agent-template for the member aidlc-product-agent): Kiro Crew 0.11 does not let a
-member share its template's name.
-Writes <out>/<name>-template.json, one per agent. Nothing else is touched; scripts/install-example.sh copies them to
-~/.kiro/agents/.
+桃源科技: the 14 experts under their official names and taoyuan-motion-agent. Writes <out>/<name>.json, one Kiro agent
+spec per expert, named as the team files' ``member``. app/scripts/dev-install.sh writes them to app/agents/, and
+app.json lists them under ``agents``: Kiro Crew registers them when it enables the app and removes them when it
+disables or uninstalls it. Nothing else is touched.
+
+The specs name no MCP server: ``@kirocrew-core/local_knowledge_search`` in ``tools`` is enough, Kiro Crew adds its own
+server to an app's agent when it registers it (Kiro Crew 0.16).
 """
 import json
+import re
 import sys
 from pathlib import Path
 
-OFFICIAL, OUT, KIROCREW = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+OFFICIAL, OUT = Path(sys.argv[1]), Path(sys.argv[2])
 
 # display name, one line in Chinese (what Kiro Crew's Teammates page shows)
 TEAM = {
@@ -33,7 +37,8 @@ TEAM = {
     "aidlc-composer-agent": ("组队 Composer", "AI-DLC 组队：按 scope 选阶段和专家"),
 }
 CUSTOM = "taoyuan-motion-agent"
-SUFFIX = "-template"  # template = member name + SUFFIX
+# what every expert may use; the knowledge search is the one Kiro Crew tool it needs
+TOOLS = ["fs_read", "fs_write", "execute_bash", "@kirocrew-core/local_knowledge_search"]
 
 CREW = """
 
@@ -53,6 +58,9 @@ def official_prompt(name: str) -> str:
     if text.startswith("---"):
         text = text.split("---", 2)[2]
     text = text.replace("{{HARNESS_DIR}}", "aidlc/official").strip()
+    # Kiro Crew reads {NAME} in an app's agent as a value it fills in, and does not register an agent with one it does
+    # not know: the experts' own {INVOKE} and the like are written <INVOKE> instead.
+    text = re.sub(r"\{([A-Z][A-Z0-9_]*)\}", r"<\1>", text)
     if len(text) > 12000:  # the composer's playbook is 60 KB; it does not take part in these runs
         text = text[:12000].rsplit("\n", 1)[0] + "\n\n（以下省略，完整定义见 aidlc/official/agents/" + name + ".md）"
     return text + CREW
@@ -60,14 +68,13 @@ def official_prompt(name: str) -> str:
 
 def template(name: str, display: str, desc: str, prompt: str) -> dict:
     return {
-        "name": name + SUFFIX,
+        "name": name,
         "description": f"{display} · {desc}",
         "prompt": prompt,
-        "tools": ["fs_read", "fs_write", "execute_bash", "@kirocrew-core"],
-        "allowedTools": ["fs_read", "fs_write", "execute_bash", "@kirocrew-core"],
+        "tools": list(TOOLS),
+        "allowedTools": list(TOOLS),
         "includeMcpJson": False,
         "includeCrewContext": False,
-        "mcpServers": {"kirocrew-core": {"command": KIROCREW, "args": ["mcp-core"]}},
     }
 
 
@@ -88,7 +95,7 @@ AWS AI-DLC 的 14 位官方专家里没有动效这个角色。桃源科技的�
 
 
 def write(name: str, t: dict) -> None:
-    (OUT / f"{name}{SUFFIX}.json").write_text(json.dumps(t, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    (OUT / f"{name}.json").write_text(json.dumps(t, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 def main() -> None:
@@ -96,7 +103,7 @@ def main() -> None:
     for name, (display, desc) in TEAM.items():
         write(name, template(name, display, desc, official_prompt(name)))
     write(CUSTOM, template(CUSTOM, "品牌动效", "桃源科技自定义：活动页和大屏的品牌动效", MOTION + CREW))
-    print(f"{len(TEAM) + 1} templates -> {OUT}")
+    print(f"{len(TEAM) + 1} agents -> {OUT}")
 
 
 if __name__ == "__main__":

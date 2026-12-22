@@ -1,9 +1,9 @@
 """The gateway's own chat API, called as this app (the backend runs inside the gateway process).
 
-Auth: the install secret ``<app dir>/.app_secret`` is exchanged at
-``POST /api/apps/<app>/token`` (header ``X-App-Secret``) for a 5-minute token sent as ``?token=``; it is renewed a
-minute early, and a credential refusal (``X-Auth-Required``) is retried once with a fresh one. Only loopback is
-ever called, and neither the secret nor the token goes into a log line or an error message.
+Auth: an app token from the host (``ctx.app_token()``, Kiro Crew 0.16: the gateway keeps the app's secret where the
+app cannot read it and hands an in-process backend a token instead), sent as ``?token=``; it is renewed every 4
+minutes, and a credential refusal (``X-Auth-Required``) is retried once with a fresh one. Only loopback is ever
+called, and the token goes into no log line or error message.
 """
 
 from __future__ import annotations
@@ -11,8 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Awaitable, Callable
 from urllib.parse import quote
 
 TOKEN_MAX_AGE = 240.0
@@ -49,9 +48,9 @@ def q(key: str) -> str:
 
 
 class Gateway:
-    def __init__(self, app: str, secret_file: Path, *, base: Callable[[], str] = base_url,
+    def __init__(self, app: str, app_token: Callable[[], Awaitable[str]] | None, *, base: Callable[[], str] = base_url,
                  clock: Callable[[], float] | None = None) -> None:
-        self.app, self._secret_file, self._base = app, Path(secret_file), base
+        self.app, self._app_token, self._base = app, app_token, base
         self._clock = clock
         self._token: str | None = None
         self._token_at = 0.0
@@ -79,23 +78,12 @@ class Gateway:
         async with self._lock:
             if self._token and self._now() - self._token_at < TOKEN_MAX_AGE:
                 return self._token
-            path = f"/api/apps/{self.app}/token"
-            secret = (await asyncio.to_thread(self._secret_file.read_text, encoding="utf-8")).strip()
-            if not secret:
-                raise GatewayError(0, "the app secret is empty", "no_secret", path)
-            try:
-                async with self._client().post(self._base() + path, headers={"X-App-Secret": secret}) as resp:
-                    status, text = resp.status, await resp.text()
-            except Exception as exc:  # noqa: BLE001
-                raise GatewayError(0, f"gateway unreachable ({type(exc).__name__})", "unreachable", path) from None
-            token = None
-            if status == 200:
-                try:
-                    token = (json.loads(text) or {}).get("token")
-                except ValueError:
-                    token = None
+            if self._app_token is None:
+                raise GatewayError(0, "this Kiro Crew gives the app no token: the sample needs Kiro Crew 0.16 or newer",
+                                   "no_app_token")
+            token = await self._app_token()
             if not isinstance(token, str) or not token:
-                raise GatewayError(status, "app token exchange was refused", "token_exchange", path)
+                raise GatewayError(0, "Kiro Crew issued no app token", "token_exchange")
             self._token, self._token_at = token, self._now()
             return token
 
@@ -146,8 +134,8 @@ class Gateway:
 
     async def create_slot(self, *, name: str, title: str, folder_id: str, model: str = "", memory_mode: str = "incognito",
                           agent: str = "", agent_kind: str = "") -> dict[str, Any]:
-        """*agent*: a Crew member (its template, workspace and model) or, with *agent_kind* ``template``, a template
-        file of ~/.kiro/agents; KiroCrew answers 409 ``agent_choice_unavailable`` when the kind asked for is not there."""
+        """*agent* with *agent_kind* ``template``: an agent template, here one this app ships (``agents`` in app.json);
+        KiroCrew answers 409 ``agent_choice_unavailable`` when the agent asked for is not there."""
         body: dict[str, Any] = {"name": name, "title": title, "folder_id": folder_id, "memory_mode": memory_mode}
         if model:
             body["model"] = model
@@ -159,10 +147,13 @@ class Gateway:
         return data if isinstance(data, dict) else {}
 
     async def members(self) -> list[dict[str, Any]]:
-        """The Crew members (「代理」): name, template, workspace (needs ``/api/agents`` in the app's permissions)."""
-        data = await self.request("GET", "/api/agents")
-        rows = data.get("agents") if isinstance(data, dict) else data
-        return [r for r in rows or [] if isinstance(r, dict)]
+        """The team's members: the agents this app ships, as Kiro Crew registered them when it enabled the app
+        (``GET /api/agents/templates``, files ``<app>--<agent>.json``; needs ``/api/agents`` in the app's permissions)."""
+        data = await self.request("GET", "/api/agents/templates")
+        rows = data.get("templates") if isinstance(data, dict) else data
+        prefix = f"{self.app}--"
+        return [{"name": r.get("name"), "filename": r.get("filename")} for r in rows or []
+                if isinstance(r, dict) and str(r.get("filename") or "").startswith(prefix) and r.get("name")]
 
     async def models(self) -> list[dict[str, Any]]:
         """The models Kiro Crew offers (``/api/models``, in the app's permissions): id, name, description, credit rate."""

@@ -168,7 +168,7 @@ def test_the_split_the_product_role_proposes_becomes_the_assignments_and_the_tas
 def test_a_finished_run_shows_the_team_as_it_was_when_it_ended_and_a_live_one_the_team_now(tmp_path):
     board = mod("board")
 
-    class Crew:  # what the service knows of Crew's 「代理」 page right now
+    class Crew:  # what the service knows of the app's registered agents right now
         names = {"aidlc-product-agent", "taoyuan-motion-agent", "taoyuan-new-agent"}
 
         def member_names(self, workspace=None):

@@ -15,7 +15,8 @@ Pass:
 - every `#define` of the project's `src/limits.h` names the fact it implements or says "design choice" [TR §1.6];
 - every hazard of the hazard log is verified by a check that exists in `checks/` or by one of the gates of the
   scenario page, section 3;
-- the twin's parameters, once the twin exists (build plan item 3), each cite a fact entry;
+- the twin's parameters, once the twin exists (build plan item 3), cite fact entries that exist: the fact IDs its
+  model (`twin/model/*.xml`) names and those its harness (`twin/harness/*.py`) reads as `facts["…"]`;
 - "fall" means the same everywhere: the requirement's acceptance criteria, the push tests, the drive tests and, once the
   twin exists, its fall judging use one fall fact; the firmware's fall stop cites the fact the requirement's fall-stop
   criterion cites; every angle and hold stated with a fall fact is that fact's.
@@ -329,13 +330,25 @@ def twin_own_numbers(text):
     for t in tokens:
         if t.type not in (tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT):
             by_line.setdefault(t.start[0], []).append(t)
-    numbered = {}  # name -> the number a statement `name = <number>` of the file sets it to
+    numbered = {}  # name -> the number a statement of the file sets it to: `lim = 60.0`, `lim: float = (-60)`
+    skip = ("(", ")", "+", "-")
     for line in by_line.values():
-        s = [t for t in line if t.type != tokenize.NEWLINE]
-        sign = 1 if len(s) == 3 else (-1 if len(s) == 4 and s[2].string == "-" else 0)
-        if sign and s[0].type == tokenize.NAME and s[1].string == "=" and s[-1].type == tokenize.NUMBER:
+        for i, t in enumerate(line):
+            if t.type != tokenize.NAME or i + 1 >= len(line):
+                continue
+            j = i + 1
+            if line[j].string == ":" and j + 2 < len(line) and line[j + 1].type == tokenize.NAME:
+                j += 2  # an annotation
+            if i != 0 or line[j].string != "=":  # a statement, not a keyword argument or a parameter's default
+                continue
+            rest = line[j + 1:]
+            k = next((m for m, x in enumerate(rest) if x.string not in skip), None)
+            if k is None or rest[k].type != tokenize.NUMBER or \
+                    (k + 1 < len(rest) and rest[k + 1].string not in (")", ",", ":")):
+                continue
             try:
-                numbered[s[0].string] = sign * float(s[-1].string.replace("_", ""))
+                numbered[t.string] = (-1 if "-" in [x.string for x in rest[:k]] else 1) * \
+                    float(rest[k].string.replace("_", ""))
             except ValueError:
                 pass
     found = []
@@ -357,15 +370,21 @@ def twin_own_numbers(text):
                 except ValueError:
                     continue
                 rounding = calls and calls[-1] == "round" and prev is not None and prev.string == ","
-                j = i - 2 if prev is not None and prev.string == "-" else i - 1
+                j = i - 1
+                while j >= 0 and line[j].string in skip:  # a sign or brackets between: `> -(0.785)`
+                    j -= 1
                 compared = j >= 0 and line[j].string in ("<", ">", "<=", ">=")
                 if (about_fall and v not in (0, 1) and not rounding) or ((about_tilt or about_fall) and compared
                                                                          and v != 0):
-                    found.append((n, ("-" if j == i - 2 else "") + t.string))
+                    found.append((n, ("-" if prev is not None and prev.string == "-" else "") + t.string))
             elif t.type == tokenize.NAME and numbered.get(t.string, 0) != 0 and (about_tilt or about_fall):
-                nxt = line[i + 1] if i + 1 < len(line) else None
-                compared = (prev is not None and prev.string in ("<", ">", "<=", ">=")) or \
-                    (nxt is not None and nxt.string in ("<", ">", "<=", ">="))
+                j, k = i - 1, i + 1
+                while j >= 0 and line[j].string in skip:
+                    j -= 1
+                while k < len(line) and line[k].string == ")":
+                    k += 1
+                compared = (j >= 0 and line[j].string in ("<", ">", "<=", ">=")) or \
+                    (k < len(line) and line[k].string in ("<", ">", "<=", ">="))
                 if compared and not (prev is not None and prev.string == "."):
                     found.append((n, f"{t.string} = {numbered[t.string]:g}"))
     return found
@@ -405,10 +424,14 @@ def fall_problems(requirement, tests_text, limits_h, facts, twin_dir=None, drive
     details["requirement"] = fall
     # The push tests, and the drive tests where there are some, judge a fall by the requirement's fact.
     for name, text in (("push-tests.yaml", tests_text), ("drive-tests.yaml", drive_text)):
-        tests = (yaml.safe_load(text) or {}) if text is not None else {}
+        if text is None:
+            continue
+        tests = yaml.safe_load(text) or {}
         for key, v in (("fall", tests.get("fall")), ("pass.no_fall", (tests.get("pass") or {}).get("no_fall"))):
             got = v.get("fact") if isinstance(v, dict) else None
-            if fall and v is not None and got != fall:
+            if v is None:
+                problems.append(f"tests/{name} has no {key}; it judges a fall by the requirement's fall fact")
+            elif fall and got != fall:
                 problems.append(f"tests/{name} {key} cites {got}; the requirement judges a fall by {fall}")
     # The firmware's fall stop: the fact the requirement's fall-stop criterion cites, with that fact's values.
     loop_ms = ((facts.get("LOOP-PERIOD") or {}).get("values") or {}).get("ms")
@@ -468,6 +491,39 @@ def fall_problems(requirement, tests_text, limits_h, facts, twin_dir=None, drive
     return problems, details
 
 
+# In the twin's model, a fact ID; not a document, a licence or a digest that looks like one.
+NOT_FACT = re.compile(r"^(?:RB1-|REQ-|TR-|HL-|AC-|PT-|DT-|SHA-|MIT-|RB-\d)")
+FACTS_READ = re.compile(r"""\bfacts\s*\[\s*["']([A-Za-z0-9-]+)["']\s*\]""")
+
+
+def twin_parameter_problems(twin_dir, facts):
+    """(problems, details) of the twin's parameters: every fact ID its model names (twin/model/*.xml, in the comments
+    that give each value its source) and every fact its harness reads (twin/harness/*.py, facts["…"]) is a fact entry;
+    and, for a twin with a parameter file (twin/params.yaml), each `fact: …` of it. The values themselves are compared
+    with the facts by the twin's own tests (twin/tests/test_model.py)."""
+    twin_dir = pathlib.Path(twin_dir)
+    if not twin_dir.is_dir():
+        return [], "no twin in this release (build plan item 3)"
+    problems, cited = [], 0
+    files = sorted((twin_dir / "model").glob("*.xml")) + sorted((twin_dir / "harness").glob("*.py"))
+    if (twin_dir / "params.yaml").is_file():
+        files.append(twin_dir / "params.yaml")
+    if not any(f.suffix == ".xml" for f in files) and not (twin_dir / "params.yaml").is_file():
+        problems.append("twin/: no model (twin/model/*.xml) whose parameters cite fact entries")
+    for path in files:
+        text = path.read_text(errors="replace")
+        if path.suffix == ".xml":
+            ids = [f for f in ANY_FACT.findall(text) if not NOT_FACT.match(f)]
+        elif path.suffix == ".py":
+            ids = FACTS_READ.findall(text)
+        else:
+            ids = re.findall(r"fact: ([A-Z][A-Z0-9-]+)", text)
+        cited += len(ids)
+        rel = f"twin/{path.relative_to(twin_dir).as_posix()}"
+        problems += [f"{rel} cites {f}, which is not a fact entry" for f in sorted(set(ids)) if f not in facts]
+    return problems, f"checked: {cited} citations in {len(files)} files"
+
+
 def hazard_problems(hazards, checks_dir):
     problems = []
     rows = table_rows(hazards, r"HL-\d+")
@@ -512,13 +568,8 @@ def body(args, r):
                                                   (k / "tests" / "push-tests.yaml").read_text(), limits_h, facts,
                                                   c.SAMPLE_DIR / "twin", drive.read_text() if drive.is_file() else None)
     fails += lp + hp + fp
-    twin_params = c.SAMPLE_DIR / "twin" / "params.yaml"
-    if twin_params.is_file():
-        fails += [f"twin/params.yaml cites {f}, which is not a fact entry"
-                  for f in re.findall(r"fact: ([A-Z][A-Z0-9-]+)", twin_params.read_text()) if f not in facts]
-        r.data["details"]["twin_parameters"] = "checked"
-    else:
-        r.data["details"]["twin_parameters"] = "no twin in this release (build plan item 3)"
+    tp, r.data["details"]["twin_parameters"] = twin_parameter_problems(c.SAMPLE_DIR / "twin", facts)
+    fails += tp
     blocked, frozen_fails = frozen_problems(k, c.CHECKS_DIR / "frozen.json", lim["frozen_files"], facts,
                                             lim["frozen_folders"])
     r.data["details"]["frozen_files"] = len(frozen)

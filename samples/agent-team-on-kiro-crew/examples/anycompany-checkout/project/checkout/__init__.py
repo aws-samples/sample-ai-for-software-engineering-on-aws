@@ -1,0 +1,1 @@
+"""AnyCompany checkout service."""
