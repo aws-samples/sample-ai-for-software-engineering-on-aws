@@ -352,6 +352,17 @@ class Lease(fx.GateCase):
             gate.move(self.token)
         self.assertEqual(rs.acquire_lease("another session")["holder"], "another session")
 
+    def test_gate_py_releases_the_lease_of_rb1_lease(self):
+        """S2: `lease release` takes the token from RB1_LEASE, not as an argument."""
+        def cli(*args, **env):
+            return subprocess.run([sys.executable, str(fx.LIB / "gate.py"), "lease", *args], capture_output=True,
+                                  text=True, timeout=20, env={**os.environ, **env}).returncode
+        self.assertEqual(cli("release", self.token), 2)
+        self.assertEqual(cli("release", RB1_LEASE="not-the-token"), 1)
+        self.assertTrue(rs.lease())
+        self.assertEqual(cli("release"), 0)
+        self.assertIsNone(rs.lease())
+
 
 class Console(fx.GateCase):
 
@@ -974,7 +985,7 @@ class Submit(fx.GateCase):
 
     def submit(self, seq=2):
         rc, out, err = self.cli("flash", str(self.manifest("travel-term", seq)), str(self.image("travel-term", seq)),
-                                "--results", str(self.results("travel-term")), "--lease", self.token)
+                                "--results", str(self.results("travel-term")), "--submit")
         self.assertEqual(rc, 0, err)
         return json.loads(out)
 
@@ -1021,7 +1032,7 @@ class Submit(fx.GateCase):
         # A refusal before any request comes back at once, as the gate's refusal.
         rc, _, err = self.cli("flash", str(self.manifest("travel-term", 2, key=ENV["other_key"])),
                               str(self.image("travel-term", 2)), "--results", str(self.results("travel-term")),
-                              "--lease", self.token)
+                              "--submit")
         self.assertEqual(rc, 1)
         self.assertIn("refused: manifest:", err)
 
@@ -1080,27 +1091,120 @@ class Submit(fx.GateCase):
         self.assertIn("ended without a result", s["why"])
         self.assertEqual(rs.target()["state"], "unknown")
         rc, _, err = self.cli("flash", str(self.manifest("travel-term", 2)), str(self.image("travel-term", 2)),
-                              "--results", str(self.results("travel-term")), "--lease", self.token)
+                              "--results", str(self.results("travel-term")), "--submit")
         self.assertEqual(rc, 1)
         self.assertIn("the target is unknown", err)
 
-    def test_two_requests_do_not_run_at_once(self):
-        os.environ["RB1_SECTOR_WRITE_S"] = "0.1"  # about 6 s of writing, for the third request during it
-        a, b = self.submit(2)["request_id"], self.submit(3)["request_id"]
+    def test_a_request_during_an_action_is_refused(self):
+        os.environ["RB1_SECTOR_WRITE_S"] = "0.1"  # about 6 s of writing, for the second request during it
+        a = self.submit(2)["request_id"]
         self.approve(a)
-        self.approve(b)
         end = time.time() + 30
         while rs.target()["state"] != "busy" and time.time() < end:
             time.sleep(0.02)
-        rc, _, err = self.cli("flash", str(self.manifest("travel-term", 4)), str(self.image("travel-term", 4)),
-                              "--results", str(self.results("travel-term")), "--lease", self.token)
+        rc, _, err = self.cli("flash", str(self.manifest("travel-term", 3)), str(self.image("travel-term", 3)),
+                              "--results", str(self.results("travel-term")), "--submit")
         self.assertEqual(rc, 1)
         self.assertIn("another action is in progress", err)
-        ends = {rid: self.until(rid, "refused", "failed", "done") for rid in (a, b)}
-        self.assertEqual(sorted(s["status"] for s in ends.values()), ["failed", "refused"], ends)
-        refused = next(s for s in ends.values() if s["status"] == "refused")
-        self.assertIn("the target is busy", refused["why"])
+        self.assertEqual(self.until(a, "refused", "failed", "done")["status"], "failed")
         self.assertEqual(len([e for e in self.events("write") if e.get("stage") == "started"]), 1)
+
+    def flash_args(self, seq=2):
+        return ["flash", str(self.manifest("travel-term", seq)), str(self.image("travel-term", seq)),
+                "--results", str(self.results("travel-term"))]
+
+    def popen(self, *args, env=None):
+        p = subprocess.Popen([sys.executable, str(fx.LIB / "gate.py"), *args], stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True, env=env)
+        self.addCleanup(lambda: p.poll() is None and p.kill())
+        return p
+
+    def request_of(self, pid, within=15):
+        end = time.time() + within
+        while time.time() < end:
+            mine = [r for r in rs.pending() if r["pid"] == pid]
+            if mine:
+                return mine[0]
+            time.sleep(0.05)
+        self.fail(f"no request of process {pid} within {within} s")
+
+    def test_without_submit_a_flash_waits_for_its_answer_and_prints_it(self):
+        """The default is the blocking command of 0578c3e: the process that asks waits for the answer and ends with
+        it (#83's app and the README's steps read its output). Here a refusal at the console; test_flash.py has an
+        approved one."""
+        p = self.popen(*self.flash_args())
+        req = self.request_of(p.pid)
+        time.sleep(1)
+        self.assertIsNone(p.poll(), "gate.py flash returned before the answer")
+        rs.decide(req["id"], "refused", "alice (test)", "not now")
+        out, err = p.communicate(timeout=30)
+        self.assertEqual((p.returncode, out, err), (1, "", "refused: refused (alice (test)): not now\n"))
+        # --wait is gone: the blocking command needs no option.
+        rc, _, err = self.cli(*self.flash_args(), "--wait")
+        self.assertEqual(rc, 2)
+        self.assertIn("unrecognized arguments: --wait", err)
+
+    def test_one_open_request_per_lease(self):
+        """Qiang's review of #81, S1: one session cannot have two requests waiting at the console at once, whichever
+        way they are made (--submit, the blocking command, a flash and a move)."""
+        rid = self.submit(2)["request_id"]
+        open_ = f"this session's request {rid} (flash) is still open: one request of a lease at a time"
+        for args in (self.flash_args(3) + ["--submit"], self.flash_args(3)):
+            with self.subTest(args=args[-1]):
+                rc, _, err = self.cli(*args)
+                self.assertEqual((rc, err.strip()), (1, f"refused: {open_}"))
+        # A move is a request of the lease too (test_flash.py runs one on the board; here the rule itself).
+        with self.assertRaisesRegex(rs.GateError, "is still open: one request of a lease at a time"):
+            rs.new_request("move", "ab" * 32, {}, lease=self.token)
+        self.assertEqual([r["id"] for r in rs.pending()], [rid])
+        self.assertEqual(len([e for e in self.events("gate") if e.get("why") == open_]), 2)  # recorded
+        # Approved and not yet begun is still open.
+        with mock.patch.object(rs, "decision", lambda r: {"verdict": "approved"}):
+            self.assertTrue(rs.is_open(rs.request(rid)))
+        # Once it is answered and its process has ended, the next request is made.
+        rs.decide(rid, "refused", "alice (test)", "not now")
+        self.until(rid, "refused")
+        self.gate_process(rid).wait(10)
+        rid = self.submit(3)["request_id"]
+        rs.decide(rid, "refused", "alice (test)", "not now")
+        self.gate_process(rid).wait(10)
+        # Two at once from two processes: the check and the request are under one lock, so one passes.
+        procs = [self.popen(*self.flash_args(n), "--submit") for n in (4, 5)]
+        codes = sorted(q.wait(30) for q in procs)
+        self.assertEqual(codes, [0, 1], [q.communicate() for q in procs])
+        self.assertEqual(len([r for r in rs.pending() if not r["expired"]]), 1)
+
+    def test_the_lease_token_is_never_on_a_command_line(self):
+        """Qiang's review of #81, S2: the token comes from RB1_LEASE. While a request waits, neither the process that
+        asked, nor the gate process --submit started, nor any other process has it in its arguments."""
+        def argvs():
+            out = subprocess.run(["ps", "-ww", "-A", "-o", "pid=,command="], capture_output=True, text=True).stdout
+            return out, [gate._argv(int(ln.split()[0])) or [] for ln in out.splitlines() if "gate.py" in ln]
+        p = self.popen(*self.flash_args())
+        req = self.request_of(p.pid)
+        ps, args = argvs()
+        self.assertNotIn(self.token, ps)
+        self.assertTrue(any("flash" in a for a in args))
+        self.assertFalse([a for a in args if any(self.token in x for x in a)])
+        rs.decide(req["id"], "refused", "alice (test)", "not now")
+        p.communicate(timeout=30)
+        rid = self.submit(3)["request_id"]
+        pid = rs.request(rid)["pid"]
+        ps, args = argvs()
+        self.assertNotIn(self.token, ps)
+        self.assertIn(str(fx.LIB / "gate.py"), gate._argv(pid))
+        self.assertFalse([a for a in args if any(self.token in x for x in a)])
+        # Without RB1_LEASE the gate refuses, and the token is not an option any more.
+        env = {k: v for k, v in os.environ.items() if k != "RB1_LEASE"}
+        rs.decide(rid, "refused", "alice (test)", "not now")
+        self.gate_process(rid).wait(10)
+        p = self.popen(*self.flash_args(4), "--submit", env=env)
+        _, err = p.communicate(timeout=30)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("not to this session", err)
+        rc, _, err = self.cli(*self.flash_args(4), "--lease", self.token)
+        self.assertEqual(rc, 2)
+        self.assertIn("unrecognized arguments: --lease", err)
 
     def test_the_status_of_an_unknown_or_malformed_id(self):
         for rid, why in (("20261217T000000-flash-0000", "no request 20261217T000000-flash-0000"),

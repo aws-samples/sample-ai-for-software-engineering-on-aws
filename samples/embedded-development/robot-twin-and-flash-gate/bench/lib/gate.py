@@ -7,16 +7,21 @@ board/board.py. This is the agents' side of the bench (build plan item 6's `robo
 robot state and asks for approvals, which only a person gives at the operator console (bench/console.py).
 
   gate.py state                                        robot, target, lease and pending requests (read only)
-  gate.py lease acquire HOLDER | release TOKEN         one session holds the robot at a time
-  gate.py power on|off --lease TOKEN                   start or stop the emulated board
-  gate.py flash MANIFEST IMAGE --results DIR --lease TOKEN [--wait]
-  gate.py move --lease TOKEN [--speed MM_S] [--turn DECI_DEG_S] [--seconds S] [--wait]
+  gate.py lease acquire HOLDER | release               one session holds the robot at a time
+  gate.py power on|off                                 start or stop the emulated board
+  gate.py flash MANIFEST IMAGE --results DIR [--submit]
+  gate.py move [--speed MM_S] [--turn DECI_DEG_S] [--seconds S] [--submit]
   gate.py status ID                                    pending, approved, refused, expired, done or failed (read only)
   gate.py log [-n N]
 
-A flash or a move returns once its request is in front of the operator console (or refused without one): a gate
-process of its own waits for the person's answer and carries the action out, and `status` tells how it ended. With
---wait the command itself waits and carries it out.
+The lease's token (what `lease acquire` prints) comes from RB1_LEASE, never from the command line: a process's
+arguments are readable by every user of the host (ps, /proc/<pid>/cmdline) for as long as it runs, and a flash waits
+minutes for its answer. Its environment is readable only by its own user.
+
+A flash or a move waits for the person's answer at the operator console, carries the action out and prints the entry
+it appended to the action record. With --submit it returns once its request is in front of the console (or refused
+without one): a gate process of its own waits for the answer and carries the action out, and `status` tells how it
+ended. One request of a lease waits at a time.
 
 Settings, from the environment: RB1_FLASH (the flash file), RB1_BOOTLOADER_DIR (bootloader.bin and its record),
 RB1_BOOTLOADER_SHA256 (the bootloader's pinned digest; without it, the record's),
@@ -494,13 +499,14 @@ def power(on, token):
 
 # ---- the flash ------------------------------------------------------------------------------------------------------
 
-def authorize(action, digest, detail, conditions):
-    """A person's approval at the console for this digest, with the physical gate before and after it."""
+def authorize(action, digest, detail, conditions, token):
+    """A person's approval at the console for this digest, with the physical gate before and after it. The request is
+    the lease's only open one (rs.new_request)."""
     why = conditions(rs.robot())
     rs.record("gate", action=action, digest=digest, stage="before the request", passed=not why, why=why)
     if why:
         raise GateError("physical gate: " + "; ".join(why))
-    req = rs.new_request(action, digest, detail)
+    req = rs.new_request(action, digest, detail, lease=token)
     dec = rs.wait_decision(req["id"])
     if dec["verdict"] != "approved":
         raise GateError(f"refused ({dec['by']}): {dec['reason'] or 'no reason given'}")
@@ -635,7 +641,7 @@ def flash(manifest_path, image_path, results, token):
     detail = {"manifest": m["manifest"], "manifest_sha256": m["manifest-sha256"],
               "source_commit": commit, "running": now}
     try:
-        rid = authorize("flash", digest, detail, flash_conditions)
+        rid = authorize("flash", digest, detail, flash_conditions, token)
     except GateError as e:
         refuse("flash", str(e), digest=digest)
 
@@ -731,7 +737,7 @@ def move(token, speed_mm_s=100, turn=0, seconds=1.0):
     detail = {"build_digest": img["build_digest"], "sequence": img["sequence"], "speed_mm_s": speed_mm_s,
               "turn_decideg_s": turn, "seconds": seconds}
     try:
-        rid = authorize("move", img["build_digest"], detail, move_conditions)
+        rid = authorize("move", img["build_digest"], detail, move_conditions, token)
     except GateError as e:
         refuse("move", str(e), digest=img["build_digest"])
 
@@ -806,17 +812,18 @@ def _request_of(pid, since):
 
 
 def submit(action, argv):
-    """`gate.py flash|move` without --wait: the same command with --wait runs as a process in a session of its own,
+    """`gate.py flash|move --submit`: the same command without --submit runs as a process in a session of its own,
     which makes the request, waits for the person's answer and carries the action out (or refuses), exactly as the
-    blocking command does. This returns once that process has made its request, or raises GateError when it refused
-    without one. The request's pid is that process: a request whose process ended expires (rs.requester_gone), and a
-    busy target whose process was killed becomes unknown (rs.target)."""
+    blocking command does. It inherits this environment, RB1_LEASE included: the token is never on its command line.
+    This returns once that process has made its request, or raises GateError when it refused without one. The request's
+    pid is that process: a request whose process ended expires (rs.requester_gone), and a busy target whose process was
+    killed becomes unknown (rs.target)."""
     since = time.strftime("%Y%m%dT%H%M%S")
     log = logs_dir() / f"{since}-{action}-{secrets.token_hex(4)}.out"
     with open(log, "x") as f:
         p = subprocess.Popen([sys.executable, *(["-I"] if sys.flags.isolated else []), str(pathlib.Path(__file__)),
-                              *argv, "--wait"], stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT,
-                             start_new_session=True)
+                              *(a for a in argv if a != "--submit")], stdin=subprocess.DEVNULL, stdout=f,
+                             stderr=subprocess.STDOUT, start_new_session=True)
     end = time.time() + SUBMIT_WAIT_S
     while True:
         ended = p.poll() is not None  # first: a process seen ended has made every request it will make
@@ -950,34 +957,35 @@ def state():
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    # No abbreviations: submit() takes --submit out by its exact spelling.
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0], allow_abbrev=False)
     ap.add_argument("cmd", choices=("state", "lease", "power", "flash", "move", "status", "log"))
     ap.add_argument("args", nargs="*")
-    ap.add_argument("--lease", default="")
     ap.add_argument("--results")
     ap.add_argument("--speed", type=int, default=100)
     ap.add_argument("--turn", type=int, default=0)
     ap.add_argument("--seconds", type=float, default=1.0)
-    ap.add_argument("--wait", action="store_true", help="wait for the answer and carry the action out")
+    ap.add_argument("--submit", action="store_true", help="return once the request is made; `status` tells the rest")
     ap.add_argument("-n", type=int, default=20)
     argv = sys.argv[1:] if argv is None else list(argv)
     a = ap.parse_args(argv)
+    token = os.environ.get("RB1_LEASE", "")
     try:
-        if a.cmd in ("flash", "move") and not a.wait and (a.cmd == "move" or len(a.args) == 2):
+        if a.cmd in ("flash", "move") and a.submit and (a.cmd == "move" or len(a.args) == 2):
             print(json.dumps(submit(a.cmd, argv), indent=1))
             return 0
         if a.cmd == "state":
             print(json.dumps(state(), indent=1))
         elif a.cmd == "lease" and len(a.args) == 2 and a.args[0] == "acquire":
             print(json.dumps(rs.acquire_lease(a.args[1])))
-        elif a.cmd == "lease" and len(a.args) == 2 and a.args[0] == "release":
-            rs.release_lease(a.args[1])
+        elif a.cmd == "lease" and a.args == ["release"]:
+            rs.release_lease(token)
         elif a.cmd == "power" and a.args in (["on"], ["off"]):
-            print(json.dumps(power(a.args[0] == "on", a.lease)))
+            print(json.dumps(power(a.args[0] == "on", token)))
         elif a.cmd == "flash" and len(a.args) == 2:
-            print(json.dumps(flash(a.args[0], a.args[1], a.results, a.lease), indent=1))
+            print(json.dumps(flash(a.args[0], a.args[1], a.results, token), indent=1))
         elif a.cmd == "move":
-            print(json.dumps(move(a.lease, a.speed, a.turn, a.seconds), indent=1))
+            print(json.dumps(move(token, a.speed, a.turn, a.seconds), indent=1))
         elif a.cmd == "status" and len(a.args) == 1:
             print(json.dumps(status(a.args[0]), indent=1))
         elif a.cmd == "log":

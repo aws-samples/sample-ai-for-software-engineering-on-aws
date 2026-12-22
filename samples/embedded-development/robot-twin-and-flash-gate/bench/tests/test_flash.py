@@ -158,7 +158,8 @@ class Flash(fx.GateCase):
     def test_a_lower_sequence_approved_after_a_newer_flash_is_refused(self):
         """Two flash requests pending at once: the higher one approved and flashed first, then the lower one approved.
         The sequence rule is checked again at the time of use, so the lower one is refused and nothing is written
-        (review 🔴1, the reviewer's probe P2)."""
+        (review 🔴1, the reviewer's probe P2). A lease now has one open request at a time (test_refusals.py
+        `Submit.test_one_open_request_per_lease`); that rule is taken out here to show the one at the time of use."""
         os.environ["RB1_APPROVAL_TIMEOUT_S"] = "120"
         out = {}
 
@@ -168,12 +169,13 @@ class Flash(fx.GateCase):
             except rs.GateError as e:
                 out[seq] = e
         threads = [threading.Thread(target=request, args=(seq,)) for seq in (5, 3)]
-        for th in threads:
-            th.start()
-            self.threads.append(th)
-        end = time.time() + 60
-        while len(rs.pending()) < 2 and time.time() < end:
-            time.sleep(0.05)
+        with mock.patch.object(rs, "is_open", return_value=False):
+            for th in threads:
+                th.start()
+                self.threads.append(th)
+            end = time.time() + 60
+            while len(rs.pending()) < 2 and time.time() < end:
+                time.sleep(0.05)
         by_seq = {q["detail"]["manifest"]["sequence-number"]: q for q in rs.pending()}
         self.assertEqual(sorted(by_seq), [3, 5])
         rs.decide(by_seq[5]["id"], "approved", "alice (test)", digest_prefix=by_seq[5]["digest"][:6])
@@ -217,7 +219,7 @@ class Flash(fx.GateCase):
         env = {**os.environ, "RB1_SECTOR_WRITE_S": "0.05"}
         p = subprocess.Popen([sys.executable, str(BENCH / "lib" / "gate.py"), "flash",
                               str(self.manifest("travel-term", 2)), str(self.image("travel-term", 2)),
-                              "--results", str(self.results("travel-term")), "--lease", self.token, "--wait"],
+                              "--results", str(self.results("travel-term"))],
                              env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self.addCleanup(lambda: p.poll() is None and p.kill())
         self.answer()
@@ -276,7 +278,7 @@ class Flash(fx.GateCase):
         self.assertEqual(mf.sha256(self.flash.read_bytes()), mf.sha256(before))
 
     def test_a_request_that_returned_at_once_is_carried_out_after_the_approval(self):
-        """`gate.py flash` without --wait: it returns with the request id; the gate's own process flashes after the
+        """`gate.py flash --submit`: it returns with the request id; the gate's own process flashes after the
         approval at the console, and `gate.py status` reads the result."""
         self.power_on()
 
@@ -286,7 +288,7 @@ class Flash(fx.GateCase):
             self.assertEqual(out.returncode, 0, out.stderr)
             return out.stdout
         req = json.loads(cli("flash", str(self.manifest("travel-term", 2)), str(self.image("travel-term", 2)),
-                             "--results", str(self.results("travel-term")), "--lease", self.token))
+                             "--results", str(self.results("travel-term")), "--submit"))
         self.assertEqual(req["status"], "pending")
         cli("approve", req["request_id"], "--digest", req["digest"][:6], script="console.py")
         end = time.time() + 120
@@ -294,6 +296,29 @@ class Flash(fx.GateCase):
             time.sleep(0.2)
         self.assertEqual((s["status"], s["target"]), ("done", "known"), s)
         self.assertEqual((s["result"]["result"], s["result"]["kept"]["sequence"]), ("confirmed", 2))
+        self.assertRuns(2)
+
+    def test_gate_py_flash_waits_for_the_result_and_prints_the_entry_it_appended(self):
+        """`gate.py flash` with no option, as in 0578c3e: it ends only with the flash's result and prints the entry it
+        appended to the action record (#83's app parses that output; the README's steps run it this way)."""
+        self.power_on()
+        p = subprocess.Popen([sys.executable, str(BENCH / "lib" / "gate.py"), "flash",
+                              str(self.manifest("travel-term", 2)), str(self.image("travel-term", 2)),
+                              "--results", str(self.results("travel-term"))], stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: p.poll() is None and p.kill())
+        end = time.time() + 30
+        while not [r for r in rs.pending() if r["pid"] == p.pid] and time.time() < end:
+            self.assertIsNone(p.poll(), "gate.py flash returned before its request was answered")
+            time.sleep(0.05)
+        self.assertIsNone(p.poll(), "gate.py flash returned before its request was answered")
+        self.answer()
+        out, err = p.communicate(timeout=120)
+        self.assertEqual(p.returncode, 0, err)
+        entry = {k: v for k, v in self.events("flash")[-1].items() if k not in ("at", "event")}
+        self.assertEqual(json.loads(out), entry)
+        self.assertEqual((entry["result"], entry["kept"]["sequence"]), ("confirmed", 2))
+        self.assertEqual(rs.target()["state"], "known")
         self.assertRuns(2)
 
     def test_recovery_marks_the_previous_image_for_the_next_start(self):

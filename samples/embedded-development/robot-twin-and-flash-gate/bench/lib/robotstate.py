@@ -263,7 +263,9 @@ def acquire_lease(holder):
         cur = lease()
         if cur:
             raise GateError(f"the robot is leased to {cur['holder']} until {utc(cur['expires'])}")
-        lz = {"holder": holder, "token": secrets.token_hex(8), "acquired": utc(), "expires": time.time() + lease_s()}
+        # id: not secret, it names the lease in its requests (new_request); the token is what proves holding it.
+        lz = {"holder": holder, "token": secrets.token_hex(8), "id": secrets.token_hex(4), "acquired": utc(),
+              "expires": time.time() + lease_s()}
         write_json(state_dir() / "lease.json", lz)
     record("lease", holder=holder, result="acquired", until=utc(lz["expires"]))
     return lz
@@ -289,25 +291,48 @@ def check_lease(token):
 
 # ---- requests and decisions ----
 
-def new_request(action, digest, detail):
+def is_open(r):
+    """Whether request r can still start an action: the process that asked runs, and the request waits for its answer
+    or is approved and its approval not used yet."""
+    if requester_gone(r):
+        return False
+    dec = decision(r["id"])
+    if not dec:
+        return time.time() < r["expires"]
+    return dec["verdict"] == "approved" and not (state_dir() / "decisions" / f"{r['id']}.used").exists()
+
+
+def new_request(action, digest, detail, lease=None):
     """A request, created exclusively: two in the same second with the same random part get two ids, neither file
-    overwritten. `pid` is the process that waits for the decision."""
+    overwritten. `pid` is the process that waits for the decision. With `lease` (a token: the agents' flash and move)
+    the lease is checked and the request is its only open one: under the lock, so two at once cannot both pass."""
     t = timeout_s()
-    while True:
-        rid = time.strftime("%Y%m%dT%H%M%S") + f"-{action}-{secrets.token_hex(2)}"
-        req = {"id": rid, "action": action, "tier": TIERS[action], "what": WHAT[action], "digest": digest,
-               "detail": detail, "requested_at": utc(), "expires": time.time() + t, "timeout_s": t,
-               "requested_by": os.environ.get("RB1_REQUESTER", "bench tools"), "pid": os.getpid()}
-        path = state_dir() / "requests" / f"{rid}.json"
-        tmp = path.with_name(f".{rid}.{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(req, indent=1) + "\n")
-        try:
-            os.link(tmp, path)
-            break
-        except FileExistsError:
-            continue
-        finally:
-            tmp.unlink(missing_ok=True)
+    with locked():
+        lease_id = None
+        if lease is not None:
+            cur = check_lease(lease)
+            lease_id = cur.get("id") or cur["acquired"]  # a lease.json written before leases had an id
+            for p in sorted((state_dir() / "requests").glob("*.json")):
+                r = read_json(p)
+                if r and r.get("lease") == lease_id and is_open(r):
+                    raise GateError(f"this session's request {r['id']} ({r['action']}) is still open: one request of "
+                                    "a lease at a time")
+        while True:
+            rid = time.strftime("%Y%m%dT%H%M%S") + f"-{action}-{secrets.token_hex(2)}"
+            req = {"id": rid, "action": action, "tier": TIERS[action], "what": WHAT[action], "digest": digest,
+                   "detail": detail, "requested_at": utc(), "expires": time.time() + t, "timeout_s": t,
+                   "requested_by": os.environ.get("RB1_REQUESTER", "bench tools"), "pid": os.getpid(),
+                   **({"lease": lease_id} if lease_id else {})}
+            path = state_dir() / "requests" / f"{rid}.json"
+            tmp = path.with_name(f".{rid}.{os.getpid()}.tmp")
+            tmp.write_text(json.dumps(req, indent=1) + "\n")
+            try:
+                os.link(tmp, path)
+                break
+            except FileExistsError:
+                continue
+            finally:
+                tmp.unlink(missing_ok=True)
     record("request", **{k: req[k] for k in ("id", "action", "tier", "digest", "timeout_s", "requested_by")})
     return req
 

@@ -278,10 +278,12 @@ signing step (build plan item 6). One key signs both, as the signing step will.
 
 ### The flash
 
-`gate.py flash MANIFEST IMAGE --results DIR --lease TOKEN` (it returns with the request; `--wait` waits: see "A request
-returns at once"), in this order:
+`gate.py flash MANIFEST IMAGE --results DIR`, with the lease's token in `RB1_LEASE` (see "The lease's token"), waits
+for the answer and the flash and prints the entry it appended to the action record (`--submit` returns with the
+request: see "A request that returns at once"), in this order:
 
-1. **Refusals**, before anything is written or a request is made: no lease, or another session's; another action in
+1. **Refusals**, before anything is written or a request is made: no lease, or another session's; another request
+   of this lease still open (waiting for its answer, or approved and not started yet); another action in
    progress; the target `unknown`; the manifest or the image as above; the sequence rule against the image in the
    primary slot (lower refused, equal only for the same build); the check results (below); then the physical gate
    [RB1-NOTES p.7 §6.1]: battery below 50 %, not on its stand, nobody present, the motion switch on, the robot moving.
@@ -338,7 +340,7 @@ item 3, so **the tests use fixtures in that format**; the twin version field is 
 
 ### The test move
 
-`gate.py move --lease TOKEN [--speed MM_S] [--turn DECI_DEG_S] [--seconds S]` needs the lease, one approval at the
+`gate.py move [--speed MM_S] [--turn DECI_DEG_S] [--seconds S] [--submit]` needs the lease, one approval at the
 console for the build digest of the image the board runs, the motion switch on, the robot on its stand and a person
 present; the flash's battery threshold does not apply. A move is at most 200 mm/s (the scenario page's example limit,
 "a speed of at most 0.2 m/s", [README](../README.md), "Optional AWS profile"), 180 °/s of turn (the actuator guard's
@@ -355,18 +357,32 @@ approved build, the lease and the conditions are checked again at the time of us
 switch, the stand and a person present before each frame, `motion 1` included, every 100 ms: turning the switch off,
 taking the robot off its stand or leaving stops the move at once.
 
-**Power.** `gate.py power on|off --lease TOKEN` starts or stops the emulated board. It is not one of the design page's
+**Power.** `gate.py power on|off` starts or stops the emulated board. It is not one of the design page's
 risk tiers; it sits with *observe* (the lease, no approval): it moves nothing, the firmware starts with motion
 disabled, and the bench turns the motion switch off at every start. It refuses while the target is `busy` or
 `unknown`; the lease is checked under the lock that starts it.
 
-### A request returns at once
+### The lease's token
 
-`gate.py flash` and `gate.py move` return as soon as the request is in front of the console, with its id as JSON
-(`request_id`, `status`, `digest`, `detail`, `expires`), or with the refusal when one comes before any request. The
-same command with `--wait` runs as a process of its own, in a session of its own: it makes the request, waits for the
-answer and carries the action out, as the command did before it returned at once; the command returns once that
-process's request is in `requests/`. `gate.py status ID` then reads where the request stands:
+`gate.py lease acquire HOLDER` prints the lease with its token. `power`, `flash`, `move` and `lease release` read the
+token from `RB1_LEASE`, never from the command line: a process's arguments can be read by every user of the host (`ps`,
+`/proc/<pid>/cmdline`) for as long as it runs, and a flash waits minutes for its answer; its environment only by its
+own user. There is no `--lease` option, for a person either: the gate cannot tell who runs it, and `export RB1_LEASE=`
+is one line (review of #81, S2).
+
+One request of a lease is open at a time: a flash or a move is refused before its request while another of the same
+lease waits for its answer or is approved and not started yet. The check and the new request are under the state lock,
+so two at once cannot both pass (review of #81, S1). Each request records the lease's `id` (in `lease.json`, not
+secret), not its token.
+
+### A request that returns at once
+
+`gate.py flash --submit` and `gate.py move --submit` return as soon as the request is in front of the console, with
+its id as JSON (`request_id`, `status`, `digest`, `detail`, `expires`), or with the refusal when one comes before any
+request. The same command without `--submit` runs as a process of its own, in a session of its own, with this
+environment (`RB1_LEASE` included, never in its arguments): it makes the request, waits for the answer and carries the
+action out, as the command without `--submit` does; the command returns once that process's request is in
+`requests/`. `gate.py status ID` then reads where the request stands:
 
 | Status | When |
 | --- | --- |
@@ -431,9 +447,11 @@ lock, and only if the target is still the same `unknown`.
 export RB1_FLASH=~/workplace/robot-bench/flash.bin RB1_BOOTLOADER_DIR=~/workplace/robot-bench/mcuboot \
     RB1_MANIFEST_KEY=~/workplace/robot-bench/keys/bench-ec-p256.pub.pem RB1_TWIN_VERSION=<twin version>
 python3 bench/console.py --lang zh                       # in a terminal of its own
-python3 bench/lib/gate.py lease acquire alice            # the agents' side
-python3 bench/lib/gate.py power on --lease <token>
-python3 bench/lib/gate.py flash travel-term.manifest.json travel-term.signed.bin --results <results> --lease <token>
+python3 bench/lib/gate.py lease acquire alice            # the agents' side: prints the token
+export RB1_LEASE=<token>
+python3 bench/lib/gate.py power on
+python3 bench/lib/gate.py flash travel-term.manifest.json travel-term.signed.bin --results <results>  # waits
+python3 bench/lib/gate.py flash travel-term.manifest.json travel-term.signed.bin --results <results> --submit
 python3 bench/lib/gate.py status <request id>                 # pending until a person answers at the console
 ```
 
@@ -483,15 +501,17 @@ that nothing was written.
 | `test_flash.py` `test_travel_term_is_flashed_and_confirms_itself` | Approved through `console.py`, whose Chinese status shows the request: backup, write, read-back, test swap, confirmation, the board runs sequence 2, the record has every digest, the motion switch is off (and a start of the controller turned it off) | pass | pass |
 | `test_long_multiply_goes_back_to_the_previous_image` | Its known-answer test fails, the board resets itself, MCUboot goes back: the record says `reverted`, sequence 1 runs | pass | pass |
 | `test_the_gates_time_out_resets_through_the_monitor` | The trial image held at `boot_confirm_primary` by a hardware breakpoint (QEMU's gdbstub), a time-out of 1 s: the gate resets the board through the monitor after 1 s and MCUboot goes back | pass | pass |
-| `test_a_lower_sequence_approved_after_a_newer_flash_is_refused` | Two flash requests pending, sequence 5 and 3; 5 approved and confirmed first, then 3 approved: refused at the time of use, nothing written, 5 still runs | pass | pass |
+| `test_a_lower_sequence_approved_after_a_newer_flash_is_refused` | With the one-open-request rule taken out, two flash requests pending, sequence 5 and 3; 5 approved and confirmed first, then 3 approved: refused at the time of use, nothing written, 5 still runs | pass | pass |
 | `test_a_refusal_right_before_the_write_starts_the_board_again` | The board ran; nobody present after the backup: refused before the write, nothing written, the board started again and `known` | pass | pass |
 | `test_an_interrupted_write_leaves_the_target_unknown_and_the_backup_restores_it` | `gate.py flash` killed about 12 sectors into the write: QEMU was stopped, only the secondary slot changed, the target is `unknown`; flash, move, power and recovery are refused, `gate.py state` works; `console.py reconcile` gives `off`; `console.py recover backup` gives back the flash file byte for byte and sequence 1 runs | pass | pass |
-| `test_a_request_that_returned_at_once_is_carried_out_after_the_approval` | `gate.py flash` without `--wait` returns `pending` with the request id; approved with `console.py approve`, the gate's own process flashes and `gate.py status` reads `done`, `confirmed`, the target `known`, sequence 2 runs | pass | pass |
+| `test_gate_py_flash_waits_for_the_result_and_prints_the_entry_it_appended` | `gate.py flash` with no option is still running when its request is made, and ends after the approval with exit 0 and, as its output, the flash entry it appended to the record (`confirmed`, sequence 2) | pass | pass |
+| `test_a_request_that_returned_at_once_is_carried_out_after_the_approval` | `gate.py flash --submit` returns `pending` with the request id; approved with `console.py approve`, the gate's own process flashes and `gate.py status` reads `done`, `confirmed`, the target `known`, sequence 2 runs | pass | pass |
 | `test_recovery_marks_the_previous_image_for_the_next_start` | After `travel-term` confirmed, `previous` writes `baseline` back as a test image (its image and TLVs equal the factory image's) and it confirms itself | pass | pass |
 | `test_a_test_move` | Refused with the switch off; with it on and the battery at 11 %, the firmware reports motion enabled and `on_stand`, wheels at 0, motion off afterwards; turning the switch off, or nobody present, ends a 20 s move at once | pass | pass |
 | `test_flash.py` `ConfirmedImageWithAFailingSelfTest` | `long-multiply` as the confirmed factory image: after `power on` the image record has the known-answer bit (0x40), a test move is refused before any request, and a restored backup of that flash is `restored, self-test failed` | pass | pass |
 | `test_refusals.py` (42 tests) | Each refusal of step 1, each in its own test (a field missing and the check results with sub-tests), including an unknown signed field, a private key as the verifying key and an equal sequence number for another build (and a re-flash of the same build passing it); an approval used once and only for its digest; the physical gate checked again after the approval and right before the write; the lease changing hands during the approval wait; recovery under the flash's physical gate, before the request and before the write; a read-back mismatch leaves the target `unknown` without a retry; the lease; the state directory's modes; the record only grows; the motion switch during a flash; the console's settings, scenario and Chinese view | 42 pass | 42 pass |
-| `test_refusals.py` `Submit` (7 tests) | `gate.py flash` returns `pending` before any answer (and a refusal before a request at once); `status` reads `pending`, `approved` during the write, `failed` with the target `unknown`, `refused` at the console and after the approval, `expired` after the time-out and when the gate process was killed while it waited (neither can be approved then); a gate process killed during the write leaves the target `unknown`; of two approved requests one runs and the other is refused at the time of use, and a third is refused while the first runs; an unknown id and a path as the id are refused | 7 pass | 7 pass |
+| `test_refusals.py` `Submit` (10 tests) | `gate.py flash --submit` returns `pending` before any answer (and a refusal before a request at once); `status` reads `pending`, `approved` during the write, `failed` with the target `unknown`, `refused` at the console and after the approval, `expired` after the time-out and when the gate process was killed while it waited (neither can be approved then); a gate process killed during the write leaves the target `unknown`; a second request is refused while the first runs; an unknown id and a path as the id are refused. `gate.py flash` with no option waits for the answer and ends with it (`--wait` is refused as unknown). One open request per lease: a second flash, by `--submit` or not, and a move request are refused while the first waits, approved-not-started counts as open, and of two `--submit`s at once one passes. The token: while a request waits, no process's arguments (`ps -ww -A`, and each gate process's own) hold it, `--submit`'s gate process included; without `RB1_LEASE` the gate refuses, and `--lease` is refused as unknown | 10 pass | 10 pass |
+| `test_refusals.py` `Lease.test_gate_py_releases_the_lease_of_rb1_lease` | `gate.py lease release TOKEN` is refused (exit 2), `RB1_LEASE` with another token is refused, `RB1_LEASE` with the token releases the lease | pass | pass |
 | `test_flash.py` `test_a_qemu_on_a_path_with_spaces_is_refused_before_the_write_and_stopped` | A QEMU started on the flash file through a symbolic link in a folder with spaces in its name: found by its arguments, the write refused while it runs, then stopped | pass | pass |
 | `test_refusals.py` `OtherQemu` (4 tests added) | A QEMU on a path with a space is found, refused before the write and stopped; the same with several spaces, `=` and `,` (written `,,`) in the path, `-mem-path FILE`, `-object`'s JSON form and a relative path with a space; a QEMU whose `mem-path` cannot be `stat`ed refuses the write and the reconcile; `board.json` naming another flash file than `RB1_FLASH` refuses the reconcile, a symbolic link to `RB1_FLASH` gives `known` | 4 pass | 4 pass |
 | `test_refusals.py` `RecoveryAtTheTimeOfUse` (4 tests) | While the person types the digest prefix the secondary slot is replaced, the running image is replaced (the previous image no longer older), the backup file changes, or the calibration area changes: each refused at the start, after the approval, nothing written | 4 pass | 4 pass |
