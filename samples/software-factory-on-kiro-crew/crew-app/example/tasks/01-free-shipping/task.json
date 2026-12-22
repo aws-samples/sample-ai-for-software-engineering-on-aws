@@ -1,0 +1,15 @@
+{
+  "key": "01-free-shipping",
+  "id": "STO-T101",
+  "title": "Free shipping must ignore gift-card items",
+  "task_type": "bug-fix",
+  "label": "line:storefront",
+  "body": "A customer bought a 40.00 product and a 25.00 gift card and got free shipping. Free shipping starts at 50.00 of goods, and a gift card is not goods. Fix the free shipping check so that gift-card items do not count toward the threshold.",
+  "criteria": [
+    {"id": "AC1", "text": "An order of 40.00 of products and a 25.00 gift card pays the 5.99 shipping fee."},
+    {"id": "AC2", "text": "An order of 50.00 of products and a gift card still ships free."},
+    {"id": "AC3", "text": "The existing pricing tests still pass."}
+  ],
+  "acceptance_test": "test_acceptance_sto_t101.py",
+  "suggested_release_note": "Approved. One more rule for everyone: gift-card items and gift-card balance never count toward any order threshold, not only shipping."
+}

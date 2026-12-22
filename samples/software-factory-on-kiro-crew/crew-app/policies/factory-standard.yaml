@@ -1,0 +1,13 @@
+# Policy profile "factory-standard". Invented for this sample.
+# Line definition validation rule 4 checks that every guardrails.always_ask action is listed here.
+name: factory-standard
+description: The agent policy profile the example lines use.
+approval_required:          # actions that always wait for a person
+  - release
+  - send-outside-organization
+  - delete-data
+  - change-permissions
+agents:
+  judges: [fs_read, grep, glob]                 # read-only
+  builders: [fs_read, fs_write, grep, glob]     # writes only inside the task's work folder
+  shell: none                                   # the engine runs tests itself, in a sandbox
