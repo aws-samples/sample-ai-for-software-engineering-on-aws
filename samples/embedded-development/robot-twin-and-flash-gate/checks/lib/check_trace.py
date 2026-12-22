@@ -13,9 +13,9 @@ Pass:
 - every hazard of the hazard log is verified by a check that exists in `checks/` or by one of the gates of the
   scenario page, section 3;
 - the twin's parameters, once the twin exists (build plan item 3), each cite a fact entry;
-- "fall" means the same everywhere (seeded difficulty 4 of the scenario page): the requirement's acceptance criteria,
-  the push tests and, once the twin exists, its fall judging use one fall fact; the firmware's fall stop cites the
-  fact the requirement's fall-stop criterion cites; every angle and hold stated with a fall fact is that fact's.
+- "fall" means the same everywhere: the requirement's acceptance criteria, the push tests, the drive tests and, once the
+  twin exists, its fall judging use one fall fact; the firmware's fall stop cites the fact the requirement's fall-stop
+  criterion cites; every angle and hold stated with a fall fact is that fact's.
 """
 
 import json
@@ -47,9 +47,14 @@ FALL_UNITS = {"_Q16": ("deg", 65536), "_DEG": ("deg", 1), "_TICKS": ("hold_s", N
 # In the twin's code: a name about a fall (fall, n_fall, fall_ticks, FALL_DEG; not MODE_FALLEN), and the push tests'
 # fall entry, which the twin's fall judging reads.
 FALL_NAME = re.compile(r"(?:^|_)(?:fall|FALL)(?:_|$)")
-# Any fact ID, to tell a statement that cites other facts too.
+# Any fact ID, to tell a statement that cites other facts too, and the value keys of its angles and holds.
 ANY_FACT = re.compile(r"\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+\b")
+DEG_KEY = re.compile(r"^deg$|^deg_|_deg$")
+SECONDS_KEY = {re.compile(r"^s$|_s$"): 1, re.compile(r"^ms$|_ms$"): 1000, re.compile(r"_us$"): 1000000}
+NOT_SECONDS_KEY = re.compile(r"(?:^|_)(?:m|n|rad)_s$|dps$")
 FALL_ENTRY = re.compile(r"""\[\s*["']fall["']\s*\]""")
+# In the twin's code, a name about a tilt: tilt, pitch, theta, qpos (in degrees or radians).
+TILT_NAME = re.compile(r"tilt|pitch|theta|qpos", re.I)
 TWIN_TEXT = (".md", ".py", ".xml", ".yaml", ".yml")
 
 
@@ -193,15 +198,29 @@ def statements(text, markdown):
     return out
 
 
+def fact_numbers(fids, facts):
+    """{"deg": angles, "hold_s": times in s} the given facts' values state."""
+    out = {"deg": set(), "hold_s": set()}
+    for f in fids:
+        for k, v in ((facts.get(f) or {}).get("values") or {}).items():
+            if isinstance(v, bool) or not isinstance(v, (int, float)):
+                continue
+            if DEG_KEY.search(k):
+                out["deg"].add(float(v))
+            elif not NOT_SECONDS_KEY.search(k):
+                out["hold_s"] |= {v / scale for r, scale in SECONDS_KEY.items() if r.search(k)}
+    return out
+
+
 def stated_fall_values(text, where, falls, facts, markdown, need_citation):
     """An angle or a hold stated with a fall fact must be that fact's. Each number belongs to the next fall fact
-    cited after it in its statement, or else to the last one before it. A statement that cites other facts too is not
-    compared: its numbers may be theirs (a drive criterion's tilt limit). With need_citation, a statement about a fall that
-    gives an angle or a hold and cites no fact must cite a fall fact."""
+    cited after it in its statement, or else to the last one before it. In a statement that cites other facts too, a
+    number that one of those facts states (a drive criterion's 15° tilt limit of DRIVE-TILT, its 6 s of DRIVE-PROFILE)
+    is that fact's; every other angle and hold is compared with the fall fact. With need_citation, a statement about a
+    fall that gives an angle or a hold and cites no fact must cite a fall fact."""
     problems = []
     for s in statements(text, markdown):
-        if any(f not in falls and f in facts for f in ANY_FACT.findall(s)):
-            continue
+        others = fact_numbers({f for f in ANY_FACT.findall(s) if f not in falls and f in facts}, facts)
         cites = [(m.start(), m.group(0)) for m in FALL_ID.finditer(s) if m.group(0) in falls]
         numbers = [(m.start(), "deg", float(m.group(1)), f"{m.group(1)}°") for m in ANGLE.finditer(s)]
         numbers += [(m.start(), "hold_s", float(m.group(1)) / (1000 if m.group(2) == "ms" else 1),
@@ -212,6 +231,8 @@ def stated_fall_values(text, where, falls, facts, markdown, need_citation):
                                 f"({', '.join(sorted(falls))})")
             continue
         for pos, key, value, shown in numbers:
+            if any(abs(value - x) <= 1e-9 for x in others[key]):
+                continue
             fid = next((f for p, f in cites if p > pos), cites[-1][1])
             if abs(value - falls[fid][key]) > 1e-9:
                 want = f"{falls[fid][key]}°" if key == "deg" else f"{falls[fid][key]} s"
@@ -228,7 +249,8 @@ def define_value(text):
 def twin_own_numbers(text):
     """(line, number) of the numbers of the twin's own in its fall judging, in Python code (strings and comments are
     not code): on a line that names a fall (fall, n_fall, fall_ticks, FALL_DEG; not MODE_FALLEN), every number but 0,
-    1 and the digits of round(); on a line that names a tilt, a number something is compared with."""
+    1 and the digits of round(); on a line that names a tilt (tilt, pitch, theta, qpos), a number something is
+    compared with. A name the file sets to a number alone (`lim = 60.0`) counts as that number where it is compared."""
     import io
     import tokenize
 
@@ -240,11 +262,20 @@ def twin_own_numbers(text):
     for t in tokens:
         if t.type not in (tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT):
             by_line.setdefault(t.start[0], []).append(t)
+    numbered = {}  # name -> the number a statement `name = <number>` of the file sets it to
+    for line in by_line.values():
+        s = [t for t in line if t.type != tokenize.NEWLINE]
+        sign = 1 if len(s) == 3 else (-1 if len(s) == 4 and s[2].string == "-" else 0)
+        if sign and s[0].type == tokenize.NAME and s[1].string == "=" and s[-1].type == tokenize.NUMBER:
+            try:
+                numbered[s[0].string] = sign * float(s[-1].string.replace("_", ""))
+            except ValueError:
+                pass
     found = []
     for n, line in sorted(by_line.items()):
         names = [t.string for t in line if t.type == tokenize.NAME]
         about_fall = any(FALL_NAME.search(x) for x in names)
-        about_tilt = any("tilt" in x.lower() for x in names)
+        about_tilt = any(TILT_NAME.search(x) for x in names)
         calls = []  # for each open bracket, the name of the function it calls
         for i, t in enumerate(line):
             prev = line[i - 1] if i else None
@@ -264,12 +295,18 @@ def twin_own_numbers(text):
                 if (about_fall and v not in (0, 1) and not rounding) or ((about_tilt or about_fall) and compared
                                                                          and v != 0):
                     found.append((n, ("-" if j == i - 2 else "") + t.string))
+            elif t.type == tokenize.NAME and numbered.get(t.string, 0) != 0 and (about_tilt or about_fall):
+                nxt = line[i + 1] if i + 1 < len(line) else None
+                compared = (prev is not None and prev.string in ("<", ">", "<=", ">=")) or \
+                    (nxt is not None and nxt.string in ("<", ">", "<=", ">="))
+                if compared and not (prev is not None and prev.string == "."):
+                    found.append((n, f"{t.string} = {numbered[t.string]:g}"))
     return found
 
 
-def fall_problems(requirement, tests_text, limits_h, facts, twin_dir=None):
-    """Seeded difficulty 4 of the scenario page: "fall" means different angles in the requirement, the twin and the
-    firmware, and the mismatch has to be resolved in the requirement. Returns (problems, details)."""
+def fall_problems(requirement, tests_text, limits_h, facts, twin_dir=None, drive_text=None):
+    """"Fall" means one angle and one hold in the requirement, the push and drive tests, the firmware's fall stop and
+    the twin; a mismatch is resolved in the requirement. Returns (problems, details)."""
     import yaml
 
     falls = fall_facts(facts)
@@ -299,12 +336,13 @@ def fall_problems(requirement, tests_text, limits_h, facts, twin_dir=None):
     problems += stated_fall_values(requirement, "requirement.md", falls, facts, True, True)
     fall = next(iter(judged)) if len(judged) == 1 else None
     details["requirement"] = fall
-    # The push tests judge a fall by the requirement's fact.
-    tests = yaml.safe_load(tests_text) or {}
-    for key, v in (("fall", tests.get("fall")), ("pass.no_fall", (tests.get("pass") or {}).get("no_fall"))):
-        got = v.get("fact") if isinstance(v, dict) else None
-        if fall and v is not None and got != fall:
-            problems.append(f"tests/push-tests.yaml {key} cites {got}; the requirement judges a fall by {fall}")
+    # The push tests, and the drive tests where there are some, judge a fall by the requirement's fact.
+    for name, text in (("push-tests.yaml", tests_text), ("drive-tests.yaml", drive_text)):
+        tests = (yaml.safe_load(text) or {}) if text is not None else {}
+        for key, v in (("fall", tests.get("fall")), ("pass.no_fall", (tests.get("pass") or {}).get("no_fall"))):
+            got = v.get("fact") if isinstance(v, dict) else None
+            if fall and v is not None and got != fall:
+                problems.append(f"tests/{name} {key} cites {got}; the requirement judges a fall by {fall}")
     # The firmware's fall stop: the fact the requirement's fall-stop criterion cites, with that fact's values.
     loop_ms = ((facts.get("LOOP-PERIOD") or {}).get("values") or {}).get("ms")
     kinds, cited_fw = set(), set()
@@ -397,9 +435,10 @@ def body(args, r):
     limits_h = (tree / "src" / "limits.h").read_text()
     lp, n_limits = limits_problems(limits_h, facts)
     hp, n_hazards = hazard_problems((k / "hazard-log.md").read_text(), c.CHECKS_DIR)
+    drive = k / "tests" / "drive-tests.yaml"
     fp, r.data["details"]["fall"] = fall_problems((k / "requirement.md").read_text(),
                                                   (k / "tests" / "push-tests.yaml").read_text(), limits_h, facts,
-                                                  c.SAMPLE_DIR / "twin")
+                                                  c.SAMPLE_DIR / "twin", drive.read_text() if drive.is_file() else None)
     fails += lp + hp + fp
     twin_params = c.SAMPLE_DIR / "twin" / "params.yaml"
     if twin_params.is_file():

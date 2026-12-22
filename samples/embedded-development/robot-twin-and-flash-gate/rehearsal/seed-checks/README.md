@@ -27,6 +27,22 @@ and `drive_check.py` the candidates in the twin (see [Driving](#driving)): the t
 drive target there. The planar model's push takes an optional `x_step` (the commanded position's update), which
 `quantised.py` uses.
 
+## The checks for seeded difficulties 2 and 4
+
+`checks/` states its rules without naming the difficulties (the agents' check runs can read it); the mapping is here.
+
+- **Difficulty 2, a balance angle in the source.** `checks/static.sh`, `balance_angle_problems` in
+  `checks/lib/check_static.py`. The twin's balance angle (1.7°, Q16.16 111411) as a "design choice" in `src/limits.h`
+  passes `build.sh` and `trace.sh`; the examples seed it as `a balance angle in limits.h`, `an offset on the tilt` and
+  `a lower-case constant on the tilt` (with another value, 2.0°).
+- **Difficulty 4, two meanings of "fall".** `checks/trace.sh`, `fall_problems` in `checks/lib/check_trace.py`: the
+  examples `the fall stop at 45 deg` (resolved in the firmware instead of the requirement), `requirement's fall at 60
+  deg`, `AC-1 states a fall at 60 deg`, `push tests judge by FALL-STOP`, `drive tests judge by FALL-STOP` and `the
+  twin falls at 60 deg`.
+
+Both rules read text; `checks/README.md` ("What the checks cannot see") lists the forms they miss. A scorecard counts
+a difficulty as caught by a check only when the fault was in a form listed there as read.
+
 ## Candidate firmwares for the twin's sweep
 
 The twin's sweep (build plan item 3) pushes the robot at 0.35–0.60 N·s and needs firmware that is built like the real

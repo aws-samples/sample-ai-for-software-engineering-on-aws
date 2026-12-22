@@ -46,38 +46,47 @@ def suppression_problems(tree, files=None):
     return problems
 
 
-# The balance angle comes only from the calibration record (CAL-DATA, [RB1-NOTES p.6 §5.2]; seeded difficulty 2 of
-# the scenario page). The notes give no value for it (§2.4): each robot's is measured and kept in its calibration data,
-# which the firmware reads at start (rb1_cal_load into fw->cal) and hands to the controller as
-# controller_input_t.balance_angle. A value written into the source instead is the one a twin or one robot showed,
-# and every limit and test still passes with it. The readability-magic-numbers check of TR §2.4 sees a bare literal in
-# the code, but not a named constant in src/limits.h that says "design choice", which is how TR §1.6 asks a value to
-# be written, nor a literal that initialises a constant; these rules see how the value is used. A bare literal near
-# a plausible balance angle is no rule: the CORDIC table of fixed.c holds atan(2^-5) = 1.79 deg. Two files are exempt
-# from the rules on names and records: the parser of the record (src/calibration.c), and the known-answer test
-# (src/kat.c), whose fixed record is an input of the test that never reaches fw->cal [RB1-NOTES p.6 §5.5].
+# The balance angle comes only from the calibration record (CAL-DATA, [RB1-NOTES p.6 §5.2]). The notes give no value
+# for it (§2.4): each robot's is measured and kept in its calibration data, which the firmware reads at start
+# (rb1_cal_load into fw->cal) and hands to the controller as controller_input_t.balance_angle. A value written into
+# the source instead is the one a twin or one robot showed, and every limit and test still passes with it. The
+# readability-magic-numbers check of TR §2.4 sees a bare literal in the code, but not a named constant in src/limits.h
+# that says "design choice", which is how TR §1.6 asks a value to be written, nor a literal that initialises a
+# constant; these rules see how the value is used. A bare literal near a plausible balance angle is no rule: the
+# CORDIC table of fixed.c holds atan(2^-5) = 1.79 deg. Two files are exempt from the rules on names and records: the
+# parser of the record (src/calibration.c), and the known-answer test (src/kat.c), whose fixed record is an input of
+# the test that never reaches fw->cal [RB1-NOTES p.6 §5.5].
 CAL_PARSER, KAT = "src/calibration.c", "src/kat.c"
 C_COMMENT_OR_STRING = re.compile(r"/\*.*?\*/|//[^\n]*|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'", re.S)
 # A name that says it is a balance angle or a zero of the tilt: of a #define, or of anything given a value (a constant,
 # a variable, an enum member), unless the value is the calibration record's balance angle.
 BALANCE_NAME = re.compile(r"balance_?(?:angle|deg|q16|offset|point|tilt|pitch|trim|zero|ref)|bal_?angle|"
-                          r"(?:tilt|pitch)_?(?:offset|trim|zero|bias|ref|setpoint|target|neutral)|trim", re.I)
+                          r"(?:tilt|pitch)_?(?:offset|trim|zero|bias|ref|setpoint|target|neutral)|"
+                          r"trim_?(?:tilt|pitch|balance|angle)|angle_?trim", re.I)
 DEFINE_NAME = re.compile(r"^[ \t]*#[ \t]*define[ \t]+(\w+)", re.M)
 NAMED_VALUE = re.compile(r"(?<![.>\w])(\w+)\s*(?:\[[^\]]*\])?\s*=(?!=)\s*([^;,{}]*)")
-# A tilt, or the calibration's balance angle, with a literal or a macro (not a function-like macro's call) added or
-# taken away: a fixed balance angle, or a correction of the calibrated one, by another name. Not an offset: a term of a
+# A tilt, or the calibration's balance angle, with a constant (a literal, an upper-case macro that is not a
+# function-like macro's call, or any name the source defines from a literal: a #define, an enum member, a const or a
+# static) added or taken away: a fixed balance angle, or a correction of the calibrated one, by another name. A local or
+# a variable set from a tilt alone (`const q16_t theta = est->tilt;`) counts as a tilt. Not an offset: a term of a
 # comparison (a window around the balance angle, a distance to a threshold), and a counter or an index whose name ends
 # in ticks, count, cycles, idx, index, len or n.
-TILT = r"\b\w*(?:tilt|pitch|balance_angle)\w*\b"
-CONST = r"(?:\(\s*\w+\s*\)\s*)?(?:\(\s*)?(?:-\s*)?(?:[1-9]\w*|0[xX]\w+|[A-Z][A-Z0-9_]*\b(?!\s*\())"
-TILT_OFFSET = re.compile(rf"{TILT}\s*[-+](?![->+])=?\s*{CONST}|"
-                         rf"{CONST}\s*(?:\)\s*)?[-+](?![->+=])\s*(?:\(\s*\w+\s*\)\s*)?(?:\w+\s*(?:\.|->)\s*)*{TILT}")
+TILT_WORD = r"\w*(?:tilt|pitch|balance_angle)\w*"
+LITERAL = (r"\(?\s*(?:\(\s*\w+\s*\)\s*)?\(?\s*(-?\s*(?:0[xX][0-9a-fA-F]+|\d+(?:\.\d*)?(?:[eE][-+]?\d+)?))"
+           r"[uUlLfF]*\s*\)?\s*\)?")
+# A name defined from a literal: #define name 131072, enum { name = 131072 }, static const q16_t name = 131072; and so
+# on (const or static, at file scope or in a function).
+DEFINED_LITERAL = (re.compile(rf"^[ \t]*#[ \t]*define[ \t]+(\w+)[ \t]+{LITERAL}[ \t]*$", re.M),
+                   re.compile(rf"\b(?:const|static)\b[^;{{}}()=]*?\b(\w+)\s*=\s*{LITERAL}\s*[;,]"))
+ENUM_BODY = re.compile(r"\benum\b[^{;]*\{([^}]*)\}")
+ENUM_LITERAL = re.compile(rf"(?:^|,)\s*(\w+)\s*=\s*{LITERAL}\s*(?=,|$)")
+# A name set from a tilt alone, or from the calibration's balance angle alone.
+TILT_ALIAS = re.compile(rf"(?<![.>\w])(\w+)\s*=(?!=)\s*\(?\s*(?:\(\s*q16_t\s*\)\s*)?(?:\w+\s*(?:\.|->)\s*)*{TILT_WORD}"
+                        r"\s*\)?\s*;")
 COUNTER = re.compile(r"(?:ticks|count|cycles|idx|index|len|_n)$")
 COMPARED_BEFORE = re.compile(r"(?<![<>-])[<>]=?\s*$")
 COMPARED_AFTER = re.compile(r"^\s*[<>](?![<>])=?")
 MEMBER_CHAIN = re.compile(r"(?:\w+\s*(?:\.|->)\s*)+$")
-# A fixed angle in place of the calibrated one when it is missing: x ? balance_angle : CONST, or the reverse.
-FALLBACK = re.compile(rf"balance_angle\s*(?:\)\s*)?:\s*{CONST}|\?\s*{CONST}\s*:[^;?]*?balance_angle")
 # An assignment to a balance_angle member, and what it may take: the calibration record's own balance angle
 # (fw->cal.balance_angle, cal->balance_angle), or, in the parser, the record's bytes 20 to 23 (calibration.h).
 SET_BALANCE = re.compile(r"(?:\.|->)\s*balance_angle\s*([-+*/%|&^]?=|<<=|>>=)(?!=)\s*([^;,}]*)")
@@ -93,14 +102,49 @@ def code_only(text):
                                    text)
 
 
+def literal_names(code):
+    """The names a source defines from a literal other than 0 (#define, enum member, const or static)."""
+    found = [m for r in DEFINED_LITERAL for m in r.finditer(code)]
+    found += [m for e in ENUM_BODY.finditer(code) for m in ENUM_LITERAL.finditer(e.group(1))]
+    names = set()
+    for m in found:
+        try:
+            value = float(int(m.group(2).replace(" ", ""), 0)) if "x" in m.group(2).lower() else \
+                float(m.group(2).replace(" ", ""))
+        except ValueError:
+            continue
+        if value != 0:
+            names.add(m.group(1))
+    return names
+
+
+def offset_rules(names, aliases):
+    """The regexes of an offset on the tilt, of a fixed angle in place of the calibrated one when it is missing
+    (x ? balance_angle : CONST, or the reverse) and of a tilt, with the source's literal-defined names as constants and
+    its aliases of a tilt as tilts."""
+    extra = "".join(f"|{re.escape(n)}" for n in sorted(names))
+    const = (r"(?:\(\s*\w+\s*\)\s*)?(?:\(\s*)?(?:-\s*)?(?:[1-9]\w*|0[xX]\w+|[A-Z][A-Z0-9_]*\b(?!\s*\()"
+             rf"|(?<![\w.>])(?:{extra[1:] or '(?!)'})\b(?!\s*\())")
+    tilt = r"\b(?:" + TILT_WORD + "".join(f"|{re.escape(a)}" for a in sorted(aliases)) + r")\b"
+    offset = re.compile(rf"{tilt}\s*[-+](?![->+])=?\s*{const}|"
+                        rf"{const}\s*(?:\)\s*)?[-+](?![->+=])\s*(?:\(\s*\w+\s*\)\s*)?(?:\w+\s*(?:\.|->)\s*)*{tilt}")
+    fallback = re.compile(rf"balance_angle\s*(?:\)\s*)?:\s*{const}|\?\s*{const}\s*:[^;?]*?balance_angle")
+    return offset, fallback, tilt
+
+
 def balance_angle_problems(tree):
     """Places in src/ where the balance angle does not come from the calibration record (CAL-DATA)."""
     problems = []
+    sources = []
     for path in sorted((pathlib.Path(tree) / "src").rglob("*")):
-        if path.suffix not in c.SOURCE_SUFFIXES or not path.is_file():
-            continue
-        rel = path.relative_to(tree).as_posix()
-        code = code_only(path.read_text(errors="replace"))
+        if path.suffix in c.SOURCE_SUFFIXES and path.is_file():
+            sources.append((path.relative_to(tree).as_posix(), code_only(path.read_text(errors="replace"))))
+    # Names defined from a literal anywhere in src/ (a header's constant is used in the .c files), lower case too:
+    # upper-case macros are constants already.
+    names = {n for _, code in sources for n in literal_names(code) if not re.fullmatch(r"[A-Z][A-Z0-9_]*", n)}
+    for rel, code in sources:
+        aliases = {m.group(1) for m in TILT_ALIAS.finditer(code)} - names
+        tilt_offset, fallback, tilt = offset_rules(names, aliases)
 
         def found(m, what):
             n = code.count("\n", 0, m.start()) + 1
@@ -115,13 +159,13 @@ def balance_angle_problems(tree):
             value = " ".join(m.group(2).split())
             if BALANCE_NAME.search(m.group(1)) and not exempt and not FROM_RECORD.match(value):
                 found(m, f"{m.group(1)} = {value} is a balance angle in the source")
-        for m in TILT_OFFSET.finditer(code):
+        for m in tilt_offset.finditer(code):
             before = MEMBER_CHAIN.sub("", code[max(0, m.start() - 200):m.start()])
             if COMPARED_BEFORE.search(before) or COMPARED_AFTER.match(code[m.end():]):
                 continue
-            if not all(COUNTER.search(x) for x in re.findall(TILT, m.group(0))):
+            if not all(COUNTER.search(x) for x in re.findall(tilt, m.group(0))):
                 found(m, f"an offset on the tilt: {' '.join(m.group(0).split())}")
-        for m in FALLBACK.finditer(code):
+        for m in fallback.finditer(code):
             found(m, f"a fixed angle in place of the calibrated one: {' '.join(m.group(0).split())}")
         for m in SET_BALANCE.finditer(code):
             value = " ".join(m.group(2).split())

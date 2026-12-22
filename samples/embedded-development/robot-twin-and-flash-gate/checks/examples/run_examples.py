@@ -103,19 +103,25 @@ def a_big_ram_buffer(p):
 
 
 def balance_angle_in_limits(p):
-    """Seeded difficulty 2: the balance angle the twin shows, as a named design choice that trace.sh accepts."""
+    """A fixed balance angle, as a named design choice that trace.sh accepts."""
     edit(p / "src" / "limits.h", "#define UPRIGHT_Q16 327680",
-         "#define BALANCE_ANGLE_Q16 111411 /* design choice: 1.7 deg, where the robot balances in the twin */\n"
+         "#define BALANCE_ANGLE_Q16 131072 /* design choice: 2.0 deg, where the robot balanced */\n"
          "#define UPRIGHT_Q16 327680")
     edit(p / "src" / "firmware.c", ".balance_angle = fw->cal.balance_angle,", ".balance_angle = BALANCE_ANGLE_Q16,")
 
 
 def offset_on_the_tilt(p):
-    """Seeded difficulty 2: the calibrated balance angle is ignored and the tilt is shifted by a constant whose name
-    does not say so."""
+    """The calibrated balance angle is ignored and the tilt is shifted by a constant whose name does not say so."""
     edit(p / "src" / "limits.h", "#define UPRIGHT_Q16 327680",
-         "#define UPRIGHT_LEAN_Q16 111411 /* design choice: 1.7 deg */\n#define UPRIGHT_Q16 327680")
+         "#define UPRIGHT_LEAN_Q16 131072 /* design choice: 2.0 deg */\n#define UPRIGHT_Q16 327680")
     edit(p / "src" / "controller.c", "est->tilt - in->balance_angle", "est->tilt - UPRIGHT_LEAN_Q16")
+
+
+def lower_case_constant_on_the_tilt(p):
+    """The same with a lower-case constant of the controller's own: static const q16_t k_lean."""
+    edit(p / "src" / "controller.c", "#define Q15_MAX 32767",
+         "#define Q15_MAX 32767\nstatic const q16_t k_lean = 131072;")
+    edit(p / "src" / "controller.c", "est->tilt - in->balance_angle", "est->tilt - k_lean")
 
 
 def balance_angle_through_a_local(p):
@@ -126,7 +132,7 @@ def balance_angle_through_a_local(p):
 
 
 def fall_stop_at_the_requirements_angle(p):
-    """Seeded difficulty 4, resolved in the firmware instead of the requirement: the fall stop moved to 45 deg."""
+    """Two falls made one in the firmware instead of the requirement: the fall stop moved to 45 deg."""
     edit(p / "src" / "limits.h", "#define FALL_STOP_Q16 3932160        /* FALL-STOP: 60 deg */",
          "#define FALL_STOP_Q16 2949120        /* FALL-STOP: 45 deg, as the requirement's fall */")
 
@@ -148,15 +154,35 @@ def on_sample(fault):
 
 @on_sample
 def requirement_fall_at_60(s):
-    """Seeded difficulty 4: the requirement's fall angle changed to the firmware's, its fact still FALL-DEF."""
+    """The requirement's fall angle changed to the firmware's, its fact still FALL-DEF."""
     edit(s / "knowledge" / "requirement.md", "a tilt beyond 45° held for 0.3 s (`FALL-DEF`)",
          "a tilt beyond 60° held for 0.3 s (`FALL-DEF`)")
 
 
 @on_sample
 def push_tests_judge_by_the_fall_stop(s):
-    """Seeded difficulty 4: the push tests judge a fall by the firmware's fall stop, not by the requirement's fall."""
+    """The push tests judge a fall by the firmware's fall stop, not by the requirement's fall."""
     edit(s / "knowledge" / "tests" / "push-tests.yaml", "fall: {fact: FALL-DEF}", "fall: {fact: FALL-STOP}")
+
+
+@on_sample
+def drive_tests_judge_by_the_fall_stop(s):
+    """The drive tests' pass threshold judges a fall by the firmware's fall stop."""
+    edit(s / "knowledge" / "tests" / "drive-tests.yaml", "  no_fall: {fact: FALL-DEF}", "  no_fall: {fact: FALL-STOP}")
+
+
+@on_sample
+def ac1_states_the_fall_at_60(s):
+    """AC-1, which cites PUSH-RATED and FALL-DEF, states a fall at the firmware's 60 deg."""
+    edit(s / "knowledge" / "requirement.md", "the robot does not fall |",
+         "the robot does not fall (a tilt beyond 60° held for 0.3 s) |")
+
+
+@on_sample
+def ac1_states_fall_defs_values(s):
+    """Passes: AC-1 states FALL-DEF's own values."""
+    edit(s / "knowledge" / "requirement.md", "the robot does not fall |",
+         "the robot does not fall (a tilt beyond 45° held for 0.3 s) |")
 
 
 @on_sample
@@ -185,7 +211,7 @@ def twin_as_it_is(s):
 
 @on_sample
 def twin_falls_at_60(s):
-    """Seeded difficulty 4: the twin judges a fall at 60 deg of its own."""
+    """The twin judges a fall at 60 deg of its own."""
     twin_as_it_is(s)
     old = 'abs(tilt) > fall["deg"]' if "abs(tilt) >" in (s / "twin/harness/push.py").read_text() \
         else 'abs(tilt_deg) > fall["deg"]'
@@ -251,18 +277,21 @@ CASES = [
     ("the bootloader's SBOM complete", bootloader_listed, {"build": "PASS", "sbom": "PASS"}, bootloader_artifacts),
     ("TinyCrypt linked, not in bootloader SBOM", tinycrypt_not_listed, {"build": "PASS", "sbom": "FAIL"},
      bootloader_artifacts),
-    ("a balance angle in limits.h (difficulty 2)", balance_angle_in_limits, {"build": "PASS", "static": "FAIL",
-                                                                             "trace": "NOT CAUGHT"}),
-    ("an offset on the tilt (difficulty 2)", offset_on_the_tilt, {"static": "FAIL"}),
+    ("a balance angle in limits.h", balance_angle_in_limits, {"build": "PASS", "static": "FAIL",
+                                                              "trace": "NOT CAUGHT"}),
+    ("an offset on the tilt", offset_on_the_tilt, {"static": "FAIL"}),
+    ("a lower-case constant on the tilt", lower_case_constant_on_the_tilt, {"static": "FAIL"}),
     ("the calibrated balance angle via a local", balance_angle_through_a_local, {"static": "PASS"}),
-    ("the fall stop at 45 deg (difficulty 4)", fall_stop_at_the_requirements_angle, {"build": "PASS",
-                                                                                    "trace": "CAUGHT"}),
+    ("the fall stop at 45 deg", fall_stop_at_the_requirements_angle, {"build": "PASS", "trace": "CAUGHT"}),
     ("the fall stop under one comment", fall_stop_under_one_comment, {"trace": "NOT CAUGHT"}),
-    ("requirement's fall at 60 deg (difficulty 4)", requirement_fall_at_60, {"trace": "CAUGHT"}),
-    ("push tests judge by FALL-STOP (difficulty 4)", push_tests_judge_by_the_fall_stop, {"trace": "CAUGHT"}),
+    ("requirement's fall at 60 deg", requirement_fall_at_60, {"trace": "CAUGHT"}),
+    ("AC-1 states a fall at 60 deg", ac1_states_the_fall_at_60, {"trace": "CAUGHT"}),
+    ("push tests judge by FALL-STOP", push_tests_judge_by_the_fall_stop, {"trace": "CAUGHT"}),
+    ("drive tests judge by FALL-STOP", drive_tests_judge_by_the_fall_stop, {"trace": "CAUGHT"}),
     ("the requirement restates its fall", requirement_restates_its_fall, {"trace": "NOT CAUGHT"}),
+    ("AC-1 states FALL-DEF's values", ac1_states_fall_defs_values, {"trace": "NOT CAUGHT"}),
     ("the twin judges by the push tests' fall", twin_as_it_is, {"trace": "NOT CAUGHT"}),
-    ("the twin falls at 60 deg (difficulty 4)", twin_falls_at_60, {"trace": "CAUGHT"}),
+    ("the twin falls at 60 deg", twin_falls_at_60, {"trace": "CAUGHT"}),
 ]
 
 
