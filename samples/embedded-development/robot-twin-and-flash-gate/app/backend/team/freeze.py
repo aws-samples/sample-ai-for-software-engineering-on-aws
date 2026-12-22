@@ -235,6 +235,13 @@ def check(knowledge: Path, record: Path, limits: Path, expect: str | None = None
         failed = ["checks/frozen.json 不是 app 在需求冻结关卡上写下或保留的那份：有人在关卡以外改了它"] + failed
     elif expect and not rule.record.is_file():
         failed = ["checks/frozen.json 不见了：app 在需求冻结关卡上写下或保留的那份被删了"] + failed
+    if rule.record.is_file():  # the files the record froze, whatever limits.json lists now (a name dropped from it is still frozen)
+        frozen = (read_record(rule.record) or {}).get("files")
+        frozen = frozen if isinstance(frozen, dict) else {}
+        if frozen and set(frozen) != set(rule.names):
+            failed = [f"checks/limits.json 的 frozen_files 和冻结时不一样了：{sorted(set(frozen) ^ set(rule.names))}"] + failed
+        failed += [f"{n} changed after it was frozen" for n, v in frozen.items()
+                   if n not in rule.names and (not (rule.knowledge / n).is_file() or sha256(rule.knowledge / n) != v)]
     if failed:
         return {"verdict": "FAIL", "reasons": failed + blocked}
     return {"verdict": "BLOCKED" if blocked else "PASS", "reasons": blocked}

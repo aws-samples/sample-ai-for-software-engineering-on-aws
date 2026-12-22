@@ -412,3 +412,41 @@ def test_the_first_record_replaced_is_kept_and_frozen_py_puts_it_back(tmp_path):
     r = subprocess.run([sys.executable, str(script), "restore", str(backup)], capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stdout + r.stderr
     assert record.read_text(encoding="utf-8") == theirs and not backup.exists()
+
+
+def test_a_file_dropped_from_limits_json_after_the_freeze_is_still_frozen(tmp_path):
+    """Self-review B1: frozen_files is read from limits.json when checked, and limits.json is not frozen: the app
+    judges the files the record froze, and a list that differs from them is a FAIL."""
+    sample = scenario(tmp_path)
+    set_open_values(sample)
+    knowledge, record, limits = paths(sample)
+    out = freeze.write(knowledge, record, limits, "alice", shown(sample))
+    data = json.loads(limits.read_text(encoding="utf-8"))
+    names = data["frozen_files"]
+    lst = names["value"] if isinstance(names, dict) else names
+    lst.remove("requirement.md")
+    limits.write_text(json.dumps(data), encoding="utf-8")
+    req = knowledge / "requirement.md"
+    req.write_text(req.read_text(encoding="utf-8") + "\nAC-99 added later\n", encoding="utf-8")
+    got = freeze.check(knowledge, record, limits, out["sha256"])
+    assert got["verdict"] == "FAIL", got
+    assert any("frozen_files" in r for r in got["reasons"]) and any("requirement.md changed" in r for r in got["reasons"])
+
+
+def test_a_run_approved_before_the_record_hash_was_kept_is_still_checked(tmp_path):
+    """Self-review B3: a run's state from before record_sha256 was kept is judged by trace.sh's rule, not skipped."""
+    run, mgr, sample = frozen_after_trace(tmp_path)
+    run.s["freeze"].pop("record_sha256")
+    p = sample / "knowledge" / "facts" / "rules.yaml"
+    p.write_text(p.read_text(encoding="utf-8") + "# changed\n", encoding="utf-8")
+    asyncio.run(run.tick())
+    assert run.s["status"] == "failed" and run.events[-1]["code"] == "run.freeze_broken"
+
+
+def test_a_malformed_record_shows_why_and_offers_no_approval(tmp_path):
+    """Self-review: a frozen.json the checks' own code trips on does not break the gate's view."""
+    run, mgr, sample = analyst_at_gate(tmp_path)
+    (sample / "checks" / "frozen.json").write_text('{"status": "frozen", "files": []}', encoding="utf-8")
+    run._freeze_proposal("analyst")
+    v = view(run)
+    assert v["approvable"] is False and v["error"]

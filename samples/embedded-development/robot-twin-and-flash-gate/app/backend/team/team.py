@@ -1867,7 +1867,8 @@ class TeamRun:
     def _proposal(self, spec: dict[str, Any]) -> dict[str, Any]:
         try:
             return freeze_mod.proposal(*self._freeze_paths(spec))
-        except (OSError, ValueError) as exc:  # FreezeError too: no trace.sh rule to judge by, so no approval
+        except (OSError, ValueError, AttributeError, TypeError, KeyError) as exc:  # FreezeError too, or a malformed
+            # record or facts file the checks' own code trips on: no rule to judge by, so no approval (the reason shown)
             return {"files": [], "record": None, "holds": False, "to_be_set": [], "approvable": False,
                     "error": str(exc)[:300]}
 
@@ -1910,11 +1911,11 @@ class TeamRun:
         """S2: the freeze record judged again by trace.sh's rule and against the SHA-256 the app wrote or kept at the
         gate; None while there is nothing to hold yet (no freeze, or trace.sh has not passed on it)."""
         spec, fr = self._freeze_spec(), self.s.get("freeze") or {}
-        if not spec or not fr.get("record_sha256") or fr.get("trace") != "PASS":
+        if not spec or not fr.get("approved") or fr.get("trace") != "PASS":
             return None
-        try:
-            return await asyncio.to_thread(freeze_mod.check, *self._freeze_paths(spec), fr["record_sha256"])
-        except (OSError, ValueError) as exc:
+        try:  # a run approved before the app kept the record's SHA-256 is still judged by trace.sh's rule
+            return await asyncio.to_thread(freeze_mod.check, *self._freeze_paths(spec), fr.get("record_sha256"))
+        except (OSError, ValueError, AttributeError, TypeError, KeyError) as exc:
             return {"verdict": "BLOCKED", "reasons": [str(exc)[:300]]}
 
     async def _freeze_holds(self) -> bool:
