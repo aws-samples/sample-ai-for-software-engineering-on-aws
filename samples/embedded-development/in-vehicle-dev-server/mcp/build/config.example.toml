@@ -9,7 +9,8 @@ workspace = "/work/vstatd"
 state = "/srv/build/state"
 # The approved triage, with its approval record triage.json.sha256 next to it; the folder is mounted read-only.
 triage = "/srv/build/triage/triage.json"
-# The sample's checks/ folder; its parent (the sample) is mounted read-only.
+# The sample's checks/ folder. Check sandboxes mount it and the knowledge/ beside it read-only, never the rest of
+# the sample (rehearsal/ holds the answer keys).
 checks = "/srv/sample/checks"
 # Mounted read-only, for the cross profile and the checks that configure it, where checks/limits.json says.
 sysroot = "/opt/cc1-sysroot"
