@@ -21,6 +21,10 @@ Guardrails, enforced here whatever the agent session allows:
 - closed arguments: profiles, targets, checks and log kinds come from fixed lists; `sign` takes none;
 - checks run with fixed arguments on a clean clone of the committed HEAD, never `--local`; a result is published only
   when it is this run's and agrees with the check's exit status, otherwise an ERROR record replaces it;
+- each check runs in the image and with the folders of the sample a fixed table gives it (CHECK_SANDBOX): the twin
+  checks in the twin's image with the fidelity layer, the others in the build image; never the whole sample, so
+  never `rehearsal/` (the answer keys). All eight publish to one results folder, the only one the flash gate reads;
+- an artifact is published only with the SHA-256 the check (or, for the bootloader's files, the server) recorded;
 - `sign` signs only the controller image of the published results when every check passed on one committed source,
   none failed or BLOCKED, and the image is the one `checks/build.sh` recorded; the sequence number only increases;
 - the signing key's path is in the configuration only: no result, error, audit line or log carries it or its content;
@@ -59,6 +63,17 @@ TARGETS = ("rb1_fw.elf", "rb1_fil", "all")
 # The checks of checks/README.md, in the order the flash gate reads them (bench/lib/gate.py CHECKS). None reads a
 # triage: the robot's checks have none.
 CHECKS = ("build", "static", "unit", "size", "trace", "sbom", "fidelity", "twin")
+# The sandbox of each check (Qiang's answer of 12-16 to the review of #81): which of the configuration's images it runs
+# in, and the folders of the sample it reads, read-only. The checks read checks/, knowledge/ and twin/
+# (checks/lib/common.py, check_trace.py); the twin checks also run the twin harness, which reads
+# reference-project/tools. Never the whole sample: rehearsal/ holds the answer keys, and bench/ is not the checks'.
+# checks/ and knowledge/ must be there; twin/ and reference-project/ are mounted when the sample has them.
+BUILD_MOUNTS = ("checks", "knowledge", "twin")
+TWIN_MOUNTS = ("checks", "knowledge", "twin", "reference-project")
+CHECK_SANDBOX = {**{c: ("image", BUILD_MOUNTS) for c in CHECKS[:6]},
+                 **{c: ("twin_image", TWIN_MOUNTS) for c in ("fidelity", "twin")}}
+REQUIRED_MOUNTS = ("checks", "knowledge")
+WORK_LIMIT = 256 * 1024 * 1024  # what the build check's work folder may hold, published as a whole for checks/sbom.sh
 LOG_KINDS = ("configure", "build")
 TOOLS = {
     "workspace_status": (READ_ONLY, ()),
@@ -230,6 +245,8 @@ class Sandbox:
     def __init__(self, cfg, env_path, label):
         self.runner = cfg.get("runner", "docker")
         self.image = str(cfg.get("image", "rb1-build"))
+        # The twin's image with the fidelity layer (twin/tools/Dockerfile, then twin/fidelity/Dockerfile, #74 and #89).
+        self.images = {"image": self.image, "twin_image": str(cfg.get("twin_image", "rb1-twin-fidelity"))}
         self.user = str(cfg.get("user", f"{os.getuid()}:{os.getgid()}"))
         if self.user.split(":")[0] in ("0", "root"):
             raise ConfigError("sandbox.user must not be root")
@@ -261,10 +278,12 @@ class Sandbox:
             env["DOCKER_HOST"] = str(self.docker_host)
         return env
 
-    def argv(self, cmd, name, ro=(), rw=(), workdir=None, extra=()):
-        full = ["docker", "run", "--rm", "--init", "--name", name, "--label", self.label, "--network", "none",
-                "--read-only", "--tmpfs", "/tmp:rw,exec,size=1g", "--user", self.user, "--cap-drop", "ALL",
-                "--security-opt", "no-new-privileges", "--pids-limit", "1024", *self.limits, *extra]
+    def argv(self, cmd, name, ro=(), rw=(), workdir=None, extra=(), image=None):
+        # --pull never: an image not built on this host is an error, never one fetched from a registry by its name.
+        full = ["docker", "run", "--rm", "--init", "--pull", "never", "--name", name, "--label", self.label,
+                "--network", "none", "--read-only", "--tmpfs", "/tmp:rw,exec,size=1g", "--user", self.user,
+                "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "1024", *self.limits,
+                *extra]
         for k, v in self.env().items():
             full += ["-e", f"{k}={v}"]
         for mounts, flag in ((ro, ",readonly"), (rw, "")):
@@ -275,7 +294,7 @@ class Sandbox:
                 full += ["--mount", f"type=bind,source={src},target={dst}{flag}"]
         if workdir:
             full += ["-w", str(workdir)]
-        return full + [self.image, "sh", "-c", 'mkdir -p "$HOME" && exec "$@"', "sandbox", *map(str, cmd)]
+        return full + [image or self.image, "sh", "-c", 'mkdir -p "$HOME" && exec "$@"', "sandbox", *map(str, cmd)]
 
     def reap(self):
         """Removes containers left by a server of this state that died mid-call; the caller holds the lock."""
@@ -292,12 +311,12 @@ class Sandbox:
             if rm.returncode != 0:
                 raise RuntimeError(f"cannot remove containers a crashed server left: {rm.stderr.strip()[:300]}")
 
-    def run(self, cmd, log, timeout, ro=(), rw=(), workdir=None, extra=()):
+    def run(self, cmd, log, timeout, ro=(), rw=(), workdir=None, extra=(), image=None):
         """`ro` and `rw` are host paths, mounted at the same path; an `ro` entry may be (host path, container path)."""
         name = f"rb1build-{os.getpid()}-{next(self.names)}"
         home = None
         if self.runner == "docker":
-            full, run_env, cwd = self.argv(cmd, name, ro, rw, workdir, extra), self.client_env(), None
+            full, run_env, cwd = self.argv(cmd, name, ro, rw, workdir, extra, image), self.client_env(), None
         else:
             home = tempfile.mkdtemp(prefix="rb1build-home-")
             full, run_env, cwd = list(map(str, cmd)), {**self.env(), "HOME": home}, workdir
@@ -326,6 +345,18 @@ class Sandbox:
         finally:
             if home:
                 shutil.rmtree(home, ignore_errors=True)
+
+
+def plain_size(src):
+    """The bytes of the regular files under a folder the sandbox wrote, links and FIFOs not followed or counted."""
+    total = 0
+    for root, dirs, files in os.walk(src):
+        dirs[:] = [d for d in dirs if real_dir(os.path.join(root, d))]
+        for f in files:
+            st = os.lstat(os.path.join(root, f))
+            if stat.S_ISREG(st.st_mode):
+                total += st.st_size
+    return total
 
 
 def copy_plain(src, dst):
@@ -393,7 +424,13 @@ class BuildService:
         check_trusted(pathlib.Path(__file__).resolve().parent, "the server's own code")
         check_tree(self.sample, "checks")
         check_tree(self.bootloader, "bootloader")
-        self.mounted = {p: os.stat(p)[1:3] for p in (self.workspace, self.state, self.sample, self.bootloader)}
+        missing = [r for r in REQUIRED_MOUNTS if not real_dir(self.sample / r)]
+        if missing:
+            raise ConfigError(f"the sample (the parent of paths.checks) has no {', '.join(missing)}/")
+        # The sample's folders a check mounts, as they are at start (twin/ and reference-project/ when there).
+        self.check_dirs = {r: self.sample / r for r in {*BUILD_MOUNTS, *TWIN_MOUNTS} if real_dir(self.sample / r)}
+        self.mounted = {p: os.stat(p)[1:3] for p in (self.workspace, self.state, self.sample, self.bootloader,
+                                                     *self.check_dirs.values())}
         for d in ("builds", "logs", "results", "signed"):
             (self.state / d).mkdir(exist_ok=True)
         os.chmod(self.state / "signed", 0o750)
@@ -650,19 +687,24 @@ class BuildService:
         cmd = [self.checks / f"{check}.sh", "--project", project, "--results", results]
         log = self.state / "logs" / f"check-{check}.out"
         call_start = now()
-        r = self.sandbox.run(cmd, log, self.timeouts["check"], ro=[self.sample], rw=[run], workdir=run,
-                             extra=self.sandbox.check_args.get(check, ()))
+        r = self.sandbox.run(cmd, log, self.timeouts["check"], ro=self.check_mounts_of(check), rw=[run], workdir=run,
+                             extra=self.sandbox.check_args.get(check, ()),
+                             image=self.sandbox.images[CHECK_SANDBOX[check][0]])
         verdict = VERDICTS.get(r["exit_status"], "ERROR")
         data, problem = self.judge(results, check, verdict, call_start, head)
         if r["outcome"] == "timeout" and not problem:
             problem = "the check timed out"
+        if not problem and check == "build" and real_dir(results / "work" / "build") and \
+                plain_size(results / "work" / "build") > WORK_LIMIT:
+            problem = f"the build check's work folder holds more than {WORK_LIMIT // (1024 * 1024)} MiB"
+        handed = {}
         if not problem and check == "build" and verdict == "PASS":
-            problem = self.bootloader_into(run, results, project, head)
+            problem = self.bootloader_into(run, results, project, head, handed)
         if problem:
             verdict = "ERROR"
             self.record_error(check, head, problem, call_start, log)
         else:
-            self.publish(results, check, data)
+            self.publish(results, check, data, handed)
         out = {**r, "check": check, "commit": head, "verdict": verdict, "summary": tail(log, 2048)}
         if problem:
             out["problem"] = problem
@@ -673,11 +715,16 @@ class BuildService:
                 out["digest"] = digest
         return out
 
-    def bootloader_into(self, run, results, project, head):
+    def check_mounts_of(self, check):
+        """The sample's folders this check reads, read-only (CHECK_SANDBOX)."""
+        return [self.check_dirs[r] for r in CHECK_SANDBOX[check][1] if r in self.check_dirs]
+
+    def bootloader_into(self, run, results, project, head, handed):
         """After a passing checks/build.sh, which empties <results>/artifacts/ first: the bootloader's files from
         paths.bootloader, each with the SHA-256 its record gives, and its SBOM made by the project's own generator in
         the sandbox, as checks/build.sh makes the controller's (bench/README.md, "Hand-over to the sbom check").
-        Returns why it could not, or None; a problem turns the build result into an ERROR."""
+        Returns why it could not, or None; a problem turns the build result into an ERROR. `handed` gets the SHA-256
+        of each file the server put there, which is what publish() checks them against."""
         arts = results / "artifacts"
         raw = read_nofollow(self.bootloader / BOOTLOADER_RECORD)
         try:
@@ -693,7 +740,9 @@ class BuildService:
             if blob is None or hashlib.sha256(blob).hexdigest() != record["files"].get(name):
                 return f"the bootloader's {name} is missing or not the one its record gives"
             write_atomic(arts / name, blob)
+            handed[name] = hashlib.sha256(blob).hexdigest()
         write_atomic(arts / BOOTLOADER_RECORD, raw)
+        handed[BOOTLOADER_RECORD] = hashlib.sha256(raw).hexdigest()
         # The project's generator runs in the sandbox with the run read-only; only its output folder is writable, so
         # it cannot change the bootloader's files it describes.
         out = self.state / "sbom-out"
@@ -709,6 +758,7 @@ class BuildService:
         if r["outcome"] != "ok" or blob is None:
             return f"make-sbom.py --image bootloader failed: {tail(log, 1024)}"
         write_atomic(arts / BOOTLOADER_SBOM, blob)
+        handed[BOOTLOADER_SBOM] = hashlib.sha256(blob).hexdigest()
         return None
 
     @staticmethod
@@ -733,21 +783,28 @@ class BuildService:
             return None, "the result is malformed"
         return data, None
 
-    def publish(self, results, check, data):
+    def publish(self, results, check, data, handed=None):
         """Copies this check's own files out of the finished run (the sandbox is gone, nothing races the copy): its
         result, log and diff, and for build the files of artifacts/ the later checks and the signing step read, each
-        only when it matches the SHA-256 the check recorded for it. Whatever this check published before is removed
-        first, so nothing stale stays next to the new result."""
+        only when it matches the SHA-256 recorded for it: by the check (its inputs), or by the server for the
+        bootloader's files it put there (`handed`). A file with no recorded SHA-256 is not published, with one
+        exception: the controller's SBOM, rb1_fw.spdx.json, which checks/build.sh names (details.sbom) but records
+        no SHA-256 of; checks/sbom.sh judges it. Whatever this check published before is removed first, so nothing
+        stale stays next to the new result."""
         dest = self.state / "results"
         self.drop(dest, check)
         files = {rel: read_nofollow(results / rel) for rel in self.owned(check)[:3]}
         if check == "build" and real_dir(results / "artifacts"):
             recorded = {os.path.normpath(i["path"]): i.get("sha256") for i in data.get("inputs", {}).values()
                         if isinstance(i, dict) and isinstance(i.get("path"), str)}
+            sbom = dig(data, "details", "sbom")
             for name in (*BUILD_ARTIFACTS, *BOOTLOADER_FILES, BOOTLOADER_RECORD, BOOTLOADER_SBOM):
                 blob = read_nofollow(results / "artifacts" / name, limit=256 * 1024 * 1024)
-                want = recorded.get(str(results / "artifacts" / name))
-                if blob is not None and (want is None or hashlib.sha256(blob).hexdigest() == want):
+                want = (handed or {}).get(name) if name in (*BOOTLOADER_FILES, BOOTLOADER_RECORD, BOOTLOADER_SBOM) \
+                    else recorded.get(str(results / "artifacts" / name))
+                named = name == "rb1_fw.spdx.json" and isinstance(sbom, str) and \
+                    os.path.normpath(sbom) == str(results / "artifacts" / name)
+                if blob is not None and (hashlib.sha256(blob).hexdigest() == want if want else named):
                     files[f"artifacts/{name}"] = blob
         for rel, blob in files.items():
             if blob is not None:
