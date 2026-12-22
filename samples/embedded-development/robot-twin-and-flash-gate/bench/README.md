@@ -69,7 +69,9 @@ bench/tools/build-mcuboot.sh ~/workplace/robot-bench/keys/bench-ec-p256.pub.pem 
 It writes `bootloader.bin`, `.elf`, `.map`, `.config` and `.compile_commands.json`, and `bootloader-record.json` with
 the SHA-256 of each, the size, the crypto library, the SHA-256 of the public key as it is embedded (its DER) and the
 commits. `board.Board` starts only a `bootloader.bin` with the SHA-256 that the `bootloader-record.json` beside it
-records (or that its caller gives), and refuses any other before QEMU starts.
+records (or that its caller gives), and refuses any other before QEMU starts. The record beside it only shows that the
+two files match: a team pins the digest it trusts with `RB1_BOOTLOADER_SHA256`, which the boot-path tests and the flash
+gate take over the record when it is set.
 Two builds from the same inputs gave the same `bootloader.bin`. The Python requirements of Zephyr and MCUboot (version ranges), the
 apt packages cmake, ninja-build and device-tree-compiler and the `ubuntu:24.04` tag are recorded in
 `build-versions.txt`, not pinned; what the board relies on is `bootloader.bin`, checked by its SHA-256.
@@ -220,7 +222,12 @@ written again here rather than shared: the scenario page moves what both scenari
 item 7, not before. An approval needs at least the first 6 characters of the digest shown and is used once; no answer
 within `RB1_APPROVAL_TIMEOUT_S` (300 s) is a refusal; one action at a time; an action that is interrupted or fails
 leaves the target `unknown`, and then only reads and a reconcile at the console are accepted; `actions.jsonl` is only
-appended to (`O_APPEND`, one `fsync` per entry); the state directory is mode 700.
+appended to (`O_APPEND`, one `fsync` per entry); the state directory is mode 700. Every write of the target state is
+made under the state lock (`target.lock`) after reading the target again there: an action's start and end, the
+change of a `busy` target whose process is gone to `unknown`, and a reconcile. An approval is marked used when an
+action starts from it, before the action's other checks, so one refused there cannot start an action later; it must be
+used within `RB1_APPROVAL_TIMEOUT_S` of being given. A request whose asking process has ended reads as expired and
+cannot be approved.
 
 ### State
 
@@ -228,17 +235,18 @@ appended to (`O_APPEND`, one `fsync` per entry); the state directory is mode 700
 
 | File | Contents | Changed by |
 | --- | --- | --- |
-| `robot.json` | Battery voltage, moving, on its stand, a person present, the motion switch; the running image (sequence number, build digest, confirmed) | The inputs only by the console and scripted scenarios; the running image only by the gate. The bench turns the motion switch off at every start of the controller and after every flash or recovery [RB1-NOTES p.7 §6.2]; turning it on is refused during a flash |
-| `target.json` | `off` (no QEMU), `known`, `busy` (one action, with its process), `unknown` | The gate; the console's reconcile |
+| `robot.json` | Battery voltage, moving, on its stand, a person present, the motion switch; the running image (sequence number, build digest, confirmed) | The inputs only by the console and scripted scenarios; the running image only by the gate. The bench turns the motion switch off at every start of the controller and after every flash or recovery [RB1-NOTES p.7 §6.2]; turning it on is refused during a flash or a recovery |
+| `target.json` | `off` (no QEMU), `known`, `busy` (one action, with its process), `unknown` | The gate; the console's reconcile, from `unknown` only |
 | `board.json` | The running QEMU: its process and socket folder | The gate |
 | `lease.json` | The session that holds the robot, until when (`RB1_LEASE_S`, 900 s) | `gate.py lease` |
-| `requests/`, `decisions/` | One file per request; a decision is linked in exclusively, and `<id>.used` marks an approval used | The gate asks; the console decides; a time-out is recorded as a refusal by `bench (timeout)` |
+| `requests/`, `decisions/` | One file per request, created exclusively, with the process that waits for it; a decision is linked in exclusively, and `<id>.used` marks an approval used | The gate asks; the console decides; a time-out is recorded as a refusal by `bench (timeout)` |
 | `backups/` | The whole flash file before each write, mode 600, named with its SHA-256 | The gate |
 | `logs/` | The serial output of each board start | The gate |
 | `actions.jsonl` | Every input set, request, decision, gate check, backup, write, flash, move, recovery and reconcile | Appended only |
 
 The battery percentage is the voltage on the notes' linear scale, 6.6 V = 0 % to 8.4 V = 100 % [RB1-NOTES p.7 §6.4].
-"Flashing" is read from the target (`busy` with a flash). The agents' side, `gate.py state`, only reads all of this.
+"Flashing" is read from the target (`busy` with a flash or a recovery, the two actions that write the flash). The
+agents' side, `gate.py state`, only reads all of this.
 
 ### The manifest
 
@@ -253,7 +261,7 @@ A plain JSON file, not SUIT's CBOR encoding, with a subset of the information mo
 | `payload-digest` | §3.13 Payload Digests | SHA-256 of the file the gate writes: the signed image as `imgtool sign --pad` gives it, the whole 256 KiB slot |
 | `payload-size` | §3.14 Size | 262144 |
 | `build-digest` | None | SHA-256 of `rb1_fw.bin`, the controller image `checks/build.sh` recorded for the commit the checks passed: it binds the payload to the checks |
-| `signature` (beside `manifest`) | §3.15 Signature, a manifest envelope element | ES256 (ECDSA P-256, SHA-256) over the manifest's canonical JSON (keys sorted, no spaces), with the SHA-256 of the public key's DER as its key ID |
+| `signature` (beside `manifest`) | §3.15 Signature, a manifest envelope element | `algorithm` `ES256` (ECDSA P-256, SHA-256) over the manifest's canonical JSON (keys sorted, no spaces), `key-id` the SHA-256 of the public key's DER, and `value` the signature as the DER encoding of (r, s) in base64, not JOSE's 64-byte r ‖ s; no other field |
 
 Fixed by the gate rather than carried: payload format (§3.8, REQUIRED in the RFC: always a signed MCUboot image padded
 to the slot) and storage location (§3.10, REQUIRED: always the secondary slot), so this subset is not RFC-complete.
@@ -261,8 +269,10 @@ Not used: vendor ID as a field, precursor digest, required image versions, expir
 payload indicator, dependencies, encryption, text. The gate refuses a manifest whose signature does not verify with
 `RB1_MANIFEST_KEY` (a public key; a private key there is refused), that is signed by another key, has a field missing,
 of the wrong type or not in the table (a signed field the gate does not read would still look approved; RFC 9124
-THREAT.MFST.OVERRIDE), another version, class or size; an image whose SHA-256 or size is not the manifest's payload; an image whose header has another sequence number,
-or whose image bytes are not the manifest's build. **The manifests and images here are signed by the tests**, with the
+THREAT.MFST.OVERRIDE), another version, class or size, or a signature with another field; an image whose SHA-256 or
+size is not the manifest's payload; an image whose header has another sequence number, or whose image bytes are not
+the manifest's build. The gate records `manifest-sha256`, the SHA-256 of the file as read: the same signed manifest
+written with other spacing has another. **The manifests and images here are signed by the tests**, with the
 bench's test key in `~/workplace/robot-bench/keys/` outside the repository, standing in for the `build` server's
 signing step (build plan item 6). One key signs both, as the signing step will.
 
@@ -281,10 +291,13 @@ signing step (build plan item 6). One key signs both, as the signing step will.
    is still this session's, and the sequence rule still holds against the image in the primary slot. Another flash
    may have been approved and run during the approval wait, so a lower sequence number approved after a newer one is
    refused here, before anything is written.
-3. QEMU stopped: the bench's own (`board.json`, through the monitor's `quit`) and any other QEMU on that flash file
-   (by its `mem-path`), and the flash file is written only once none runs. A backup of the whole flash file in
-   `backups/`, checked against its SHA-256. Then **the physical gate once more**, right before the write: a person can
-   leave or lift the robot off its stand while QEMU stops and the backup is copied. A refusal here writes nothing, so
+3. QEMU stopped: the bench's own (`board.json`, through the monitor's `quit`) and any other QEMU on that flash file,
+   and the flash file is written only once none runs. Another QEMU's file is the `mem-path` of its memory backend,
+   compared with the flash file by file identity (device and inode), so a symbolic link, a hard link or a relative
+   path is the same file; a stored pid is killed only while its command line is still that QEMU's. A backup of the
+   whole flash file in `backups/`, checked against its SHA-256. Then **the physical gate once more**, and no QEMU on
+   the flash file, right before the write: a person can leave or lift the robot off its stand, or start a QEMU, while
+   QEMU stops and the backup is copied. A refusal here writes nothing, so
    the target goes back to what it was: the board is started again if it ran (`known`), or stays `off`.
 4. The secondary slot only, written in 4 KiB sectors, then read back and compared with the manifest's payload digest.
    A mismatch leaves the target `unknown`; the gate never retries.
@@ -295,7 +308,8 @@ signing step (build plan item 6). One key signs both, as the signing step will.
 6. One `flash` entry in the action record: `confirmed` or `reverted`, how the trial ended, MCUboot's swap types, the
    image the bootloader kept (sequence number over the link, self-test result, build digest, confirmed in the trailer),
    with the self-test result read once it is final (register 0x06 after 2 s of firmware time, `Board.selftest_result`;
-   read at once it is 0 before the self-test has finished too); `confirmed` needs that result to be 0 (otherwise
+   read at once it is 0 before the self-test has finished too) and the sequence number read after it, both from one
+   start of the board (read again after a reset in between); `confirmed` needs that result to be 0 (otherwise
    `confirmed, self-test failed`),
    and the digests of the manifest, the payload, the build, the read-back, the flash before the write (= the backup)
    and the calibration area.
@@ -309,36 +323,37 @@ below `travel-term` confirmed 0.07 to 0.13 s after MCUboot's jump, on both QEMU 
 not at QEMU's start, so the swap (64 sectors through the scratch area) does not use it up; MCUboot's start, swap
 included, has its own bound of 60 s, as in the boot-path tests.
 
-**Check results.** The gate reads a results directory in the format of
-[`checks/README.md`](https://github.com/aws-samples/sample-ai-for-software-engineering-on-aws/pull/72) of build plan
-item 5 (#72): one `<check>.json` per check with `verdict`, `commit`, `local` and `details`. It refuses unless
+**Check results.** The gate reads a results directory in the format of [`checks/README.md`](../checks/README.md) of
+build plan item 5 (#72): one `<check>.json` per check with `verdict`, `commit`, `local` and `details`. It refuses unless
 `build`, `static`, `unit`, `size`, `trace`, `sbom`, `fidelity` and `twin` are all `PASS` (none `FAIL` or `BLOCKED`,
 none missing), for one committed source commit (not `--local`), `build.json`'s
 `details.artifacts.controller_image.sha256` is the manifest's build digest, and `fidelity.json` and `twin.json` name
-the current twin version (`details.twin_version`, against `RB1_TWIN_VERSION`). #72 is not in this pull request's
-stack, and its twin checks are BLOCKED until item 3, so **the tests use fixtures in that format**. When #72 is merged,
-the gate is to read the real results of `checks/*.sh`, and the twin version field is to be the one the twin checks
-write.
+the current twin version (`details.twin_version`, against `RB1_TWIN_VERSION`). #72's twin checks are BLOCKED until
+item 3, so **the tests use fixtures in that format**; the twin version field is to be the one the twin checks write.
 
 ### The test move
 
 `gate.py move --lease TOKEN [--speed MM_S] [--turn DECI_DEG_S] [--seconds S]` needs the lease, one approval at the
 console for the build digest of the image the board runs, the motion switch on, the robot on its stand and a person
-present; the flash's battery threshold does not apply. It sends `motion 1`, `drive` every 100 ms (within the
-firmware's 500 ms link time-out [RB1-NOTES p.5 §4.4]), then `stop` and `motion 0`, and records the firmware's answer
+present; the flash's battery threshold does not apply. A move is at most 200 mm/s (the scenario page's example limit,
+"a speed of at most 0.2 m/s", [README](../README.md), "Optional AWS profile"), 180 °/s of turn (the actuator guard's
+limit for the main computer's command [RB1-NOTES p.4 §3.3]) and 30 s (a design choice: no fact sets it); anything
+outside is refused before a request. It checks the conditions, then sends `motion 1`, `drive` every 100 ms (within the
+firmware's 500 ms link time-out [RB1-NOTES p.5 §4.4]), then `stop` and `motion 0` whatever ended the move (an
+exception included), and records the firmware's answer
 from its telemetry [RB1-NOTES p.5 §4.3]: whether it reported motion enabled, whether it reported `on_stand`, the
 largest wheel speed, and whether motion was off again afterwards. The emulated board has no sensors or motors: its IMU
 stand-in reads the robot leaning back on its stand, where the firmware does not balance, so it enables motion but
 ignores the drive target and the wheels read 0. It is refused, before any approval is asked for, unless the self-test
 result the bench read when it last started this build (power, flash or recovery, once the result was final) is 0. The
-approved build and the lease are checked again at the time of use. During the move the gate checks the switch, the
-stand and a person present every 100 ms: turning the switch off, taking the robot off its stand or leaving stops the
-move at once.
+approved build, the lease and the conditions are checked again at the time of use. During the move the gate checks the
+switch, the stand and a person present before each frame, `motion 1` included, every 100 ms: turning the switch off,
+taking the robot off its stand or leaving stops the move at once.
 
 **Power.** `gate.py power on|off --lease TOKEN` starts or stops the emulated board. It is not one of the design page's
 risk tiers; it sits with *observe* (the lease, no approval): it moves nothing, the firmware starts with motion
 disabled, and the bench turns the motion switch off at every start. It refuses while the target is `busy` or
-`unknown`.
+`unknown`; the lease is checked under the lock that starts it.
 
 ### Recovery
 
@@ -348,25 +363,36 @@ is in `console.py`, not in the agents' module: `gate.py` has no recovery command
 - `console.py recover previous`: the image in the secondary slot (after a confirmed swap, the previous one) is marked
   for the next start, written back as `imgtool sign --pad` writes a test image (its image and TLVs, then 0xff, then the
   trailer magic). MCUboot swaps it in as a trial and it confirms itself, or goes back. The approval is for its build
-  digest. The gate's sequence-number rule does not apply: going back is the point.
-- `console.py recover backup --backup FILE`: the whole flash file from a backup, refused if the backup's calibration
-  area differs from the flash's [RB1-NOTES p.6 §5.1]. The approval is for the backup's SHA-256.
+  digest. The gate's sequence-number rule does not apply: going back is the point. But the image must be older than
+  the running one (a lower sequence number): after a revert the secondary slot holds the newer image that just
+  failed, and that one is refused.
+- `console.py recover backup --backup FILE`: the whole flash file from a backup, refused unless the action record
+  has the backup with this SHA-256 (the file changed since, or the bench never made it), or if the backup's
+  calibration area differs from the flash's [RB1-NOTES p.6 §5.1]. The approval is for the backup's SHA-256.
 
 Both write flash, so both need the flash's physical gate [RB1-NOTES p.7 §6.1] before the request and again right
-before the write. Both stop QEMU, back up the flash first, read back what they wrote (a mismatch leaves the target
-`unknown`), start the board and record which image runs, with its self-test result read once it is final. A restored
-backup whose image fails its self-test is recorded as `restored, self-test failed`, not `restored`.
+before the write, and the robot shows "flashing" with the motion switch held off while they run. Both stop QEMU, back
+up the flash first, read back what they wrote (a mismatch leaves the target `unknown`), start the board and record
+which image runs, with its self-test result read once it is final. A restored backup whose image fails its self-test
+is recorded as `restored, self-test failed`, not `restored`.
 
 ### The operator console
 
 `console.py` with no arguments is interactive: the robot, the motion switch, the running image, the target, the lease
-and every pending request with its digest and details (for a flash the whole manifest as signed, for a test move the build
-digest and the command); `a <n> <prefix>` approves, `r <n> [reason]` refuses, `v`, `m`, `s`, `p`, `o` set the
+and every pending request with its digest, its details (for a flash the whole manifest as signed, for a test move the
+build digest and the command) and the clock time it expires (a countdown would redraw the screen every second while the
+person types the digest prefix); `a <n> <prefix>` approves, `r <n> [reason]` refuses, `v`, `m`, `s`, `p`, `o` set the
 voltage, moving, the stand, a person present and the motion switch, `c` reconciles, `x previous` and `x backup <file>`
 recover, `l` shows the action record. The same steps are subcommands (`status`, `set`, `approve`, `refuse`,
 `reconcile`, `recover`, `backups`, `log`, `scenario`). `--lang zh` (or `RB1_CONSOLE_LANG=zh`, or a `LANG` starting
 with `zh`) shows it in Chinese, with the words of the in-vehicle Kiro Crew app (操作台, 批准, 拒绝, 摘要, 目标状态,
 核对). A scripted scenario is a file of lines `<seconds> voltage|moving|stand|person|motion <value>`.
+
+A reconcile is for an `unknown` target only. It shows the facts (QEMU on the flash file, both slots, the calibration
+area, the running image over the link), and the person confirms them. It records `off` when no QEMU runs on the flash
+file, `known` when only the bench's QEMU runs and its link answers, and refuses anything else (another QEMU, a link that
+does not answer): the person stops that QEMU first. The probe takes seconds, so the state is written under the state
+lock, and only if the target is still the same `unknown`.
 
 ```bash
 export RB1_FLASH=~/workplace/robot-bench/flash.bin RB1_BOOTLOADER_DIR=~/workplace/robot-bench/mcuboot \
@@ -384,6 +410,7 @@ python3 bench/lib/gate.py flash travel-term.manifest.json travel-term.signed.bin
 | Supply voltage and KL15 | Battery %, moving, on its stand, a person present, the motion switch | The robot notes' conditions [RB1-NOTES p.7 §6] |
 | A deploy is approved for the build digest | A flash is approved for the payload's SHA-256, the exact bytes written, with the manifest showing the build digest; a test move for the build digest of the running image | The gate writes a signed image, not a build; the bytes written are what the person approves |
 | A deploy needs the target `known` | A flash runs from `off` or `known` | The gate stops QEMU itself before it writes |
+| A reconcile from any state but `busy`, written after the probe without the lock | From `unknown` only, written under the lock if the target did not change during the probe | Review of this pull request (M1); the in-vehicle console is to follow in a pull request of its own |
 | No lease | One session holds the robot at a time | Scenario page, section 4 |
 | No recovery | Recovery, its own tier and approval, from the console | Scenario page, section 4 |
 | No check of check results at the bench | Every check PASS for the build being flashed | Scenario page, "Action gate" |

@@ -20,6 +20,10 @@ gate"). It is not SUIT's CBOR encoding.
   commit the checks passed. RFC 9124 has no element for it: it is what binds the payload to the checks.
 - The signature is ECDSA P-256 with SHA-256 over the manifest's canonical form (keys sorted, no spaces), kept beside
   the manifest because §3.15 cannot put it inside what it signs. The key ID is the SHA-256 of the public key's DER.
+  "ES256" names the algorithm only: the value is the DER encoding of (r, s), as `cryptography` gives it, not JOSE's
+  64-byte r || s. The signature has exactly algorithm, key-id and value.
+- `manifest-sha256` (what the gate records) is the SHA-256 of the file as read, not of the signed content: the same
+  signed manifest written with other spacing has another.
 
 Signing belongs to the `build` server's signing step (build plan item 6); until then the tests sign with the bench's
 test key (`sign`). The gate only verifies (`load`). Uses `cryptography`, which imgtool already needs.
@@ -112,6 +116,8 @@ def load(path, trusted_key, class_id=CLASS_ID):
     if set(env) != {"manifest", "signature"}:
         raise ManifestError(f"the envelope has fields other than manifest and signature: {sorted(set(env))}")
     m, sig = env["manifest"], env["signature"]
+    if set(sig) != {"algorithm", "key-id", "value"}:
+        raise ManifestError(f"the signature has fields other than algorithm, key-id and value: {sorted(set(sig))}")
     key = public_key(trusted_key)
     if sig.get("algorithm") != "ES256":
         raise ManifestError(f"signature algorithm {sig.get('algorithm')!r}, not ES256")

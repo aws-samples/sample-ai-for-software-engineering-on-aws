@@ -12,7 +12,8 @@ same candidate with its wheel speed capped after the push stands for the seeded 
 A design aid, not evidence: the planar model leaves out the IMU, the encoders, the fixed-point arithmetic and what the
 twin adds. The twin's sweep (build plan item 3) sets the rated impulse. For facilitators, not part of the agents'
 workspace: it shows the answer to the seeded "capped recovery" difficulty. The pushes run at a drive target of zero;
-drive.py checks the same designs while driving. Run from anywhere: python3 rehearsal/seed-checks/feasibility.py
+drive.py checks the same designs while driving, and drive_check.py the candidates in the twin. Run from anywhere:
+python3 rehearsal/seed-checks/feasibility.py
 """
 import math
 import pathlib
@@ -29,6 +30,9 @@ TRAVEL_M = F["TRAVEL-LIMIT"]["m"]
 STABLE = F["STABLE-DEF"]
 FALL = F["FALL-DEF"]
 IMPULSES = (0.25, 0.30, 0.35, 0.375, 0.40, 0.45, 0.50, 0.55, 0.60)
+# The sign of the push force along x: a push "from the front" pushes the robot backwards (-x), one "from the back"
+# forwards, as in the twin (twin/harness/push.py) and RB1-NOTES rev 1.1.
+DIRECTIONS = {"front": -1, "back": 1}
 
 # The candidate's weights: largest tilt (deg), tilt rate (deg/s), commanded speed (m/s), commanded position (m) and
 # acceleration (m/s^2) that cost the same; the inner loop's gain (N*m per m/s). Found with a sweep of these weights.
@@ -86,7 +90,7 @@ def push(k, impulse, direction, cap=None, observe=4.0, x_step=None):
 
 
 def verdict(k, impulse, cap=None, x_step=None):
-    runs = [push(k, impulse, d, cap, x_step=x_step) for d in (1, -1)]
+    runs = [push(k, impulse, d, cap, x_step=x_step) for d in DIRECTIONS.values()]
     if any(r[0] for r in runs):
         return "falls", max(r[1] for r in runs), None
     travel = max(r[1] for r in runs)

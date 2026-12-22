@@ -369,7 +369,9 @@ class Board:
         notes give the self-test [RB1-NOTES p.6 §5.5]. Read at once it can be 0 for an image whose self-test then
         fails: for a trial image the wait for image-ok covers that, for a confirmed one (a factory image, the image
         after a revert, any later start) image-ok is set before the firmware runs. Raises TimeoutError when the
-        image does not run that long within timeout s of wall time."""
+        image does not run that long within timeout s of wall time. A reset during the wait is not reported: the
+        value is then the next start's, so a caller that needs one start compares boots() before and after (the
+        flash gate's running() does)."""
         self.wait_for(lambda: self.firmware_time_s() >= SELFTEST_BUDGET_S, timeout,
                       f"{SELFTEST_BUDGET_S:g} s of firmware time")
         return self.read_register(REG_SELFTEST, timeout)
@@ -420,7 +422,7 @@ class Board:
         gdb = os.path.join(b.sock_dir, "gdb")
         b.gdb_path = gdb if os.path.exists(gdb) else None
         b.log = open(log, "ab") if log else None
-        b.buf, b.lock, b.proc = bytearray(), threading.Lock(), _Running(pid)
+        b.buf, b.lock, b.proc = bytearray(), threading.Lock(), _Running(pid, marker=b.sock_dir)
         b.serial = _connect_unix(b.serial_path, timeout)
         b.mon = _connect_unix(b.mon_path, timeout)
         b.mon.settimeout(10)
@@ -480,10 +482,12 @@ def pid_alive(pid):
 
 
 class _Running:
-    """The part of subprocess.Popen that Board uses, for a QEMU this Board did not start."""
+    """The part of subprocess.Popen that Board uses, for a QEMU this Board did not start. kill() signals the pid only
+    while its command line still contains marker (the QEMU's socket folder, say): a pid stored earlier may belong to
+    another process by now."""
 
-    def __init__(self, pid):
-        self.pid, self.stdout = int(pid), None
+    def __init__(self, pid, marker=None):
+        self.pid, self.stdout, self.marker = int(pid), None, marker
 
     def poll(self):
         return None if pid_alive(self.pid) else 0
@@ -497,6 +501,11 @@ class _Running:
         return 0
 
     def kill(self):
+        if self.marker is not None:
+            cmd = subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(self.pid)], capture_output=True,
+                                 text=True).stdout
+            if self.marker not in cmd:
+                return  # gone, or another process with that pid now
         try:
             os.kill(self.pid, 9)
         except ProcessLookupError:
