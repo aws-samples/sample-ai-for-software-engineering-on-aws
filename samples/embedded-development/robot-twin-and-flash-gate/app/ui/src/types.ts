@@ -169,6 +169,7 @@ export type FreezeView = {
   error: string | null
   approved: { by: string; at: string; owner?: string } | null
   kept: boolean // the record already there held for exactly these files: the app kept it
+  record_approved?: { by?: string; at?: string; owner?: string } | null // who the record the app wrote or kept names
   frozen: Record<string, string> // file → SHA-256, as written
   trace: 'pending' | 'PASS' | 'FAIL' | 'BLOCKED' | 'USAGE' | null
   trace_reasons: string[]

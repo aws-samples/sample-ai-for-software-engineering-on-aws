@@ -7,6 +7,12 @@
 import type { FreezeView, RunDetail } from '../types'
 import { t as tr } from '../i18n'
 
+/** Who a freeze record says approved it (its approved.by and .at; '—' where it does not say). */
+function approver(approved: unknown): { by: string; at: string } {
+  const a = (approved && typeof approved === 'object' ? approved : {}) as { by?: unknown; at?: unknown }
+  return { by: typeof a.by === 'string' && a.by ? a.by : '—', at: typeof a.at === 'string' && a.at ? a.at : '—' }
+}
+
 /** The files and their SHA-256 as the gate shows them (also inside the gate dialog). */
 export function FreezeFiles({ freeze }: { freeze: FreezeView }) {
   return (
@@ -28,7 +34,7 @@ export function FreezeFiles({ freeze }: { freeze: FreezeView }) {
       )}
       {freeze.existing && !freeze.approved && (
         <p className="kt-dim" data-testid="kt-freeze-existing">
-          {freeze.existing_holds ? tr('board.Freeze.existingHolds') : tr('board.Freeze.existingStale')}
+          {freeze.existing_holds ? tr('board.Freeze.existingHolds', approver(freeze.existing.approved)) : tr('board.Freeze.existingStale')}
         </p>
       )}
     </>
@@ -48,7 +54,7 @@ export function FreezePanel({ run }: { run: RunDetail }) {
       <FreezeFiles freeze={fr} />
       {fr.approved && (
         <p data-testid="kt-freeze-record">
-          {tr(fr.kept ? 'board.Freeze.recordKept' : 'board.Freeze.record', { p0: fr.record })}{' '}
+          {tr(fr.kept ? 'board.Freeze.recordKept' : 'board.Freeze.record', { p0: fr.record, ...approver(fr.record_approved) })}{' '}
           <b className={tone}>{tr('board.Freeze.trace', { p0: fr.trace ?? '—' })}</b>
           {fr.trace_reasons.length > 0 && <span className="kt-dim"> · {fr.trace_reasons[0]}</span>}
         </p>

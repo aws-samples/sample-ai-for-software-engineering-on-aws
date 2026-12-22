@@ -324,3 +324,91 @@ def test_a_change_to_the_frozen_requirement_ends_the_run(tmp_path):
     asyncio.run(go())
     assert run.s["status"] == "stopped" and run.events[-1]["code"] == "run.requirement_change"
     assert not (sample / "checks" / "frozen.json").exists()
+
+
+def frozen_after_trace(tmp_path):
+    """A run whose freeze alice approved and trace.sh passed on: the designer is at work."""
+    run, mgr, sample = analyst_at_gate(tmp_path)
+
+    async def go():
+        assert await run.gate("analyst", "approve", by="alice", files=shown(sample))
+        for _ in range(3):
+            await run.tick()
+            await asyncio.sleep(0)
+    asyncio.run(go())
+    assert run.s["freeze"]["trace"] == "PASS" and run.lane("designer")["status"] != "waiting"
+    return run, mgr, sample
+
+
+def test_any_tick_after_the_freeze_checks_the_record_not_only_a_round_of_checks(tmp_path):
+    """S2: while a role is at work (no round of checks, no robot step due), a frozen file changed holds the run at the
+    next tick; so does a record somebody rewrote."""
+    run, mgr, sample = frozen_after_trace(tmp_path)
+    spawned = len(mgr.spawned)
+    p = sample / "knowledge" / "requirement.md"
+    p.write_text(p.read_text(encoding="utf-8") + "\nAC-8 added during the design\n", encoding="utf-8")
+    asyncio.run(run.tick())
+    assert run.s["status"] == "failed" and run.events[-1]["code"] == "run.freeze_broken"
+    assert "requirement.md changed after it was frozen" in run.events[-1]["params"]["why"]
+    assert len(mgr.spawned) == spawned  # nothing more was started
+
+    run2, _, sample2 = frozen_after_trace(tmp_path / "two")
+    rec = sample2 / "checks" / "frozen.json"
+    data = json.loads(rec.read_text(encoding="utf-8"))
+    rec.write_text(json.dumps({**data, "approved": {**data["approved"], "by": "agent"}}), encoding="utf-8")
+    asyncio.run(run2.tick())
+    assert run2.s["status"] == "failed" and run2.events[-1]["code"] == "run.freeze_broken"
+
+
+def test_sign_off_is_refused_while_the_freeze_no_longer_holds(tmp_path):
+    """S2: a run that ended is no longer ticked; the sign-off checks the record once more."""
+    run, mgr, sample = frozen_after_trace(tmp_path)
+    run._end("done", "run.done")
+    run.sign_block_msg = lambda: None  # what else the sign-off needs is not this test's
+    routes = routes_for(tmp_path, run, mgr)
+    assert asyncio.run(run.freeze_check())["verdict"] == "PASS"
+    p = sample / "knowledge" / "facts" / "parameters.yaml"
+    p.write_text(p.read_text(encoding="utf-8") + "# after the run\n", encoding="utf-8")
+
+    async def go():
+        return await call(routes, "POST", f"/runs/{run.rid}/signoff", json_body={"by": "alice"})
+    r = asyncio.run(go())
+    assert (r.status, r.code) == (409, "freeze_broken") and "facts/parameters.yaml changed" in r.body["error"]
+    assert not run.s.get("signoff")
+
+
+def test_a_record_that_holds_is_kept_and_the_board_names_its_own_approver(tmp_path):
+    """S4: the checkout's record (bob's) holds for the files: the gate shows who approved it, alice's approval keeps
+    it, and the board says the record still names bob."""
+    run, mgr, sample = analyst_at_gate(tmp_path)
+    knowledge, record, limits = paths(sample)
+    freeze.write(knowledge, record, limits, "bob", shown(sample), now=1_700_000_000)
+    before = record.read_bytes()
+    run._freeze_proposal("analyst")
+    v = view(run)
+    assert v["existing_holds"] and v["existing"]["approved"]["by"] == "bob"
+    assert asyncio.run(run.gate("analyst", "approve", by="alice", files=shown(sample)))
+    assert record.read_bytes() == before
+    v = view(run)
+    assert v["kept"] and v["approved"]["by"] == "alice" and v["record_approved"]["by"] == "bob"
+    assert not (tmp_path / "data" / freeze.ORIGINAL).exists()  # nothing replaced, nothing to put back
+
+
+def test_the_first_record_replaced_is_kept_and_frozen_py_puts_it_back(tmp_path):
+    """S4: a record that no longer holds is replaced at the gate, its text kept first in the app's data folder;
+    scripts/frozen.py (cleanup.sh) puts it back while the record is still the app's last one."""
+    run, mgr, sample = analyst_at_gate(tmp_path)
+    record = sample / "checks" / "frozen.json"
+    theirs = '{"status": "frozen", "approved": {"by": "bob", "at": "2026-12-01"}, "files": {}}\n'
+    record.write_text(theirs, encoding="utf-8")
+    run._freeze_proposal("analyst")
+    assert not view(run)["existing_holds"]
+    assert asyncio.run(run.gate("analyst", "approve", by="alice", files=shown(sample)))
+    assert json.loads(record.read_text(encoding="utf-8"))["approved"]["by"] == "alice"
+    backup = tmp_path / "data" / freeze.ORIGINAL
+    kept = json.loads(backup.read_text(encoding="utf-8"))
+    assert kept["text"] == theirs and kept["written"] == freeze.sha256(record)
+    script = Path(__file__).resolve().parents[2] / "scripts" / "frozen.py"
+    r = subprocess.run([sys.executable, str(script), "restore", str(backup)], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert record.read_text(encoding="utf-8") == theirs and not backup.exists()

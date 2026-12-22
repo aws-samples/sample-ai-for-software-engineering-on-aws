@@ -147,6 +147,7 @@ def freeze_view(run: TeamRun, scrub: Callable[[str], str] = lambda s: s) -> dict
             "approvable": bool(prop.get("approvable")),
             "existing": prop.get("record"), "existing_holds": bool(prop.get("holds")), "error": prop.get("error"),
             "approved": dict(fr["approved"]) if fr.get("approved") else None, "kept": bool(fr.get("kept")),
+            "record_approved": dict(fr["record_approved"]) if fr.get("record_approved") else None,
             "frozen": {k: str(v) for k, v in (fr.get("files") or {}).items()},
             "trace": fr.get("trace"), "trace_reasons": [scrub(str(x)) for x in fr.get("reasons") or []]}
 

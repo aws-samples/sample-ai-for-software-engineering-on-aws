@@ -537,6 +537,8 @@ class TeamRun:
         self._head = None
         if self.s["base"] is None:
             await self._setup()
+        if not await self._freeze_holds():  # S2: every step after the freeze, on every tick
+            return
         mgr = self.d.manager()
         await self._resolve_ownership()
         for key in self.order:
@@ -1100,8 +1102,6 @@ class TeamRun:
             if self._tests is not None and self._tests[0] != head:  # merged meanwhile: that run judges an old head
                 self.cancel_tests()
             if self._tests is None:
-                if checked and not await self._freeze_holds():
-                    return
                 self._tests = (head, asyncio.create_task(self._run_tests(run_wt, head)))
                 await asyncio.sleep(0)  # one that needs no waiting is done at once
             if not self._tests[1].done():
@@ -1350,8 +1350,6 @@ class TeamRun:
             busy = self._servers_busy()
             if busy:
                 self._bench_hold("hold.servers", {"why": busy})
-                return
-            if b["step"] in ("plan", "rerun") and not await self._freeze_holds():  # the flash plan and the rerun
                 return
             b["running"] = b["step"]
             self._bench = asyncio.create_task(self._bench_task(b))
@@ -1908,19 +1906,24 @@ class TeamRun:
         self.say("plan", "plan.freeze_kept" if out["kept"] else "plan.frozen", {"by": by, "n": len(rec["files"])},
                  role=key, data={"files": {n: v[:12] for n, v in rec["files"].items()}})
 
-    async def _freeze_holds(self) -> bool:
-        """Before a round of checks or the rerun (S2): the freeze record still holds by trace.sh's rule and is the one
-        the app wrote or kept at the gate. Otherwise the run holds for a person (a frozen file changed, or the record
-        did: that is nobody's repair round) and False."""
+    async def freeze_check(self) -> dict[str, Any] | None:
+        """S2: the freeze record judged again by trace.sh's rule and against the SHA-256 the app wrote or kept at the
+        gate; None while there is nothing to hold yet (no freeze, or trace.sh has not passed on it)."""
         spec, fr = self._freeze_spec(), self.s.get("freeze") or {}
         if not spec or not fr.get("record_sha256") or fr.get("trace") != "PASS":
-            return True
+            return None
         try:
-            got = await asyncio.to_thread(freeze_mod.check, *self._freeze_paths(spec), fr["record_sha256"])
+            return await asyncio.to_thread(freeze_mod.check, *self._freeze_paths(spec), fr["record_sha256"])
         except (OSError, ValueError) as exc:
-            got = {"verdict": "BLOCKED", "reasons": [str(exc)[:300]]}
-        if got["verdict"] == "PASS":
+            return {"verdict": "BLOCKED", "reasons": [str(exc)[:300]]}
+
+    async def _freeze_holds(self) -> bool:
+        """At every tick once trace.sh passed on the freeze (S2): the record still holds (freeze_check). Otherwise the
+        run holds for a person (a frozen file changed, or the record did: that is nobody's repair round) and False."""
+        got = await self.freeze_check()
+        if got is None or got["verdict"] == "PASS":
             return True
+        fr = self.s["freeze"]
         fr.update(trace=got["verdict"], reasons=got["reasons"][:6])
         await self.stop(status="failed", code="run.freeze_broken",
                         params={"verdict": got["verdict"], "why": (got["reasons"] or [""])[0][:200]})

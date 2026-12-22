@@ -17,7 +17,7 @@ Every judgement here is ``trace.sh``'s own: the scenario's ``checks/lib/check_tr
   the open values judged again; a name missing or extra, a hash that differs or a value open is refused before
   anything is written. A record already there that holds for exactly these files is kept as it is.
 - ``check``: the record judged as ``trace.sh`` judges it, and, with *expect*, whether it is still the record the app
-  wrote or kept (its SHA-256), before every round of checks (S2).
+  wrote or kept (its SHA-256), at every step of the run after the freeze and at sign-off (S2).
 
 Only the app writes the record, and only from ``TeamRun.gate`` when the person operating the app approves the gate on
 the board (the route is the dashboard owner's alone, httpkit.py): no role may write it, it is outside every role's

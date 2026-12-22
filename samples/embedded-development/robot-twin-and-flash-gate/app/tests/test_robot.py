@@ -6,6 +6,7 @@ only read; the bootloader's files go to sbom.sh with the SHA-256 their record gi
 import asyncio
 import hashlib
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -211,6 +212,64 @@ def test_a_run_flashes_through_gate_py_and_the_console_decides_then_reruns_and_h
     assert view["state"]["pending"][0]["command"].endswith("--digest c0ffee000000")
 
 
+FAKE_GATE = r'''
+import json, sys
+args = sys.argv[1:]
+with open(sys.argv[0] + ".argv", "a") as f:
+    f.write(json.dumps(args) + "\n")
+if args[0] == "lease":
+    print(json.dumps({"holder": "rb1-team", "token": "tok"}))
+elif "--submit" in args:  # #88's submit mode: the request only, nothing decided yet
+    print(json.dumps({"id": "req-" + args[0], "event": "request", "action": args[0]}))
+elif args[0] == "flash":  # blocking: a person decided at the console, the gate flashed, the trial start confirmed
+    print(json.dumps({"id": "req-flash", "result": "confirmed", "kept": {"sequence": 2}}, indent=1))
+else:
+    print(json.dumps({"id": "req-move", "result": "done"}, indent=1))
+'''
+
+
+def test_the_app_waits_on_gate_py_and_reads_the_entry_it_returns_once_decided(tmp_path, monkeypatch):
+    """#88: gate.py flash and move block until a person decided at the console and print that entry; --submit returns
+    once the request is made. The app relies on the blocking form: it never passes --submit, and takes the decided
+    entry from gate.py's own output (a real subprocess here, through robot.gate)."""
+    fake = tmp_path / "gate.py"
+    fake.write_text(FAKE_GATE, encoding="utf-8")
+    real = robot.gate
+
+    async def plan(cfg, results, out, sequence, log):
+        return {"sequence": sequence, "image": "i", "manifest": "m", "commit": "c", "payload_digest": "p" * 64,
+                "payload_size": 1, "build_digest": "b" * 64, "signed_with": robot.SIGNED_BY_TEST_KEY, "results": str(results)}
+
+    async def gate(cfg, args, log, rid, **kw):
+        return await real({**cfg, "python": sys.executable, "gate": str(fake)}, args, log, rid, **kw)
+    monkeypatch.setattr(robot, "flash_plan", plan)
+    monkeypatch.setattr(robot, "gate", gate)
+    step, ready = team_mod.TeamRun._bench_step, []
+
+    async def bench_step(self, mgr):
+        if ready:
+            await step(self, mgr)
+    monkeypatch.setattr(team_mod.TeamRun, "_bench_step", bench_step)
+    run, tests, ticks = run_to_review(tmp_path, monkeypatch)
+    ready.append(True)  # the robot steps start in the loop below, not in run_to_review's
+
+    async def drive():  # one loop throughout: each gate.py is a real process the bench step waits on
+        for _ in range(400):
+            await run.tick()
+            await asyncio.sleep(0.02)
+            if run.ended or (run.s.get("bench") or {}).get("move"):
+                return
+    asyncio.run(drive())
+    assert (tmp_path / "gate.py.argv").is_file(), (run.s["status"], [e.get("code") for e in list(run.events)[-4:]])
+    argv = [json.loads(line) for line in (tmp_path / "gate.py.argv").read_text(encoding="utf-8").splitlines()]
+    assert [a[0] for a in argv] == ["lease", "flash", "move"], argv
+    assert not any("--submit" in a for a in argv)
+    b = run.s["bench"]
+    assert b["flash"]["result"] == "confirmed" and b["move"]["result"] == "done"
+    assert [(a["action"], a["outcome"], a.get("request")) for a in b["actions"]] == [
+        ("flash", "ok", "req-flash"), ("move", "ok", "req-move")]
+
+
 def test_a_trial_start_that_goes_back_sends_the_change_back_to_the_developer(tmp_path, monkeypatch):
     async def plan(cfg, results, out, sequence, log):
         return {"sequence": sequence, "image": "i", "manifest": "m", "commit": "c", "payload_digest": "p" * 64,
@@ -271,5 +330,6 @@ def test_the_rated_impulse_is_the_facts_and_provisional_while_push_rated_is_null
     assert robot.rated_impulse(t) == (0.5, False)
     said = mod("messages").render("tests.push", {"verdict": "PASS", "passed": 6, "total": 6, "rated": 0.45,
                                                  "provisional": True})
-    assert "额定冲量 0.45 N·s，暂定" in said
-    assert "暂定" not in mod("messages").render("tests.push", {"verdict": "PASS", "passed": 6, "total": 6, "rated": 0.5})
+    assert "暂定冲量 0.45 N·s，未冻结" in said and "额定冲量" not in said  # not said to be the rated value
+    set_ = mod("messages").render("tests.push", {"verdict": "PASS", "passed": 6, "total": 6, "rated": 0.5})
+    assert "额定冲量 0.5 N·s" in set_ and "暂定" not in set_

@@ -10,6 +10,7 @@ import { apiCalls, setApiRoutes } from '../test/stubs/app-sdk'
 import { clone, PAYLOAD, robotBoard } from '../test/fixtures'
 import { TeamPage } from '../main'
 import { BenchPanel } from './Bench'
+import { FreezePanel } from './Freeze'
 import { GateDialog } from './Header'
 
 const API = '/api/apps/rb1-team'
@@ -53,6 +54,18 @@ describe('需求冻结 (D4, D5)', () => {
     // 退回 (end the run to change the requirement) is still there
     render(<GateDialog label="需求冻结" decision="revise" freeze={freeze} onConfirm={onConfirm} onCancel={() => {}} />)
     expect(screen.getByRole('button', { name: '结束运行，去改需求' })).toBeEnabled()
+  })
+
+  test('a record that still holds is shown with the approver it names, before and after the gate keeps it (S4)', () => {
+    const b = robotBoard('freeze')
+    const existing = { status: 'frozen', approved: { by: 'bob', at: '2026-12-01T09:00:00Z' }, files: {} }
+    const freeze = { ...b.run!.freeze!, existing, existing_holds: true }
+    render(<GateDialog label="需求冻结" decision="approve" freeze={freeze} onConfirm={async () => {}} onCancel={() => {}} />)
+    expect(screen.getByTestId('kt-freeze-existing')).toHaveTextContent('bob 在 2026-12-01T09:00:00Z 批准')
+    const run = { ...b.run!, freeze: { ...freeze, kept: true, trace: 'PASS' as const,
+      approved: { by: 'alice', at: '2026-12-14T10:20:00Z' }, record_approved: existing.approved } }
+    render(<FreezePanel run={run} />)
+    expect(screen.getByTestId('kt-freeze-record')).toHaveTextContent('记录里的批准人是 bob（2026-12-01T09:00:00Z）')
   })
 
   test('退回 at the freeze gate is changing the requirement: the board sends decision change, which ends the run', async () => {

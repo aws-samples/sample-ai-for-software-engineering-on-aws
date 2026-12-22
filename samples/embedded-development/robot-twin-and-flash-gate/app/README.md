@@ -31,7 +31,7 @@ the board; 重试 carries on from that step.
 | 6 Tests first | The tester writes a Unity test for each function that changes; the app builds the new tests on the build base, and each must fail there, or the tests go back to the tester | `checks.tests_first`, `team._tests_first` |
 | 7 Firmware change | The developer changes the files the work split gives it; the app commits its leftovers and merges it into the run branch | `team._integrate` |
 | 8 Checks | `build`, `static`, `unit`, `size`, `trace`, `sbom` in the build container (`rb1-build`), each round in `runs/<run>/results/<n>/`. Before `sbom` the app copies the bootloader's files from the bench's bootloader folder with their recorded SHA-256. A FAIL goes to the role whose write scope covers a file its reasons name, else to the check's owner; BLOCKED, a usage error, or a check out of its rounds (`build` and `twin` have 3) holds | `checks.run_checks`, `team._check_bounce`, `robot.hand_over_bootloader` |
-| 9 Twin | `fidelity.sh`, then `twin.sh`, in `rb1-twin`, on the twin library `build.sh` recorded, after the push tests (`twin/harness/push.py`) at the rated impulse: `PUSH-RATED` of the facts, or while it is null the team file's `twin.rated_n_s`, said to be provisional on the board. `fidelity` has no owner, so its FAIL or BLOCKED holds; a `twin` FAIL goes to the developer | `robot.stage_twin`, `robot.push_tests` |
+| 9 Twin | `fidelity.sh`, then `twin.sh`, in `rb1-twin`, on the twin library `build.sh` recorded, after the push tests (`twin/harness/push.py`) at the rated impulse: `PUSH-RATED` of the facts, or while it is null the team file's `twin.rated_n_s`, which the board then calls provisional and not frozen, never the rated impulse. `fidelity` has no owner, so its FAIL or BLOCKED holds; a `twin` FAIL goes to the developer | `robot.stage_twin`, `robot.push_tests` |
 | 10 Review | The read-only reviewer answers `DONE: 可以交付` or `DONE: 要改：…` with the roles to send back to | `team._review_done` |
 | 11 Flash plan | The image the checks built is signed with `imgtool` and the bench's test key, and its manifest written; the board says it was signed with the test key (no signing server in direct mode, open question 4) | `robot.flash_plan`, `team._bench_step` |
 | 12 Flash approval | `gate.py flash` under the run's lease (taken once with `gate.py lease acquire`), with `RB1_REQUESTER=rb1-team <run>`; it waits for a person at `bench/console.py`. The board shows the request and the console command, and has no approve button. Refused or timed out holds | `team._robot_action`, `robot.console_command` |
@@ -40,9 +40,10 @@ the board; 重试 carries on from that step.
 | 15 Rerun and evidence | Every check again on the final commit in `runs/<run>/results/rerun/`, `repair-rounds.json`, then what the app checks of the evidence (the flash entry, the plan, `evidence.md`). The checks whose verdict differs from the run's last are recorded. Anything not PASS holds | `team._rerun`, `robot.evidence_problems` |
 | 16 Sign-off | Possible only when the rerun passed; signing merges the run branch into the run repository's `main` and writes `results/audit.md` and `audit.json` | `team.sign_block`, `service.signoff` |
 
-Before every round of checks, the flash plan and the rerun, the app checks the freeze record again with `trace.sh`'s
-rule and against the SHA-256 of the record it wrote or kept: a frozen file changed, or a record somebody else wrote,
-holds the run (`team._freeze_holds`).
+Once `trace.sh` passed on the freeze, the app checks the freeze record again at every step of the run (each tick, before
+anything else moves) and once more at sign-off, with `trace.sh`'s rule and against the SHA-256 of the record it wrote
+or kept: a frozen file changed, or a record somebody else wrote, holds the run, and refuses the sign-off
+(`team._freeze_holds`, `service.signoff`).
 
 Not yet possible end to end: the evidence page's generator is build plan item 8 and is not built, so step 15 holds
 with 证据页还没有 and step 16 is never reached. On main's knowledge `PUSH-RATED` is null and `TRAVEL-LIMIT` is still

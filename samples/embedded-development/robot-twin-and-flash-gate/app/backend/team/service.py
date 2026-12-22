@@ -396,6 +396,11 @@ class Service:
             raise AppError(run.sign_block(), "not_signable", 409, detail=run.sign_block_detail() or None)
         if run.s.get("signoff"):
             raise AppError(f"已经由 {run.s['signoff']['by']} 签过了", "signed", 409)
+        held = None if run.s.get("imported") else await run.freeze_check()  # S2: still what was frozen at the gate
+        if held and held["verdict"] != "PASS":
+            why = (held["reasons"] or [""])[0][:200]
+            raise AppError(f"需求冻结不再成立（{held['verdict']}）：{why}。把冻结的文件和 checks/frozen.json 恢复成批准时的样子再签",
+                           "freeze_broken", 409, detail=why or None)
         t = run.s["tests"]
         run.s["signoff"] = {"by": by, "note": note, "at": self._deps.now(), "tests": f"{t['passed']}/{t['total']}"}
         pr = run.pr() or {}
