@@ -89,7 +89,8 @@ class GateCase(unittest.TestCase):
         shutil.rmtree(self.dir / "state", ignore_errors=True)  # a rerun with the same RB1_WORK starts clean
         self.env = {"RB1_BENCH_STATE": str(self.dir / "state"), "RB1_FLASH": str(self.dir / "flash.bin"),
                     "RB1_MANIFEST_KEY": str(ENV["pub"]), "RB1_TWIN_VERSION": TWIN, "RB1_APPROVAL_TIMEOUT_S": "30"}
-        self._saved = {k: os.environ.get(k) for k in list(self.env) + ["RB1_TRIAL_TIMEOUT_S", "RB1_SECTOR_WRITE_S"]}
+        self._saved = {k: os.environ.get(k) for k in list(self.env) + ["RB1_TRIAL_TIMEOUT_S", "RB1_SECTOR_WRITE_S",
+                                                                        "RB1_LEASE"]}
         os.environ.update(self.env)
         self.flash = pathlib.Path(self.env["RB1_FLASH"])
         board.new_flash(self.flash)
@@ -98,12 +99,17 @@ class GateCase(unittest.TestCase):
         rs.set_robot("alice (test)", voltage_v=8.0, moving=False, on_stand=True, person_present=True,
                      motion_switch=False)
         self.token = rs.acquire_lease("agent session (test)")["token"]
+        os.environ["RB1_LEASE"] = self.token  # for gate.py run as a command
         self.threads, self.stop = [], threading.Event()
 
     def tearDown(self):
         self.stop.set()
         for th in self.threads:
             th.join(timeout=60)
+        for p in (rs.state_dir() / "requests").glob("*.json"):  # gate processes of requests that returned at once
+            pid = (rs.read_json(p) or {}).get("pid")
+            if pid and pid != os.getpid():
+                board._Running(pid, marker=str(LIB / "gate.py")).kill()
         gate.stop_qemu(self.flash)
         for k, v in self._saved.items():
             if v is None:
