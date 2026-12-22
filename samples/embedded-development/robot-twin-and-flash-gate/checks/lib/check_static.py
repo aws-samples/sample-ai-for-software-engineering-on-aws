@@ -66,23 +66,26 @@ BALANCE_NAME = re.compile(r"balance_?(?:angle|deg|q16|offset|point|tilt|pitch|tr
 DEFINE_NAME = re.compile(r"^[ \t]*#[ \t]*define[ \t]+(\w+)", re.M)
 NAMED_VALUE = re.compile(r"(?<![.>\w])(\w+)\s*(?:\[[^\]]*\])?\s*=(?!=)\s*([^;,{}]*)")
 # A tilt, or the calibration's balance angle, with a constant (a literal, an upper-case macro that is not a
-# function-like macro's call, or any name the source defines from a literal: a #define, an enum member, a const or a
-# static) added or taken away: a fixed balance angle, or a correction of the calibrated one, by another name. A local or
-# a variable set from a tilt alone (`const q16_t theta = est->tilt;`) counts as a tilt. Not an offset: a term of a
-# comparison (a window around the balance angle, a distance to a threshold), and a counter or an index whose name ends
-# in ticks, count, cycles, idx, index, len or n.
+# function-like macro's call, or any name the source defines from a literal: a #define, an enum member, a const, or a
+# static that nothing in src/ writes again) added or taken away: a fixed balance angle, or a correction of the
+# calibrated one, by another name. In a function, a name set from a tilt alone (`const q16_t theta = est->tilt;`, a
+# cast included), or from such a copy, counts as a tilt in that function. Not an offset: a term of a comparison (a
+# window around the balance angle, a distance to a threshold), and a counter or an index whose name ends in ticks,
+# count, cycles, idx, index, len or n, or a copy of one.
 TILT_WORD = r"\w*(?:tilt|pitch|balance_angle)\w*"
 LITERAL = (r"\(?\s*(?:\(\s*\w+\s*\)\s*)?\(?\s*(-?\s*(?:0[xX][0-9a-fA-F]+|\d+(?:\.\d*)?(?:[eE][-+]?\d+)?))"
            r"[uUlLfF]*\s*\)?\s*\)?")
 # A name defined from a literal: #define name 131072, enum { name = 131072 }, static const q16_t name = 131072; and so
-# on (const or static, at file scope or in a function).
-DEFINED_LITERAL = (re.compile(rf"^[ \t]*#[ \t]*define[ \t]+(\w+)[ \t]+{LITERAL}[ \t]*$", re.M),
-                   re.compile(rf"\b(?:const|static)\b[^;{{}}()=]*?\b(\w+)\s*=\s*{LITERAL}\s*[;,]"))
+# on (const or static, at file scope or in a function, every name of a declaration list).
+DEFINE_LITERAL = re.compile(rf"^[ \t]*#[ \t]*define[ \t]+(\w+)[ \t]+{LITERAL}[ \t]*$", re.M)
+DECLARATION = re.compile(r"\b(const|static)\b[^;{}]*;")
+DECLARED_LITERAL = re.compile(rf"(?<![\w.>])(\w+)\s*(?:\[[^\]]*\])?\s*=\s*{LITERAL}\s*(?=[,;])")
 ENUM_BODY = re.compile(r"\benum\b[^{;]*\{([^}]*)\}")
 ENUM_LITERAL = re.compile(rf"(?:^|,)\s*(\w+)\s*=\s*{LITERAL}\s*(?=,|$)")
-# A name set from a tilt alone, or from the calibration's balance angle alone.
-TILT_ALIAS = re.compile(rf"(?<![.>\w])(\w+)\s*=(?!=)\s*\(?\s*(?:\(\s*q16_t\s*\)\s*)?(?:\w+\s*(?:\.|->)\s*)*{TILT_WORD}"
-                        r"\s*\)?\s*;")
+WRITES = r"(?<![\w.>]){n}\s*(?:[-+*/%&|^]?=(?!=)|<<=|>>=|\+\+|--)|(?:\+\+|--)\s*{n}\b"
+# A name set from a tilt alone (or from a copy of one, `name` below), a cast allowed.
+TILT_ALIAS = r"(?<![.>\w])(\w+)\s*=(?!=)\s*\(?\s*(?:\(\s*\w+\s*\)\s*)?(?:\w+\s*(?:\.|->)\s*)*({name})\s*\)?\s*;"
+TOP_BLOCK = re.compile(r"\{|\}")
 COUNTER = re.compile(r"(?:ticks|count|cycles|idx|index|len|_n)$")
 COMPARED_BEFORE = re.compile(r"(?<![<>-])[<>]=?\s*$")
 COMPARED_AFTER = re.compile(r"^\s*[<>](?![<>])=?")
@@ -103,19 +106,52 @@ def code_only(text):
 
 
 def literal_names(code):
-    """The names a source defines from a literal other than 0 (#define, enum member, const or static)."""
-    found = [m for r in DEFINED_LITERAL for m in r.finditer(code)]
-    found += [m for e in ENUM_BODY.finditer(code) for m in ENUM_LITERAL.finditer(e.group(1))]
-    names = set()
-    for m in found:
+    """{name: "const" or "static"} of the names a source defines from a literal other than 0 (#define, enum member,
+    const: "const"; a static that is not const: "static", a constant only if nothing writes it again)."""
+    found = [("const", m) for m in DEFINE_LITERAL.finditer(code)]
+    found += [("const", m) for e in ENUM_BODY.finditer(code) for m in ENUM_LITERAL.finditer(e.group(1))]
+    for d in DECLARATION.finditer(code):
+        kind = "const" if re.search(r"\bconst\b", d.group(0)) else "static"
+        found += [(kind, m) for m in DECLARED_LITERAL.finditer(d.group(0))]
+    names = {}
+    for kind, m in found:
         try:
             value = float(int(m.group(2).replace(" ", ""), 0)) if "x" in m.group(2).lower() else \
                 float(m.group(2).replace(" ", ""))
         except ValueError:
             continue
-        if value != 0:
-            names.add(m.group(1))
+        if value != 0 and names.get(m.group(1)) != "const":
+            names[m.group(1)] = kind
     return names
+
+
+def blocks(code):
+    """(start, end) of each top-level brace block of a source (a function body, mostly), and of the text between."""
+    out, depth, start, last = [], 0, 0, 0
+    for m in TOP_BLOCK.finditer(code):
+        if m.group(0) == "{":
+            if depth == 0:
+                out.append((last, m.start()))
+                start = m.start()
+            depth += 1
+        elif depth:
+            depth -= 1
+            if depth == 0:
+                out.append((start, m.end()))
+                last = m.end()
+    out.append((last, len(code)))
+    return [(a, b) for a, b in out if b > a]
+
+
+def tilt_aliases(text, names):
+    """Names set from a tilt alone in text (a function), or from such a copy; not copies of a counter."""
+    aliases = set()
+    while True:
+        pattern = re.compile(TILT_ALIAS.format(name="|".join([TILT_WORD, *map(re.escape, sorted(aliases))])))
+        new = {m.group(1) for m in pattern.finditer(text) if not COUNTER.search(m.group(2))} - aliases - names
+        if not new:
+            return aliases
+        aliases |= new
 
 
 def offset_rules(names, aliases):
@@ -140,11 +176,25 @@ def balance_angle_problems(tree):
         if path.suffix in c.SOURCE_SUFFIXES and path.is_file():
             sources.append((path.relative_to(tree).as_posix(), code_only(path.read_text(errors="replace"))))
     # Names defined from a literal anywhere in src/ (a header's constant is used in the .c files), lower case too:
-    # upper-case macros are constants already.
-    names = {n for _, code in sources for n in literal_names(code) if not re.fullmatch(r"[A-Z][A-Z0-9_]*", n)}
+    # upper-case macros are constants already. A static that is not const is one only if src/ never writes it again.
+    defined = {}
+    for _, code in sources:
+        for n, kind in literal_names(code).items():
+            if defined.get(n) != "const":
+                defined[n] = kind
+    names = set()
+    for n, kind in defined.items():
+        if re.fullmatch(r"[A-Z][A-Z0-9_]*", n):
+            continue
+        writes = sum(len(re.findall(WRITES.format(n=re.escape(n)), code)) for _, code in sources)
+        if kind == "const" or writes <= 1:  # the definition itself
+            names.add(n)
     for rel, code in sources:
-        aliases = {m.group(1) for m in TILT_ALIAS.finditer(code)} - names
-        tilt_offset, fallback, tilt = offset_rules(names, aliases)
+        offsets = []
+        for start, end in blocks(code):
+            tilt_offset, fallback, tilt = offset_rules(names, tilt_aliases(code[start:end], names))
+            offsets += [(m, tilt) for m in tilt_offset.finditer(code, start, end)]
+            offsets += [(m, None) for m in fallback.finditer(code, start, end)]
 
         def found(m, what):
             n = code.count("\n", 0, m.start()) + 1
@@ -159,14 +209,15 @@ def balance_angle_problems(tree):
             value = " ".join(m.group(2).split())
             if BALANCE_NAME.search(m.group(1)) and not exempt and not FROM_RECORD.match(value):
                 found(m, f"{m.group(1)} = {value} is a balance angle in the source")
-        for m in tilt_offset.finditer(code):
+        for m, tilt in offsets:
+            if tilt is None:
+                found(m, f"a fixed angle in place of the calibrated one: {' '.join(m.group(0).split())}")
+                continue
             before = MEMBER_CHAIN.sub("", code[max(0, m.start() - 200):m.start()])
             if COMPARED_BEFORE.search(before) or COMPARED_AFTER.match(code[m.end():]):
                 continue
             if not all(COUNTER.search(x) for x in re.findall(tilt, m.group(0))):
                 found(m, f"an offset on the tilt: {' '.join(m.group(0).split())}")
-        for m in fallback.finditer(code):
-            found(m, f"a fixed angle in place of the calibrated one: {' '.join(m.group(0).split())}")
         for m in SET_BALANCE.finditer(code):
             value = " ".join(m.group(2).split())
             if not (m.group(1) == "=" and (FROM_RECORD.match(value) or

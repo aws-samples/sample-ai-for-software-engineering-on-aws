@@ -333,6 +333,11 @@ class Static(Tmp):
             "static const q16_t nominal = 131072;\n"
             "q16_t e(const in_t *in) { return in->balance_angle != 0 ? in->balance_angle : nominal; }\n":
                 "a fixed angle in place of the calibrated one",
+            "static const q16_t k_a = 1, k_lean = 131072;\nq16_t e(q16_t tilt) { return tilt - k_lean; }\n":
+                "tilt - k_lean",
+            "int32_t e(const est_t *est) { const int32_t x = (int32_t)est->tilt; return x - 131072; }\n": "x - 131072",
+            "q16_t e(const est_t *est) { q16_t x = est->tilt; q16_t y = x; return y - 131072; }\n": "y - 131072",
+            "static q16_t lean = 131072;\nq16_t e(q16_t tilt) { return tilt - lean; }\n": "tilt - lean",
         }
         for i, (code, why) in enumerate(bad.items()):
             p = self.balance({**self.GOOD, f"src/bad{i}.c": code})
@@ -344,7 +349,12 @@ class Static(Tmp):
         good = ("static int trim_count = 0;\nstatic const uint16_t pwm_trim_us = 5;\n"
                 "static const q16_t k_zero = 0;\nq16_t e(q16_t tilt) { return tilt - k_zero; }\n"
                 "static const q16_t k_window = 65536;\nint w(q16_t tilt) { return tilt - k_window > 0; }\n"
-                "static q16_t lean;\nq16_t v(q16_t tilt) { return tilt - lean; }\n")
+                "static q16_t lean;\nq16_t v(q16_t tilt) { return tilt - lean; }\n"
+                # a copy of the tilt counts in its own function only, and a copy of a counter is a counter
+                "void c(const est_t *e) { q16_t x = e->tilt; (void)x; }\nint d(int x) { return x + 1; }\n"
+                "uint32_t n(fw_t *fw) { uint32_t k = fw->tilt_ticks; return k + 1; }\n"
+                # a static that is written again is a variable
+                "static q16_t s_lp = 1;\nq16_t l(q16_t tilt) { s_lp += tilt / 8; return (tilt - s_lp) >> 3; }\n")
         self.assertEqual(self.balance({**self.GOOD, "src/good.c": good}), [])
 
 
@@ -406,6 +416,26 @@ class Trace(Tmp):
         p, n = check_trace.limits_problems(bad, self.facts)
         self.assertEqual(n, 4)
         self.assertEqual(len(p), 5, p)
+
+    def test_the_twins_model_and_harness_cite_fact_entries_that_exist(self):
+        """The twin's layout (build plan item 3): model/rb1.xml names its facts in comments, the harness reads them."""
+        twin = self.tmp / "twin"
+        self.assertEqual(check_trace.twin_parameter_problems(twin, self.facts),
+                         ([], "no twin in this release (build plan item 3)"))
+        (twin / "model").mkdir(parents=True)
+        (twin / "harness").mkdir()
+        (twin / "model" / "rb1.xml").write_text("<!-- MIT-0, RB-1, [RB1-NOTES p.2], SHA-256 -->\n"
+                                                "<!-- GUARD-SPEED 0.80 m/s --><x/>\n")
+        (twin / "harness" / "plant.py").write_text('v = facts["GUARD-SPEED"]["m_s"]\nt = facts["TELEMETRY"]\n')
+        self.assertEqual(check_trace.twin_parameter_problems(twin, self.facts),
+                         ([], "checked: 3 citations in 2 files"))
+        (twin / "model" / "rb1.xml").write_text("<!-- WHEEL-RADUIS 0.040 m --><x/>\n")
+        (twin / "harness" / "plant.py").write_text('r = facts["NO-SUCH"]\n')
+        self.assertEqual(check_trace.twin_parameter_problems(twin, self.facts)[0],
+                         ["twin/model/rb1.xml cites WHEEL-RADUIS, which is not a fact entry",
+                          "twin/harness/plant.py cites NO-SUCH, which is not a fact entry"])
+        (twin / "model" / "rb1.xml").unlink()
+        self.assertIn("no model", check_trace.twin_parameter_problems(twin, self.facts)[0][0])
 
     def test_hazards_name_an_existing_check_or_a_gate(self):
         ok = ("| HL-1 | x | S2 | L2 | m | `checks/trace.sh`; the flash gate |\n"
@@ -523,6 +553,13 @@ class Fall(Tmp):
                                       drive.replace("no_fall: {fact: FALL-DEF}", "no_fall: {fact: FALL-STOP}"))[0]
         self.assertEqual(p, ["tests/drive-tests.yaml pass.no_fall cites FALL-STOP; the requirement judges a fall by "
                              "FALL-DEF"])
+        p = check_trace.fall_problems(self.REQ, self.TESTS, self.LIMITS, self.facts, None,
+                                      drive.replace("  no_fall: {fact: FALL-DEF}\n", "  max_tilt_deg: 15\n"))[0]
+        self.assertEqual(p, ["tests/drive-tests.yaml has no pass.no_fall; it judges a fall by the requirement's fall "
+                             "fact"])
+        p = check_trace.fall_problems(self.REQ, self.TESTS.replace("fall: {fact: FALL-DEF}\n", "", 1), self.LIMITS,
+                                      self.facts)[0]
+        self.assertEqual(p, ["tests/push-tests.yaml has no fall; it judges a fall by the requirement's fall fact"])
 
     def test_the_push_tests_judge_by_the_requirements_fall(self):
         p = self.judge(tests=self.TESTS.replace("fall: {fact: FALL-DEF}\n", "fall: {fact: FALL-STOP}\n", 1))
@@ -560,7 +597,9 @@ class Fall(Tmp):
                       # a limit of its own in a variable
                       [('    fall = tests["fall"]', '    lim = 60.0\n    fall = tests["fall"]'),
                        (judged, "abs(tilt) > lim")],
-                      [('def judge(', 'LIM = -60.0\n\n\ndef judge('), (judged, "-tilt < LIM")]]:
+                      [('def judge(', 'LIM = -60.0\n\n\ndef judge('), (judged, "-tilt < LIM")],
+                      [('def judge(', 'lim: float = (60.0)\n\n\ndef judge('), (judged, "(abs(tilt) > lim)")],
+                      [(line3, '    if abs(pitch) > -(0.785):\n        fall_ticks = fall_ticks + 1\n')]]:
             push = self.PUSH
             for old, new in edits:
                 self.assertIn(old, push)

@@ -207,6 +207,8 @@ def twin_as_it_is(s):
     if not push.is_file():
         push.parent.mkdir(parents=True)
         push.write_text(TWIN_STAND_IN)
+        (s / "twin" / "model").mkdir()
+        (s / "twin" / "model" / "rb1.xml").write_text("<!-- A stand-in. WHEEL-RADIUS 0.040 m. -->\n<mujoco/>\n")
 
 
 @on_sample
