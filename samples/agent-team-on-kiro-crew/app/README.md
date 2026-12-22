@@ -1,7 +1,8 @@
 # aidlc-team: the Kiro Crew app
 
 The app turns a one-sentence requirement into a run of an agent team defined by a team file. Every role is a
-Kiro Crew chat session running as a Kiro Crew member, working in its own git worktree and branch. The app
+Kiro Crew chat session running as one of the agents the app ships (`agents/`, listed in `app.json`), working in its own
+git worktree and branch. The app
 dispatches the roles by their dependencies, merges their work, runs the checks itself, sends failures back to
 the role that owns them, stops at human gates, deploys on the local machine, and draws all of it on a live
 board. A finished run can be replayed and signed off.
@@ -14,7 +15,7 @@ detail** (交付详情, one delivery) and the **team board** (团队看板, how 
 | Step | What happens | Code |
 | --- | --- | --- |
 | 1 Requirement | The team is chosen by the words in the requirement: every team file with a `scope` and without `"routable": false` matches when one of its `keywords` occurs; the lowest `priority` wins; with no match the `fallback` team runs. The start form may pick the run's model from the models Kiro Crew offers (`GET /models`); every role then uses it, a role with its own `model` included. One run at a time | `routing.route`, `service.create_run`, `service.models` |
-| 2 Team | The team file is validated (dependency order, keys, gates, paths inside the app). The task template, the company standards that match, the roster and the knowledge source are read. An optional role whose member is missing sits the run out | `team.check_team`, `standards.py`, `team.leave_out_unhired` |
+| 2 Team | The team file is validated (dependency order, keys, gates, paths inside the app). The task template, the company standards that match, the roster and the knowledge source are read. An optional role whose agent is not registered sits the run out | `team.check_team`, `standards.py`, `team.leave_out_unhired` |
 | 3 Repository | `~/workplace/aidlc-team/runs/<run>/repo` starts from the team's `starter`, its `source` or `demo/target-template`; the requirement goes into the README; the `spec_pack` is overlaid, including its `tests/enterprise/` checks | `team._setup`, `gitwork.create_repo` |
 | 4 Tick | Every 2 seconds the sessions are polled and each live run advances one step | `service.pulse`, `team.TeamRun.tick` |
 | 5 Start | A role starts when everything it depends on is merged and, where there is a human gate, approved. A deploy role waits for all checks to pass; a read-only reviewer waits for every writing role upstream. A writing role gets a worktree `wt/<role>` on branch `team/<run>/<role>` | `team._ready`, `team._start` |
@@ -30,7 +31,7 @@ detail** (交付详情, one delivery) and the **team board** (团队看板, how 
 
 | Path | What it is |
 | --- | --- |
-| `app.json` | Kiro Crew app manifest |
+| `app.json` | Kiro Crew app manifest, with the team's agents under `agents` |
 | `backend/` | The orchestrator: `team/team.py` (one run's state machine and the tasks), `team/service.py` (all runs, the tick, gates, sign-off, deploy), `team/routing.py`, `team/standards.py`, `team/checks.py`, `team/gitwork.py`, `team/sessions.py`, `team/board.py`, `team/cto.py` |
 | `ui/src/` | The page: `main.tsx`, `AppBar.tsx`, `board/` (team board), `cto/` (CTO view and delivery detail) |
 | `ui/preview/` | A preview page on test data, without Kiro Crew |
@@ -39,7 +40,7 @@ detail** (交付详情, one delivery) and the **team board** (团队看板, how 
 | `packs/` | Company checks in `tests/enterprise/`, reference implementations in `_reference/` for the checks' own tests, and the standards index `taoyuan/standards.json` |
 | `cto/history.json` | Synthetic history for the CTO view, made by `scripts/cto_history.py` |
 | `demo/target-template/` | The project the built-in team (`team/team.json`) starts from |
-| `scripts/dev-install.sh` | Installs or updates the app in the local Kiro Crew |
+| `scripts/dev-install.sh` | Builds the team's agents into `agents/`, then installs or updates the app in the local Kiro Crew |
 | `tests/` | Backend tests with a fake session manager and real git and node |
 
 ## Team file keys
@@ -54,7 +55,7 @@ Team level:
 | `spec_pack` | Pack(s) overlaid on the run repository, with the company checks |
 | `standards`, `standards_always` | The company standards index; the standards that always apply |
 | `knowledge` `{source, data_dir}` | The Kiro Crew knowledge source name; where the data files are |
-| `roster`, `workspace` | The company's team shown on the board; the Kiro Crew workspace of the members |
+| `roster`, `workspace` | The company's team shown on the board; `workspace` set means the roles name agents (`member`) and wait for them |
 | `task_template` | Task template in `team/` |
 | `test_command`, `test_timeout_s`, `test_owners` | Command shown on the test wall; timeout per test file; who owns failures (globs) |
 | `delivery_defaults` | Default delivery labels (kind, size, business line) |
@@ -65,14 +66,14 @@ Role level:
 | Key | Meaning |
 | --- | --- |
 | `key`, `title`, `icon`, `phase`, `stage` | Name and place on the board (`phase` is the AI-DLC phase) |
-| `member`, `aidlc_agent` | The Kiro Crew member the session runs as; the AI-DLC expert it stands for |
+| `member`, `aidlc_agent` | The agent the session runs as (one in `agents/`); the AI-DLC expert it stands for |
 | `depends_on`, `writable`, `outputs` | Whom it waits for; paths it may write (`!` excludes); outputs handed downstream |
 | `brief`, `mission`, `assignment` | The task; what the board shows it is doing |
 | `gate: "human"`, `gate_label`, `plan` | A human gate after this role; its button label; the work split file |
 | `gate_preset`, `gate_revise_preset`, `gate_revise_risk` | Notes the gate dialog can fill in for approving and for sending back, and the risk filled in with the send-back |
 | `questions` | File on the run branch with the questions the person decides at the gate: `{"questions": [{id, q, options: [{key, text}], recommend, why}]}` |
 | `delivery` | File on the run branch with the proposed delivery labels |
-| `optional` | Sits the run out when its member does not exist or the approved work split leaves it out |
+| `optional` | Sits the run out when its agent is not registered or the approved work split leaves it out |
 | `deploy` `{mode: local, port, health}` | Deploy on this machine |
 | `model` | The role's own model (a model picked in the start form replaces it for that run) |
 

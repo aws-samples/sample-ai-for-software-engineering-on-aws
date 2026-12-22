@@ -1,88 +1,79 @@
-# AI for Software Engineering on AWS: AI-DLC Samples
+# AI for Software Engineering on AWS
 
-Teams that already use AI coding assistants usually reach the same next question: how do we run the
-AI-Driven Development Life Cycle (AI-DLC) on our own toolchain, against our own definition of done,
-through our own release process? This repository answers that question one engineering domain at a
-time.
+For CTOs, heads of engineering and architects who want AI coding to turn into faster, reliable delivery for the
+whole engineering organization. The samples here run on [Kiro](https://kiro.dev) and
+[Kiro Crew](https://kiro.dev/docs/crew/) with the AI-Driven Development Life Cycle
+([AI-DLC](https://github.com/awslabs/aidlc-workflows)), on your own toolchain, against your own definition of done,
+through your own release process.
 
-Each sample takes a feature from requirement to a validated release on a realistic toolchain, using
-[AI-DLC Workflows 2.0](https://github.com/awslabs/aidlc-workflows) with [Kiro](https://kiro.dev). It
-packages what a team needs to repeat the work on its own code: the domain's standards as knowledge the
-agents cite and as checks they cannot change, tool connectors (MCP servers) with guardrails, a small
-reference project, and a guide for a one-day guided rehearsal. Samples run with Kiro (IDE or CLI) or
-[Kiro Crew](https://kiro.dev/docs/crew/).
+Two terms used throughout:
+
+- **Frontier Engineering**: engineers build and run the agent setup that builds the software, and spend their own
+  attention on defining the work and judging the result. See Kiro's
+  [Frontier Engineering guide](https://kiro.dev/topics/frontier-engineering/).
+- **Software Factory**: an engineering organization runs delivery as production lines. Agents do the steps, people
+  define and judge at review points declared in advance, and every correction is written back as shared knowledge.
+  See [Software Factory](samples/software-factory-on-kiro-crew/docs/).
 
 > [!IMPORTANT]
 > **Maturity: early development.** The samples are for learning and evaluation. They are not
 > production ready. Review every generated change, and keep human approval on any action that
 > touches hardware, production systems or customer data. Generative AI can make mistakes; see the
 > [AWS Responsible AI Policy](https://aws.amazon.com/ai/responsible-ai/policy/).
+> This is sample code, for non-production usage. You should work with your security and legal teams to meet your organizational security, regulatory and compliance requirements before deployment.
+
+## Three levels
+
+| Level | So what for your business | How it works | Start with |
+| --- | --- | --- | --- |
+| **1. Individual productivity**: one engineer works with an agent | Each engineer ships trusted code faster, and AI output follows your team's standards from the start. | Skills, MCP tools and steering; Kiro specs; AI-DLC 1.0 | [AI-DLC Quick Start](https://github.com/awslabs/aidlc-workflows#quick-start), Kiro [specs](https://kiro.dev/docs/specs/), [steering](https://kiro.dev/docs/steering/), [skills](https://kiro.dev/docs/skills/) and [MCP](https://kiro.dev/docs/mcp/) |
+| **2. Software engineering productivity**: one person runs a team of agents | A feature goes from requirement to a tested, reviewed release while people decide only where it matters. Delivery speeds up and the quality bar stays where you set it: no change reaches a person until it passes your checks. | People define up front and judge at the end; Kiro enterprise management; AI-DLC 2.0 | [Trusted agent team on Kiro Crew](samples/trusted-agent-team-on-kiro-crew/) (coming soon) and [AI-DLC agent team on Kiro Crew](samples/agent-team-on-kiro-crew/) |
+| **3. Engineering organization productivity**: several people who each run an agent team work in one Software Factory | Delivery capacity grows faster than headcount. What one team learns is written back and every team builds on it, so the gains compound and experience stays when people move. Leaders see autonomy, cost and quality for each line of work and decide where to invest. | A Software Factory on AI-DLC 2.0: many lines of work, shared knowledge, organization metrics; roles move toward Frontier Engineering | [Software Factory on Kiro Crew](samples/software-factory-on-kiro-crew/) and [its method](samples/software-factory-on-kiro-crew/docs/) |
+
+## Start here
+
+1. **Try Level 2 today.** Install the [AI-DLC agent team on Kiro Crew](samples/agent-team-on-kiro-crew/) app on a
+   Mac with three commands (`git clone`, `cd`, `bash setup.sh`) and run a delivery in 15 to 20 minutes.
+2. **Read Level 3.** The [Software Factory method](samples/software-factory-on-kiro-crew/docs/) sets out the lines,
+   review points, knowledge and measures; its Kiro Crew app is in development.
+3. **Watch the samples marked Coming soon.** Each one will be a Kiro Crew app or a set of parts you install from its
+   folder; its README says what it will deliver.
+
+Level 1 needs no sample from this repository: start from the links in the table. The samples below cover Levels 2
+and 3.
 
 ## Samples
 
-| Sample | Scenario | Toolchain highlights | Status |
-| --- | --- | --- | --- |
-| [AI-DLC agent team on Kiro Crew](samples/agent-team-on-kiro-crew/) | A team of AI-DLC expert agents takes a web feature from a one-sentence requirement through human gates, company checks and an independent review to a local deployment and a sign-off | Kiro Crew app (Python backend, React board), git worktrees, Node.js test runner, Kiro Crew knowledge base | Available |
-| [Embedded development](samples/embedded-development/) | Firmware and controller software in C and C++, including model-based design, validated in simulation and on hardware before an engineer signs off the release | A reference framework; contributors choose the toolchain, such as cross toolchains, QEMU, OpenOCD and GDB, hardware-in-the-loop benches; runs in Kiro and Kiro Crew | Open for contributions |
-| [Enterprise application and data](samples/enterprise-application-and-data/) | Making legacy services, ERP, finance and supply-chain systems and their data usable by agents | OpenAPI specifications, row- and column-level access control, governed MCP servers | Planned |
-| [Mobile app development, iOS first](samples/mobile-app-development/) | Swift and Kotlin apps on release trains, where the definition of done includes app store review and regulatory rules | Amazon EC2 Mac instances, AWS Device Farm | Planned |
+| Sample | Scenario | Level | AWS services | Status |
+| --- | --- | --- | --- | --- |
+| [Software Factory on Kiro Crew](samples/software-factory-on-kiro-crew/) | Several people who each run an agent team work in one Software Factory: agents review each other, people approve at review points, and corrections are written back to line knowledge so the gains compound | 3 | Kiro Crew; Kiro enterprise management (optional) | In development: method draft, Kiro Crew app at its first milestone |
+| [Trusted agent team on Kiro Crew](samples/trusted-agent-team-on-kiro-crew/) | An agent team that keeps working on its own, in your own AWS account, under your administrator's control | 2 | Amazon EC2 (Graviton), AWS Systems Manager, AWS IAM, Amazon Bedrock; Kiro enterprise management (optional, planned) | Coming soon |
+| [Embedded development: a Frontier Engineering blueprint](samples/embedded-development/) | A blueprint for manufacturing, automotive, consumer electronics and Physical AI teams that closes the gap between the method and a real line: agents on a build server next to the bench take C and C++ changes to a validated build, and every bench action waits for a person. Instances: [in-vehicle software](samples/embedded-development/in-vehicle-dev-server/) and [robot firmware with a digital twin and a flash gate](samples/embedded-development/robot-twin-and-flash-gate/) | 2 | Kiro, Kiro Crew; AWS Systems Manager (optional) | In-vehicle scenario usable; robot scenario in development |
+| [Mobile app development: a Frontier Engineering blueprint for app stores](samples/mobile-app-development/) | For teams whose release is done only when the store accepts it: a retail app feature goes from a Kiro spec to the Google Play internal testing track through gates built from the store's publishing requirements, and a person approves the release; a rule pack covers other stores | 2 | AWS Amplify, Kiro; AWS Device Farm and Amazon EC2 Mac (optional) | Coming soon |
+| [Tech debt and continuous modernization](samples/continuous-modernization/) | Outdated dependencies and vulnerabilities are fixed on a schedule through reviewed pull requests, and an aging application moves to a current stack in small, tested steps | 2 | AWS Transform, Kiro | Coming soon |
+| [AI-DLC agent team on Kiro Crew](samples/agent-team-on-kiro-crew/) | One person directs a team of AI-DLC expert agents on a Mac; the team takes a one-sentence requirement through human gates and company checks to a local deployment and a sign-off. Measured on single deliveries (October 2026, from the app's run records): 13 and 20 minutes from requirement to deployment, 40 of 40 checks passed, 34 to 51 credits | 2 | Kiro Crew; Kiro enterprise management (optional) | Available |
 
-## Sample overview: AI-DLC agent team on Kiro Crew
+Coming soon: a hands-on lab on AWS Workshop Studio in which you build a multi-agent Software Factory with Kiro
+Crew.
 
-AI coding assistants make one engineer faster at writing code. With the
-[agent-team sample](samples/agent-team-on-kiro-crew/), the organization delivers several times as much, end to end. It
-is the first sample you can install and run.
+## From a sample to your own environment
 
-- **So what: several times the delivery, end to end.** In the sample's CTO view, a simulated organization of 60
-  people delivers 3.1 times as much in 12 weeks with the same people; a large requirement goes from issue to release
-  in 6.8 days instead of 29.8; new applications and features reach users 8.8 days earlier; and defects after
-  release fall by 44 %, from 10.9 to 6.1 per 100 new applications and features. The figures are simulated; the sample
-  shows how a new user gets the same measures for their own deliveries. In measured runs, a promotion feature built
-  by 8 agents went from requirement to local deployment in 13 to 20 minutes, and passed all 40 checks, 28 of them the
-  company's, before a person approved the release.
-- **How: AI-DLC, a knowledge base and a team of agents.** An orchestrator follows the AI-DLC phases with human gates
-  (scope, build start, release) where a person answers the open questions one by one. The company's standards live
-  in a knowledge base that the agents search and cite, and the same rules run as checks the agents cannot change.
-  Each role runs as one of the 14 AI-DLC expert agents on its own git branch; failures go back to their owners, and
-  an independent reviewer reads the result. Teams are JSON files, so the orchestrator is not tied to its example.
-- **Why Kiro Crew.** The sample is a Kiro Crew app. Kiro Crew is open source and provides the agents' sessions, the
-  members that make up a team, a knowledge base, memory that builds from the work, and an app platform with explicit
-  trust and permissions; the app uses only Kiro Crew's local API.
-- **Try it in 10 minutes.** On a Mac with Kiro Crew and Node.js 22: clone this repository, run `bash setup.sh` in
-  the sample's folder, and hand a one-sentence requirement to the team; `cleanup.sh` removes what setup created. A run
-  costs Kiro Crew credits (34 to 51 per delivery in the measured runs) and creates no AWS resources. See
-  [Quick start](samples/agent-team-on-kiro-crew/README.md#quick-start).
+Every sample is a blueprint you can build in your own AWS account, on your own toolchain. It is made
+of plain parts: your standards as knowledge the agents cite, checks the agents cannot change, tool
+connectors with guardrails, and a small reference project. You replace each part with your own.
 
-![The CTO view of the agent-team sample: deliveries, cycle time and defects before and after the agent team, on a simulated organization](samples/agent-team-on-kiro-crew/docs/images/cto-view.jpg)
-
-## Sample overview: embedded development
-
-[`samples/embedded-development/`](samples/embedded-development/) is a reference framework, open for contributions: contributors
-build samples for the embedded scenarios they know, and each one works in Kiro and in Kiro Crew.
-
-- **What.** A sample takes one embedded feature from a requirement and the hardware documents to code that builds
-  with the team's own toolchain and passes tests before any hardware is involved; hardware actions go only through
-  guarded tools, and the engineer who owns the release signs it off with the evidence in front of them.
-- **How.** Five building blocks: hardware knowledge with citations; AI-DLC phases with people deciding at the gates;
-  checks and gates before hardware; tool connectors (MCP servers) with guardrails; and the agent running next to the
-  bench. Built in plain formats (Markdown, MCP servers, scripts), the same parts run in Kiro and in Kiro Crew.
-- **Why.** Embedded toolchains differ widely, so samples come from the people who use them, on one shared framework.
-  Embedded work also differs from web work: requirements live in datasheets, a build-and-flash loop takes minutes to
-  hours, and a failed run can damage hardware, so the loop is closed in simulation first and on hardware only behind
-  the gates.
-
-Two scenarios are in development on this framework:
-[in-vehicle software on a development server next to the bench](samples/embedded-development/in-vehicle-dev-server/)
-and [robot firmware and software, where a digital twin decides and a person flashes](samples/embedded-development/robot-twin-and-flash-gate/).
-
-The [enterprise application and data](samples/enterprise-application-and-data/) and
-[mobile app](samples/mobile-app-development/) samples are planned; their pages set out what, how and why.
+1. **Try it.** Run a sample as it is to see how the work flows and what it produces.
+2. **Adapt it.** Swap in your standards, your checks, your tools and one of your own features.
+3. **Deploy it with AWS.** Your AWS Solutions Architects can run a hands-on workshop and a one-day
+   [guided rehearsal](docs/guided-rehearsal.md) with your engineers, on your toolchain, and help you adapt the
+   blueprint into a deployment that fits your organization. Contact your AWS account team to start.
 
 ## How a sample is organized
 
 ```text
 samples/<sample-name>/
 ├── README.md            What it delivers, how it works and why; prerequisites, cost, cleanup
+├── docs/                The sample's own method, design notes and images
 ├── knowledge/           Standards and reference documents the agents look up and cite
 ├── checks/              Checks the agents do not control
 ├── mcp/                 Tool connectors the agents use, with their guardrails
@@ -100,19 +91,10 @@ in Kiro Crew. A sample may also package its parts as an AI-DLC
 the official extension mechanism of AI-DLC Workflows 2.0, so that a team that runs AI-DLC can install it without
 changing the framework.
 
-## The one-day guided rehearsal
-
-Every sample includes a guide for a one-day rehearsal on the team's own toolchain, in the team's own
-AWS account. After one to two weeks of preparation, a group of the team's engineers build a real
-feature with the sample. They keep the feature, its tests in their CI, and the rules the agents
-worked under. The result is scored against the team's definition of done. That score is a baseline
-that later delivery is measured against; it is not a productivity claim. See
-[docs/guided-rehearsal.md](docs/guided-rehearsal.md).
-
 ## Getting started
 
 1. Install Kiro IDE or Kiro CLI from [kiro.dev](https://kiro.dev), or [Kiro Crew](https://kiro.dev/docs/crew/) for
-   the agent-team sample.
+   the Kiro Crew samples.
 2. Install AI-DLC by following the
    [AI-DLC Quick Start](https://github.com/awslabs/aidlc-workflows#quick-start).
 3. Pick a sample and follow its README. Each sample lists its own prerequisites, expected cost and
@@ -121,7 +103,7 @@ that later delivery is measured against; it is not a productivity claim. See
 ## Contributing
 
 Contributions of new samples, domain knowledge and tool connectors are welcome. Read
-[CONTRIBUTING.md](CONTRIBUTING.md) and [docs/adding-a-sample.md](docs/adding-a-sample.md) first. In
+[CONTRIBUTING.md](CONTRIBUTING.md) and [docs/adding-a-sample.md](docs/adding-a-sample.md) before you start. In
 short, every contribution must:
 
 - use synthetic data and domain-neutral names, with no customer names or customer data;

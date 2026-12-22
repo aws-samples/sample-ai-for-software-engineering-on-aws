@@ -1,0 +1,15 @@
+{
+  "key": "02-loyalty-bonus",
+  "id": "STO-T102",
+  "title": "Loyalty bonus is given on some orders that should not get it",
+  "task_type": "bug-fix",
+  "label": "line:storefront",
+  "body": "Support reports that some customers get the 50-point loyalty bonus on orders that do not qualify for it. The bonus threshold is 100.00. Fix the bonus check so it follows the line's pricing rules.",
+  "criteria": [
+    {"id": "AC1", "text": "The bonus threshold is checked against the amount the line's pricing rules say counts toward a threshold."},
+    {"id": "AC2", "text": "An order of 100.00 of products still gets the bonus."},
+    {"id": "AC3", "text": "The existing pricing tests still pass."}
+  ],
+  "acceptance_test": "test_acceptance_sto_t102.py",
+  "suggested_release_note": ""
+}

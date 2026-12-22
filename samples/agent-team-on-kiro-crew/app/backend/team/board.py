@@ -88,7 +88,7 @@ def detail(run: TeamRun, *, mgr: Any, scrub: Callable[[str], str], now: float,
 
 
 def crew_members(run: TeamRun, crew: Any) -> list[str] | None:
-    """The team's members on Crew's 「代理」 page (its workspace): now, for a run still going; as they were when it
+    """The team's members (the app's registered agents): now, for a run still going; as they were when it
     ended, for one that is over (none known for runs that ended before rosters were kept, or a team without one)."""
     if not run.team.get("workspace"):
         return None

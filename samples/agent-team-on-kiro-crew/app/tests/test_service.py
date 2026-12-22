@@ -151,17 +151,16 @@ def test_a_run_that_ends_keeps_the_team_roster_of_that_moment(tmp_path):
             pass
 
     async def go():
-        svc.crew.update(at=float("inf"), members=[{"name": "aidlc-product-agent", "workspace": "taoyuan"},
-                                                  {"name": "dev-orchestrator", "workspace": "another-workspace"}])
+        svc.crew.update(at=float("inf"), members=[{"name": "aidlc-product-agent"}])  # the app's registered agents
         svc.sessions.poll = lambda: asyncio.sleep(0)
         run = svc.runs["r1012roster"] = Run()
         await svc.pulse()  # going: nothing kept yet
         assert "crew_members" not in run.s
         run.ended = True
-        svc.crew["members"].append({"name": "taoyuan-motion-agent", "workspace": "taoyuan"})
+        svc.crew["members"].append({"name": "taoyuan-motion-agent"})
         await svc.pulse()  # it ended since the last pulse: the roster of now is kept with it
         assert run.s["crew_members"] == ["aidlc-product-agent", "taoyuan-motion-agent"] and run.saved == 1
-        svc.crew["members"].append({"name": "taoyuan-later-agent", "workspace": "taoyuan"})
+        svc.crew["members"].append({"name": "taoyuan-later-agent"})
         await svc.pulse()  # and stays as it was
         assert run.s["crew_members"] == ["aidlc-product-agent", "taoyuan-motion-agent"]
         for t in list(svc._ticks.values()):
