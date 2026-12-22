@@ -518,6 +518,7 @@ class TeamRun:
             try:
                 await self._advance()
                 if self.ended:  # the batch's commits as they stay (D18), for the sign-off card
+                    await self.release_lease()  # no robot step comes next (a 重试 takes the lease again)
                     await self.commit_sizes()
                 self.errors = 0
             except Exception as exc:
@@ -1379,10 +1380,22 @@ class TeamRun:
         return self._robot_action(b, step, log)
 
     async def _robot_action(self, b: dict[str, Any], step: str, log: Path) -> dict[str, Any]:
-        """``gate.py flash`` or ``gate.py move`` with this run's lease (acquired once, kept for the run's steps). Each
-        waits at the operator console for a person; → {kind: ok | refused | failed, why, entry}."""
+        """``gate.py flash`` or ``gate.py move`` with this run's lease. Each waits at the operator console for a person;
+        → {kind: ok | refused | failed, why, entry}. The gate's lease expires (RB1_LEASE_S) and has no renewal: before
+        each step ``gate.py state`` says whether the lease is still this run's with time left, else it is taken again
+        (given back first when it is this run's and about to expire). Another holder's lease holds the step: the gate's
+        refusal of ``lease acquire`` names them."""
         cfg = self.team["robot"]
         twin_version = str(cfg.get("twin_version") or "")
+        if b.get("lease"):
+            rc, out, err = await robot_mod.gate(cfg, ["state"], log, self.rid)
+            if rc != 0:
+                return {"kind": "refused", "why": f"读不到台架状态：{err or out}"[:300], "entry": None}
+            cur = (robot_mod.parse_entry(out) or {}).get("lease") or {}
+            if cur.get("holder") != f"{APP_NAME} {self.rid}":
+                b["lease"] = None
+            elif float(cur.get("expires") or 0) - time.time() < robot_mod.LEASE_MARGIN_S:
+                await self.release_lease()  # forgets the token once given back; one not given back is still used
         if not b.get("lease"):
             rc, out, err = await robot_mod.gate(cfg, ["lease", "acquire", f"{APP_NAME} {self.rid}"], log, self.rid)
             entry = robot_mod.parse_entry(out) if rc == 0 else None
@@ -1404,6 +1417,27 @@ class TeamRun:
         if rc == 1:
             return {"kind": "refused", "why": (err or out).replace("refused: ", "", 1)[:400], "entry": None}
         return {"kind": "failed", "why": (err or out or f"退出码 {rc}")[:400], "entry": None}
+
+    async def release_lease(self) -> None:
+        """Direct mode: the lease this run holds goes back (``gate.py lease release``, the token in RB1_LEASE) when no
+        robot step comes next, so the next run or a person at the bench need not wait for it to expire. The gate
+        releases only the lease whose token it is given: never another's. Its refusal says the lease is no longer this
+        run's (expired, or another's now): the token is forgotten. Any other failure is an event, raises nothing and
+        holds up nothing; the token is kept for a later release or step. Servers mode never has a token here (the
+        robot server gives it back, #81)."""
+        b = self.s.get("bench") or {}
+        if not b.get("lease"):
+            return
+        try:
+            rc, out, err = await robot_mod.gate(self.team["robot"], ["lease", "release"],
+                                                Path(self.s["repo"]).parent / "bench" / "lease.log", self.rid,
+                                                lease=b["lease"])
+        except (OSError, KeyError) as exc:  # the log not writable, the robot's config gone: not the sign-off's concern
+            rc, out, err = None, "", f"{type(exc).__name__}: {exc}"
+        if rc in (0, 1):
+            b["lease"] = None
+        else:
+            self.say("bench", "bench.lease_kept", {"why": (err or out or f"退出码 {rc}")[:200]})
 
     async def _bench_done(self, b: dict[str, Any], res: Any, mgr: Any) -> None:
         step = b["step"]
@@ -1454,6 +1488,7 @@ class TeamRun:
                         "verdict": "FAIL", "tier": "emulation", "owner": dev, "ms": 0, "message": why}
                 self.s["needs_test"] = False
                 await self._start(dev, "fix", mgr, failing=[case])
+                await self.release_lease()  # the developer's round comes first: the robot is free meanwhile
                 self.s["bench"] = None
                 return
             b["step"] = "move"
@@ -2323,6 +2358,9 @@ class TeamRun:
         if mgr is not None:
             await asyncio.gather(*(cancel(mgr, aid) for aid in ids))
             await cancel_parent(mgr, self.parent)
+        if (self.s.get("bench") or {}).get("lease"):
+            await self.release_lease()
+            await self.save()
         return True
 
     async def _credits(self, att: dict[str, Any]) -> float | None:

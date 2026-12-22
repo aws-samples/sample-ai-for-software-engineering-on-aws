@@ -1411,6 +1411,7 @@
  "ev.bench.plan": "刷写计划：序号 {seq} 的镜像已签名（{signed}），载荷 {digest}…：等人在操作台上批准这次刷写",
  "ev.bench.flashed": "刷写完成，试运行确认了（序号 {seq}）：等人在操作台上批准测试动作",
  "ev.bench.reverted": "试运行没有确认，MCUboot 退回了上一个镜像（{how}）：退回给开发",
+ "ev.bench.lease_kept": "台架租约没有交还（到期后自然失效）：{why}",
  "ev.hold.plan": "刷写计划没做成：{why}",
  "ev.hold.flash": "刷写没做成（{kind}）：{why}",
  "ev.hold.move": "测试动作没做成（{kind}）：{why}",

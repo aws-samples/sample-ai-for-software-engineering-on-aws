@@ -1411,6 +1411,7 @@
  "ev.bench.plan": "Flash plan: the image of sequence {seq} is signed ({signed}), payload {digest}…: waiting for a person to approve the flash on the console",
  "ev.bench.flashed": "Flashed, the trial start confirmed (sequence {seq}): waiting for a person to approve the test move on the console",
  "ev.bench.reverted": "The trial start did not confirm and MCUboot went back to the previous image ({how}): back to the developer",
+ "ev.bench.lease_kept": "The bench lease was not given back (it lapses when it expires): {why}",
  "ev.hold.plan": "The flash plan did not succeed: {why}",
  "ev.hold.flash": "The flash did not succeed ({kind}): {why}",
  "ev.hold.move": "The test move did not succeed ({kind}): {why}",

@@ -36,6 +36,9 @@ from . import checks
 from .constants import APP_NAME
 
 ACTION_TIMEOUT_S = 900  # one gate.py flash or move: the console's 300 s, the trial start, the board's start, margin
+# The run's lease must still be its own when the person's approval comes (the gate checks it again then): one with
+# less left than the console's 300 s and a margin is given back and taken again before a flash or move.
+LEASE_MARGIN_S = 360
 READ_TIMEOUT_S = 60
 BOOTLOADER_FILES = ("bootloader.bin", "bootloader.map", "bootloader.compile_commands.json")
 BOOTLOADER_RECORD, BOOTLOADER_SBOM = "bootloader-record.json", "bootloader.spdx.json"

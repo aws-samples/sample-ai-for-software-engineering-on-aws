@@ -407,6 +407,7 @@ class Service:
         run.s["signoff"]["merged"] = await run.merge_pr()
         merged = run.s["signoff"]["merged"]
         run.say("signoff", "signoff", {"by": by, "note": note, "pr": pr.get("number") if merged else None, "merged": merged or None})
+        await run.release_lease()  # direct mode: given back when the run ended already; else here (an event if it fails)
         await run.save()
         if not run.s.get("imported"):  # results/audit.{md,json} beside the rerun's evidence, named on the sign-off record
             with contextlib.suppress(OSError):
