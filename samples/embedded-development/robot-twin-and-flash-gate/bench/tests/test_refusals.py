@@ -352,6 +352,17 @@ class Lease(fx.GateCase):
             gate.move(self.token)
         self.assertEqual(rs.acquire_lease("another session")["holder"], "another session")
 
+    def test_gate_py_releases_the_lease_of_rb1_lease(self):
+        """S2: `lease release` takes the token from RB1_LEASE, not as an argument."""
+        def cli(*args, **env):
+            return subprocess.run([sys.executable, str(fx.LIB / "gate.py"), "lease", *args], capture_output=True,
+                                  text=True, timeout=20, env={**os.environ, **env}).returncode
+        self.assertEqual(cli("release", self.token), 2)
+        self.assertEqual(cli("release", RB1_LEASE="not-the-token"), 1)
+        self.assertTrue(rs.lease())
+        self.assertEqual(cli("release"), 0)
+        self.assertIsNone(rs.lease())
+
 
 class Console(fx.GateCase):
 
@@ -514,17 +525,18 @@ class OneActionAtATime(fx.GateCase):
         self.assertFalse(self.events("reconcile"))
 
 
-def fake_qemu(flash_arg, cwd):
-    """A process whose command line is a QEMU's on flash_arg (as `ps` shows it): it only sleeps."""
-    return subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "qemu-system-arm", "-object",
-                             f"memory-backend-file,id=psram,size=16M,mem-path={flash_arg},share=on"], cwd=cwd)
+def fake_qemu(flash_arg, cwd, args=None):
+    """A process whose arguments are a QEMU's on flash_arg (or args): it only sleeps. The gate reads its real process
+    information, as for a QEMU."""
+    args = args or ["-object", f"memory-backend-file,id=psram,size=16M,mem-path={flash_arg},share=on"]
+    return subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "qemu-system-arm", *args], cwd=cwd)
 
 
 class OtherQemu(fx.GateCase):
     """Other QEMU processes on the flash file, found by file identity (S1); a stored pid that is no longer QEMU's."""
 
-    def qemu(self, flash_arg, cwd=None):
-        p = fake_qemu(flash_arg, cwd or self.dir)
+    def qemu(self, flash_arg, cwd=None, args=None):
+        p = fake_qemu(flash_arg, cwd or self.dir, args)
         self.addCleanup(lambda: p.poll() is None and p.kill())
         end = time.time() + 10
         while "qemu-system-arm" not in subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(p.pid)],
@@ -577,6 +589,91 @@ class OtherQemu(fx.GateCase):
         gate.stop_qemu(self.flash)
         self.assertIsNone(other.poll(), "stop_qemu killed a process that is not the bench's QEMU")
         self.assertIsNone(rs.board_process())
+
+    def spaced(self, name):
+        """A symbolic link to the flash file at self.dir/name, its folders made."""
+        link = self.dir / name
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(self.flash)
+        return link
+
+    def test_a_qemu_on_a_path_with_a_space_is_refused_before_the_write_and_stopped(self):
+        """Review of 0578c3e, S1', as measured there: `ps` cut the mem-path at the space, the cut path did not stat,
+        and the QEMU was skipped: _strays [], before_write passed, stop_qemu left it running."""
+        p = self.qemu(self.spaced("a dir/flash link.bin"))
+        self.assertEqual(list(gate._strays(self.flash)), [p.pid])
+        with self.assertRaisesRegex(gate.NotWritten, f"QEMU {p.pid} runs on the flash file"):
+            gate.before_write("flash", "r-test", gate.flash_conditions, self.flash)
+        gate.stop_qemu(self.flash)
+        p.wait(10)
+
+    def test_every_spelling_of_a_qemu_memory_file_is_found(self):
+        """Other inputs of the same parsing: several spaces, '=' and ',' in the path (',,' in an option list),
+        -mem-path's own argument, -object's JSON form, a relative path with a space."""
+        cases = {
+            "several spaces": lambda: ["-object", f"mem-path={self.spaced('a  b   c/fl ash.bin')}"],
+            "an equals sign": lambda: ["-object", f"memory-backend-file,mem-path={self.spaced('k=v d/a=b.bin')},share=on"],
+            "a comma": lambda: ["-object", "memory-backend-file,id=m,mem-path="
+                                + str(self.spaced("x,y dir/f,g.bin")).replace(",", ",,") + ",share=on"],
+            "-mem-path": lambda: ["-mem-path", str(self.spaced("legacy, dir/flash link.bin"))],
+            "JSON": lambda: ["-object", json.dumps({"qom-type": "memory-backend-file", "id": "m", "size": 16 << 20,
+                                                    "mem-path": str(self.spaced("json dir/flash link.bin"))})],
+        }
+        for what, args in cases.items():
+            with self.subTest(what):
+                p = self.qemu(None, args=args())
+                self.assertIn(p.pid, gate._strays(self.flash))
+                p.kill()
+                p.wait(10)
+        with self.subTest("relative"):
+            self.spaced("rel dir/flash link.bin")
+            p = self.qemu("flash link.bin", cwd=self.dir / "rel dir")
+            self.assertIn(p.pid, gate._strays(self.flash))
+
+    def test_a_qemu_whose_memory_file_cannot_be_stated_is_refused(self):
+        """Its file might be the flash file: _strays raises, the write is refused, and a reconcile is not off."""
+        p = self.qemu(self.dir / "gone dir" / "flash.bin")
+        try:
+            with self.assertRaisesRegex(rs.GateError,
+                                        f"QEMU {p.pid} uses mem-path .*gone dir/flash.bin, which the bench cannot stat"):
+                gate._strays(self.flash)
+            with self.assertRaisesRegex(gate.NotWritten, f"QEMU {p.pid} uses mem-path"):
+                gate.before_write("flash", "r-test", gate.flash_conditions, self.flash)
+            rs.set_target("unknown", "flash of abababababab was interrupted (request r0)")
+            with contextlib.redirect_stdout(io.StringIO()), \
+                    self.assertRaisesRegex(rs.GateError, "another QEMU runs on the flash file"):
+                console.reconcile(yes=True, by="alice (test)")
+            self.assertEqual(rs.target()["state"], "unknown")
+        finally:  # here: tearDown's stop_qemu would refuse it too
+            p.kill()
+            p.wait(10)
+
+    def test_a_reconcile_is_not_known_when_board_json_names_another_flash_file(self):
+        """Review of 0578c3e: probe() did not compare board.json's flash file with RB1_FLASH. Here the bench's QEMU
+        answers on its link but runs on another file: refused; through a symbolic link to RB1_FLASH it is known."""
+        other = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(other.kill)
+        (self.dir / "socks").mkdir(exist_ok=True)
+        elsewhere = self.dir / "other-flash.bin"
+        elsewhere.write_bytes(self.flash.read_bytes())
+        link = self.dir / "flash-link.bin"
+        link.symlink_to(self.flash)
+        answers = mock.Mock(**{"selftest_result.return_value": 0, "read_register.return_value": 1})
+        for flash, want in ((elsewhere, None), (link, "known")):
+            with self.subTest(str(flash.name)):
+                rs.set_board_process({"pid": other.pid, "sock_dir": str(self.dir / "socks"), "flash": str(flash)})
+                rs.set_target("unknown", "flash of abababababab was interrupted (request r0)")
+                with mock.patch.object(gate, "attach", return_value=answers), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    if want is None:
+                        with self.assertRaisesRegex(rs.GateError, f"the bench's QEMU \\(board.json\\) runs on "
+                                                                  f"{elsewhere}, not on the flash file"):
+                            console.reconcile(yes=True, by="alice (test)")
+                        self.assertEqual(rs.target()["state"], "unknown")
+                        self.assertFalse(self.events("reconcile"))
+                    else:
+                        self.assertEqual(console.reconcile(yes=True, by="alice (test)"), want)
+        rs.set_board_process(None)
 
 
 class Recovery(fx.GateCase):
@@ -633,6 +730,73 @@ class Recovery(fx.GateCase):
         self.assertTrue(seen["flashing"])
         self.assertIn("stays off during a flash or a recovery", seen.get("refused", ""))
         self.assertFalse(rs.robot()["motion_switch"])
+
+
+class RecoveryAtTheTimeOfUse(fx.GateCase):
+    """Review of 0578c3e: console.recover passed no check to gate.begin, so what it checked before the request was not
+    checked again at the time of use, after the person typed the digest prefix. Here the flash or the backup changes
+    while the prefix is typed: refused at the start, nothing written. travel-term 2 runs; baseline 1, the previous
+    image, is in the secondary slot."""
+
+    factory = ("travel-term", 2)
+
+    def setUp(self):
+        super().setUp()
+        board.write_slot(self.flash, board.SECONDARY_OFF, fx.signed("baseline", 1))
+        saved = os.environ.pop("RB1_BOOTLOADER_DIR", None)  # had the recovery gone on, no board starts
+        if saved:
+            self.addCleanup(os.environ.__setitem__, "RB1_BOOTLOADER_DIR", saved)
+
+    def recover_while(self, change, kind, backup=None):
+        """console.recover, with change() done while the person types the digest prefix (the shown digest's)."""
+        shown = (gate.previous_image(self.flash)[0]["build_digest"] if kind == "previous"
+                 else mf.sha256((rs.state_dir() / "backups" / backup).read_bytes()))
+        seen = {}
+
+        def person(prompt):
+            self.assertIn(shown, prompt)
+            change()
+            seen["flash"] = self.flash.read_bytes()
+            return shown[:8]
+        with mock.patch("builtins.input", person), self.assertRaises(rs.GateError) as cm:
+            console.recover(kind, backup, None, "alice (test)")
+        self.assertIn("at the start, after the approval", str(cm.exception))
+        self.assertEqual(self.events("decision")[-1]["verdict"], "approved")
+        self.assertFalse(self.events("write"), "a refused recovery wrote")
+        self.assertEqual(self.flash.read_bytes(), seen["flash"], "a refused recovery changed the flash")
+        self.assertEqual(rs.target()["state"], "off")
+        return str(cm.exception)
+
+    def test_the_secondary_slot_replaced_while_the_prefix_is_typed(self):
+        why = self.recover_while(lambda: board.write_slot(self.flash, board.SECONDARY_OFF,
+                                                          fx.signed("long-multiply", 3)), "previous")
+        self.assertIn("the secondary slot changed since the request", why)
+        self.assertNotEqual(gate.previous_image(self.flash)[0]["sequence"], 1)
+
+    def test_the_running_image_replaced_while_the_prefix_is_typed(self):
+        """The previous rule at the time of use: baseline 1 now runs, so the secondary slot's baseline 1 is not
+        older."""
+        why = self.recover_while(lambda: board.write_slot(self.flash, board.PRIMARY_OFF,
+                                                          fx.signed("baseline", 1, confirm=True)), "previous")
+        self.assertIn("the secondary slot's image (sequence 1) is not older than the running image (sequence 1)", why)
+
+    def test_the_backup_changed_while_the_prefix_is_typed(self):
+        bak = gate.backup(self.flash, "test")[0]
+
+        def change():
+            data = bytearray(bak.read_bytes())
+            data[board.SECONDARY_OFF] ^= 0xFF
+            bak.write_bytes(bytes(data))
+        self.assertIn(f"{bak.name} changed since the request", self.recover_while(change, "backup", bak.name))
+
+    def test_the_calibration_area_changed_while_the_prefix_is_typed(self):
+        bak = gate.backup(self.flash, "test")[0]
+
+        def change():
+            with open(self.flash, "r+b") as f:
+                f.seek(board.CAL_OFF)
+                f.write(b"\x00")
+        self.assertIn("the calibration area changed since the request", self.recover_while(change, "backup", bak.name))
 
 
 class FakeLink:
@@ -800,6 +964,253 @@ class Nits(fx.GateCase):
         first = console.view()[0]
         time.sleep(1.1)
         self.assertEqual(console.view()[0], first)
+
+
+class Submit(fx.GateCase):
+    """`gate.py flash|move` returns once its request is made; a gate process of its own waits for the answer and
+    carries the action out, and `gate.py status` tells how it ended. No board starts here: without
+    RB1_BOOTLOADER_DIR an approved flash writes the secondary slot, then fails where it would start the board."""
+
+    def setUp(self):
+        super().setUp()
+        saved = os.environ.pop("RB1_BOOTLOADER_DIR", None)
+        if saved:
+            self.addCleanup(os.environ.__setitem__, "RB1_BOOTLOADER_DIR", saved)
+        os.environ["RB1_SECTOR_WRITE_S"] = "0.05"  # 64 sectors: about 3 s of writing; GateCase restores it
+
+    def cli(self, *args, timeout=20):
+        p = subprocess.run([sys.executable, str(fx.LIB / "gate.py"), *args], capture_output=True, text=True,
+                           timeout=timeout)
+        return p.returncode, p.stdout, p.stderr
+
+    def submit(self, seq=2):
+        rc, out, err = self.cli("flash", str(self.manifest("travel-term", seq)), str(self.image("travel-term", seq)),
+                                "--results", str(self.results("travel-term")), "--submit")
+        self.assertEqual(rc, 0, err)
+        return json.loads(out)
+
+    def status(self, rid):
+        rc, out, err = self.cli("status", rid)
+        self.assertEqual(rc, 0, err)
+        return json.loads(out)
+
+    def until(self, rid, *want, within=30):
+        end = time.time() + within
+        while True:
+            s = self.status(rid)
+            if s["status"] in want or time.time() > end:
+                return s
+            time.sleep(0.1)
+
+    def gate_process(self, rid):
+        return board._Running(rs.request(rid)["pid"], marker=str(fx.LIB / "gate.py"))
+
+    def approve(self, rid):
+        return rs.decide(rid, "approved", "alice (test)", digest_prefix=rs.request(rid)["digest"][:6])
+
+    def test_a_request_returns_before_its_answer(self):
+        before = self.flash.read_bytes()
+        t0 = time.time()
+        req = self.submit()
+        self.assertLess(time.time() - t0, 15)
+        rid = req["request_id"]
+        self.assertEqual((req["status"], req["action"], req["tier"]), ("pending", "flash", "persistent write"))
+        self.assertEqual(req["digest"], mf.sha256(fx.signed("travel-term", 2)))
+        self.assertEqual(req["detail"]["manifest"]["sequence-number"], 2)
+        pid = rs.request(rid)["pid"]
+        self.assertNotEqual(pid, os.getpid())
+        self.assertTrue(rs.alive(pid), "nothing waits for the answer")
+        time.sleep(1)
+        self.assertEqual(self.status(rid)["status"], "pending")
+        self.assertFalse(self.events("decision") or self.events("write"))
+        rs.decide(rid, "refused", "alice (test)", "not now")
+        s = self.until(rid, "refused")
+        self.assertEqual((s["status"], s["why"], s["target"]), ("refused", "refused (alice (test)): not now", "off"))
+        self.gate_process(rid).wait(10)
+        self.assertEqual(self.flash.read_bytes(), before)
+        self.assertFalse(self.events("write"))
+        # A refusal before any request comes back at once, as the gate's refusal.
+        rc, _, err = self.cli("flash", str(self.manifest("travel-term", 2, key=ENV["other_key"])),
+                              str(self.image("travel-term", 2)), "--results", str(self.results("travel-term")),
+                              "--submit")
+        self.assertEqual(rc, 1)
+        self.assertIn("refused: manifest:", err)
+
+    def test_the_status_while_pending_approved_and_after_a_failure(self):
+        rid = self.submit()["request_id"]
+        self.assertEqual(self.status(rid)["status"], "pending")
+        self.approve(rid)
+        with self.assertRaisesRegex(rs.GateError, "already been decided"):
+            self.approve(rid)
+        s = self.until(rid, "approved", "failed", "done")
+        self.assertEqual(s["status"], "approved", s)  # the write takes about 3 s
+        self.assertIn("approved by alice (test)", s["why"])
+        s = self.until(rid, "failed", "done")
+        self.assertEqual((s["status"], s["target"]), ("failed", "unknown"), s)
+        self.assertIn("RB1_BOOTLOADER_DIR is not set", s["why"])
+        self.assertEqual(len([e for e in self.events("write") if e.get("stage") == "started"]), 1)
+
+    def test_a_refusal_after_the_approval(self):
+        rid = self.submit()["request_id"]
+        rs.set_robot("alice (test)", person_present=False)
+        self.approve(rid)
+        s = self.until(rid, "refused", "failed", "done")
+        self.assertEqual((s["status"], s["target"]), ("refused", "off"), s)
+        self.assertEqual(s["why"], "physical gate after the approval: nobody is present at the robot")
+        self.assertFalse(self.events("write"))
+
+    def test_no_answer_in_time_voids_the_request(self):
+        os.environ["RB1_APPROVAL_TIMEOUT_S"] = "2"
+        rid = self.submit()["request_id"]
+        s = self.until(rid, "expired", within=15)
+        self.assertEqual(s["status"], "expired", s)
+        self.assertEqual(s["why"], "no answer at the operator console within 2 s")
+        with self.assertRaisesRegex(rs.GateError, "already been decided|has expired"):
+            self.approve(rid)
+        self.gate_process(rid).wait(10)
+        self.assertEqual(self.status(rid)["status"], "expired")
+        # A request whose gate process was killed while it waited expires too, and cannot be approved.
+        os.environ["RB1_APPROVAL_TIMEOUT_S"] = "30"
+        rid = self.submit()["request_id"]
+        self.gate_process(rid).kill()
+        s = self.status(rid)
+        self.assertEqual((s["status"], s["why"]), ("expired", "the process that asked has ended"), s)
+        with self.assertRaisesRegex(rs.GateError, "the process that asked has ended"):
+            self.approve(rid)
+        self.assertFalse(self.events("write"))
+
+    def test_a_killed_gate_process_leaves_the_target_unknown(self):
+        rid = self.submit()["request_id"]
+        self.approve(rid)
+        end = time.time() + 30
+        while not [e for e in self.events("write") if e.get("id") == rid] and time.time() < end:
+            time.sleep(0.05)
+        self.gate_process(rid).kill()
+        s = self.status(rid)
+        self.assertEqual((s["status"], s["target"]), ("failed", "unknown"), s)
+        self.assertIn("ended without a result", s["why"])
+        self.assertEqual(rs.target()["state"], "unknown")
+        rc, _, err = self.cli("flash", str(self.manifest("travel-term", 2)), str(self.image("travel-term", 2)),
+                              "--results", str(self.results("travel-term")), "--submit")
+        self.assertEqual(rc, 1)
+        self.assertIn("the target is unknown", err)
+
+    def test_a_request_during_an_action_is_refused(self):
+        os.environ["RB1_SECTOR_WRITE_S"] = "0.1"  # about 6 s of writing, for the second request during it
+        a = self.submit(2)["request_id"]
+        self.approve(a)
+        end = time.time() + 30
+        while rs.target()["state"] != "busy" and time.time() < end:
+            time.sleep(0.02)
+        rc, _, err = self.cli("flash", str(self.manifest("travel-term", 3)), str(self.image("travel-term", 3)),
+                              "--results", str(self.results("travel-term")), "--submit")
+        self.assertEqual(rc, 1)
+        self.assertIn("another action is in progress", err)
+        self.assertEqual(self.until(a, "refused", "failed", "done")["status"], "failed")
+        self.assertEqual(len([e for e in self.events("write") if e.get("stage") == "started"]), 1)
+
+    def flash_args(self, seq=2):
+        return ["flash", str(self.manifest("travel-term", seq)), str(self.image("travel-term", seq)),
+                "--results", str(self.results("travel-term"))]
+
+    def popen(self, *args, env=None):
+        p = subprocess.Popen([sys.executable, str(fx.LIB / "gate.py"), *args], stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True, env=env)
+        self.addCleanup(lambda: p.poll() is None and p.kill())
+        return p
+
+    def request_of(self, pid, within=15):
+        end = time.time() + within
+        while time.time() < end:
+            mine = [r for r in rs.pending() if r["pid"] == pid]
+            if mine:
+                return mine[0]
+            time.sleep(0.05)
+        self.fail(f"no request of process {pid} within {within} s")
+
+    def test_without_submit_a_flash_waits_for_its_answer_and_prints_it(self):
+        """The default is the blocking command of 0578c3e: the process that asks waits for the answer and ends with
+        it (#83's app and the README's steps read its output). Here a refusal at the console; test_flash.py has an
+        approved one."""
+        p = self.popen(*self.flash_args())
+        req = self.request_of(p.pid)
+        time.sleep(1)
+        self.assertIsNone(p.poll(), "gate.py flash returned before the answer")
+        rs.decide(req["id"], "refused", "alice (test)", "not now")
+        out, err = p.communicate(timeout=30)
+        self.assertEqual((p.returncode, out, err), (1, "", "refused: refused (alice (test)): not now\n"))
+        # --wait is gone: the blocking command needs no option.
+        rc, _, err = self.cli(*self.flash_args(), "--wait")
+        self.assertEqual(rc, 2)
+        self.assertIn("unrecognized arguments: --wait", err)
+
+    def test_one_open_request_per_lease(self):
+        """Qiang's review of #81, S1: one session cannot have two requests waiting at the console at once, whichever
+        way they are made (--submit, the blocking command, a flash and a move)."""
+        rid = self.submit(2)["request_id"]
+        open_ = f"this session's request {rid} (flash) is still open: one request of a lease at a time"
+        for args in (self.flash_args(3) + ["--submit"], self.flash_args(3)):
+            with self.subTest(args=args[-1]):
+                rc, _, err = self.cli(*args)
+                self.assertEqual((rc, err.strip()), (1, f"refused: {open_}"))
+        # A move is a request of the lease too (test_flash.py runs one on the board; here the rule itself).
+        with self.assertRaisesRegex(rs.GateError, "is still open: one request of a lease at a time"):
+            rs.new_request("move", "ab" * 32, {}, lease=self.token)
+        self.assertEqual([r["id"] for r in rs.pending()], [rid])
+        self.assertEqual(len([e for e in self.events("gate") if e.get("why") == open_]), 2)  # recorded
+        # Approved and not yet begun is still open.
+        with mock.patch.object(rs, "decision", lambda r: {"verdict": "approved"}):
+            self.assertTrue(rs.is_open(rs.request(rid)))
+        # Once it is answered and its process has ended, the next request is made.
+        rs.decide(rid, "refused", "alice (test)", "not now")
+        self.until(rid, "refused")
+        self.gate_process(rid).wait(10)
+        rid = self.submit(3)["request_id"]
+        rs.decide(rid, "refused", "alice (test)", "not now")
+        self.gate_process(rid).wait(10)
+        # Two at once from two processes: the check and the request are under one lock, so one passes.
+        procs = [self.popen(*self.flash_args(n), "--submit") for n in (4, 5)]
+        codes = sorted(q.wait(30) for q in procs)
+        self.assertEqual(codes, [0, 1], [q.communicate() for q in procs])
+        self.assertEqual(len([r for r in rs.pending() if not r["expired"]]), 1)
+
+    def test_the_lease_token_is_never_on_a_command_line(self):
+        """Qiang's review of #81, S2: the token comes from RB1_LEASE. While a request waits, neither the process that
+        asked, nor the gate process --submit started, nor any other process has it in its arguments."""
+        def argvs():
+            out = subprocess.run(["ps", "-ww", "-A", "-o", "pid=,command="], capture_output=True, text=True).stdout
+            return out, [gate._argv(int(ln.split()[0])) or [] for ln in out.splitlines() if "gate.py" in ln]
+        p = self.popen(*self.flash_args())
+        req = self.request_of(p.pid)
+        ps, args = argvs()
+        self.assertNotIn(self.token, ps)
+        self.assertTrue(any("flash" in a for a in args))
+        self.assertFalse([a for a in args if any(self.token in x for x in a)])
+        rs.decide(req["id"], "refused", "alice (test)", "not now")
+        p.communicate(timeout=30)
+        rid = self.submit(3)["request_id"]
+        pid = rs.request(rid)["pid"]
+        ps, args = argvs()
+        self.assertNotIn(self.token, ps)
+        self.assertIn(str(fx.LIB / "gate.py"), gate._argv(pid))
+        self.assertFalse([a for a in args if any(self.token in x for x in a)])
+        # Without RB1_LEASE the gate refuses, and the token is not an option any more.
+        env = {k: v for k, v in os.environ.items() if k != "RB1_LEASE"}
+        rs.decide(rid, "refused", "alice (test)", "not now")
+        self.gate_process(rid).wait(10)
+        p = self.popen(*self.flash_args(4), "--submit", env=env)
+        _, err = p.communicate(timeout=30)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("not to this session", err)
+        rc, _, err = self.cli(*self.flash_args(4), "--lease", self.token)
+        self.assertEqual(rc, 2)
+        self.assertIn("unrecognized arguments: --lease", err)
+
+    def test_the_status_of_an_unknown_or_malformed_id(self):
+        for rid, why in (("20261217T000000-flash-0000", "no request 20261217T000000-flash-0000"),
+                         ("../../lease", "not a request id"), ("20261217T000000-flash-0000.json", "not a request id")):
+            rc, _, err = self.cli("status", rid)
+            self.assertEqual((rc, err.strip()), (1, f"refused: {why}"))
 
 
 if __name__ == "__main__":
