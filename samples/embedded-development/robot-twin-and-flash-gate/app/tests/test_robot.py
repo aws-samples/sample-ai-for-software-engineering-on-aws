@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from http_fakes import AppRoute, FakeWeb
-from robotkit import Checks, make_run, scenario, set_open_values, team
+from robotkit import SCENARIO, Checks, make_run, scenario, set_open_values, team
 from teamkit import FakeManager, act, finish, mod
 
 robot, board, handlers, checks_mod, team_mod = mod("robot"), mod("board"), mod("handlers"), mod("checks"), mod("team")
@@ -185,10 +185,10 @@ def test_a_run_flashes_through_gate_py_and_the_console_decides_then_reruns_and_h
                 "payload_digest": "c0ffee" + "0" * 58, "payload_size": 262144, "build_digest": "b" * 64,
                 "signed_with": robot.SIGNED_BY_TEST_KEY, "results": str(results)}
 
-    async def gate(cfg, args, log, rid, *, timeout=60, twin_version=""):
-        asked.append((args[0], args, rid, timeout))
+    async def gate(cfg, args, log, rid, *, timeout=60, twin_version="", lease=""):
+        asked.append((args[0], args, rid, timeout, lease))
         if args[0] == "lease":
-            return 0, json.dumps({"holder": f"rb1-team {rid}", "token": "tok"}), ""
+            return 0, json.dumps({"holder": f"rb1-team {rid}", "token": "t0k3n-fake"}), ""
         if args[0] == "flash":  # a person approved at the console; the gate flashed and the trial start confirmed
             return 0, json.dumps({"id": "20261214T102500-flash-3fa1", "result": "confirmed", "kept": {"sequence": 2}}), ""
         return 0, json.dumps({"id": "20261214T103100-move-0b1c", "result": "done"}), ""
@@ -200,7 +200,10 @@ def test_a_run_flashes_through_gate_py_and_the_console_decides_then_reruns_and_h
     assert steps == ["lease", "flash", "move"], steps
     flash = next(a for a in asked if a[0] == "flash")
     assert flash[1][1:4] == [str(Path(run.s["bench"]["plan"]["manifest"])), run.s["bench"]["plan"]["image"], "--results"]
-    assert "--lease" in flash[1] and flash[2] == run.rid and flash[3] == robot.ACTION_TIMEOUT_S
+    assert flash[2] == run.rid and flash[3] == robot.ACTION_TIMEOUT_S
+    # #88: no --lease on gate.py's command line; the token goes in RB1_LEASE (robot.gate's lease=)
+    assert all("--lease" not in a[1] and "t0k3n-fake" not in a[1] for a in asked), asked
+    assert [a[4] for a in asked] == ["", "t0k3n-fake", "t0k3n-fake"]
     assert run.s["bench"]["flash"]["result"] == "confirmed"
     # the rerun: every check again in results/rerun, and the evidence is checked before sign-off is enabled
     assert any(c["results"].endswith("results/rerun") for c in tests.calls)
@@ -213,12 +216,17 @@ def test_a_run_flashes_through_gate_py_and_the_console_decides_then_reruns_and_h
 
 
 FAKE_GATE = r'''
-import json, sys
+import json, os, sys
 args = sys.argv[1:]
 with open(sys.argv[0] + ".argv", "a") as f:
     f.write(json.dumps(args) + "\n")
+with open(sys.argv[0] + ".lease", "a") as f:
+    f.write(json.dumps(os.environ.get("RB1_LEASE")) + "\n")
+if "--lease" in args:  # as the real gate.py since #88: the token comes from RB1_LEASE, the option does not exist
+    sys.stderr.write("gate.py: error: unrecognized arguments: --lease\n")
+    sys.exit(2)
 if args[0] == "lease":
-    print(json.dumps({"holder": "rb1-team", "token": "tok"}))
+    print(json.dumps({"holder": "rb1-team", "token": "t0k3n-fake"}))
 elif "--submit" in args:  # #88's submit mode: the request only, nothing decided yet
     print(json.dumps({"id": "req-" + args[0], "event": "request", "action": args[0]}))
 elif args[0] == "flash":  # blocking: a person decided at the console, the gate flashed, the trial start confirmed
@@ -264,10 +272,101 @@ def test_the_app_waits_on_gate_py_and_reads_the_entry_it_returns_once_decided(tm
     argv = [json.loads(line) for line in (tmp_path / "gate.py.argv").read_text(encoding="utf-8").splitlines()]
     assert [a[0] for a in argv] == ["lease", "flash", "move"], argv
     assert not any("--submit" in a for a in argv)
+    leases = [json.loads(line) for line in (tmp_path / "gate.py.lease").read_text(encoding="utf-8").splitlines()]
+    assert leases == [None, "t0k3n-fake", "t0k3n-fake"]  # the token in RB1_LEASE, off argv
+    assert not any("t0k3n-fake" in a for a in argv)
     b = run.s["bench"]
     assert b["flash"]["result"] == "confirmed" and b["move"]["result"] == "done"
     assert [(a["action"], a["outcome"], a.get("request")) for a in b["actions"]] == [
         ("flash", "ok", "req-flash"), ("move", "ok", "req-move")]
+
+
+REAL_GATE = SCENARIO / "bench" / "lib" / "gate.py"
+ROBOT_GATE = robot.gate  # before a test replaces it
+LEASE_REFUSED = ("holds the lease", "hold the lease", "leased to")  # the gate's refusals at its lease check
+
+
+def real_gate(cfg, state, args, log, **kw):
+    """robot.gate on the real bench/lib/gate.py, with *state* as RB1_BENCH_STATE: no board and no QEMU are needed for
+    what the gate refuses at its lease check."""
+    cfg = {**cfg, "python": sys.executable, "gate": str(REAL_GATE), "state": str(state)}
+    return asyncio.run(ROBOT_GATE(cfg, args, log, "r1", **kw))
+
+
+def apps_gate_commands(tmp_path, monkeypatch):
+    """A run in direct mode to its test move, and the gate.py commands it made: [(args, robot.gate's keyword
+    arguments)] of the lease, the flash and the move. Each is answered as after a person's approval."""
+    calls = []
+
+    async def plan(cfg, results, out, sequence, log):
+        return {"sequence": sequence, "image": str(out / "i.bin"), "manifest": str(out / "m.json"), "commit": "c",
+                "payload_digest": "p" * 64, "payload_size": 1, "build_digest": "b" * 64,
+                "signed_with": robot.SIGNED_BY_TEST_KEY, "results": str(results)}
+
+    async def gate(cfg, args, log, rid, **kw):
+        calls.append((list(args), kw))
+        if args[0] == "lease":
+            return 0, json.dumps({"holder": f"rb1-team {rid}", "token": "t0k3n-fake"}), ""
+        if args[0] == "flash":
+            return 0, json.dumps({"id": "req-flash", "result": "confirmed", "kept": {"sequence": 2}}), ""
+        return 0, json.dumps({"id": "req-move", "result": "done"}), ""
+    monkeypatch.setattr(robot, "flash_plan", plan)
+    monkeypatch.setattr(robot, "gate", gate)
+    run, tests, ticks = run_to_review(tmp_path, monkeypatch)
+    asyncio.run(ticks(8))
+    assert [a[0] for a, _ in calls] == ["lease", "flash", "move"], calls
+    return run.team["robot"], calls
+
+
+def test_the_apps_flash_and_move_are_commands_the_real_gate_py_takes(tmp_path, monkeypatch):
+    """#88 (f0a1bf7): gate.py has no --lease option (argparse exits 2) and reads the token from RB1_LEASE. The app's
+    own flash and move, run on the real gate.py without the lease or with another session's, get the gate's own
+    refusal at its lease check (exit 1), not argparse's."""
+    cfg, calls = apps_gate_commands(tmp_path, monkeypatch)
+    log = tmp_path / "gate.log"
+    none, other = tmp_path / "no-lease", tmp_path / "other-lease"
+    none.mkdir()
+    other.mkdir()
+    rc, out, err = real_gate(cfg, other, ["lease", "acquire", "alice"], log)
+    assert rc == 0 and robot.parse_entry(out)["holder"] == "alice", err
+    for args, kw in calls[1:]:
+        for state, refusal in ((none, "no session holds the lease"), (other, "leased to alice, not to this session")):
+            rc, out, err = real_gate(cfg, state, args, log, **kw)
+            assert rc != 2 and "unrecognized arguments" not in err, (args[0], rc, err)
+            assert rc == 1 and err.startswith("refused: ") and refusal in err, (args[0], rc, err)
+
+
+def test_power_and_lease_release_take_the_token_from_rb1_lease_and_the_log_never_shows_it(tmp_path):
+    """The lease's token reaches the real gate.py in RB1_LEASE (robot.gate's lease=) for each command that takes it:
+    the gate refuses a missing or another session's lease, and goes past its lease check with the right one. The
+    token is in neither the gate's log the app writes nor what robot.gate returns as the error."""
+    cfg = team(scenario(tmp_path), tmp_path / "bench")["robot"]
+    log = tmp_path / "gate.log"
+    none, other, held = tmp_path / "no-lease", tmp_path / "other-lease", tmp_path / "held"
+    for d in (none, other, held):
+        d.mkdir()
+    assert real_gate(cfg, other, ["lease", "acquire", "alice"], log)[0] == 0
+    refusals = {"power": ("no session holds the lease", "leased to alice, not to this session"),
+                "lease": ("this session does not hold the lease", "this session does not hold the lease")}
+    for args in (["power", "off"], ["lease", "release"]):
+        for state, refusal in zip((none, other), refusals[args[0]]):
+            rc, out, err = real_gate(cfg, state, args, log, lease="not-the-token")
+            assert rc == 1 and err.startswith("refused: ") and refusal in err, (args, rc, err)
+    rc, out, err = real_gate(cfg, held, ["lease", "acquire", "rb1-team r1"], log)  # as _robot_action asks for it
+    token = (robot.parse_entry(out) or {}).get("token")
+    assert rc == 0 and token, err
+    flash = Path(cfg["flash"])
+    flash.parent.mkdir(parents=True, exist_ok=True)
+    flash.write_bytes(b"\xff" * 16)
+    rc, out, err = real_gate(cfg, held, ["flash", str(tmp_path / "m.json"), str(tmp_path / "i.bin"), "--results",
+                                         str(tmp_path)], log, lease=token)
+    assert rc == 1 and "manifest" in err and not any(w in err for w in LEASE_REFUSED), err  # past the lease check
+    rc, out, err = real_gate(cfg, held, ["power", "off"], log, lease=token)
+    assert rc != 2 and not any(w in err for w in LEASE_REFUSED), (rc, err)
+    rc, out, err = real_gate(cfg, held, ["lease", "release"], log, lease=token)
+    assert rc == 0 and not (held / "lease.json").exists(), err
+    text = log.read_text(encoding="utf-8")
+    assert "$ gate.py lease release" in text and token not in text and "not-the-token" not in text
 
 
 def test_a_trial_start_that_goes_back_sends_the_change_back_to_the_developer(tmp_path, monkeypatch):
@@ -275,7 +374,7 @@ def test_a_trial_start_that_goes_back_sends_the_change_back_to_the_developer(tmp
         return {"sequence": sequence, "image": "i", "manifest": "m", "commit": "c", "payload_digest": "p" * 64,
                 "payload_size": 1, "build_digest": "b" * 64, "signed_with": robot.SIGNED_BY_TEST_KEY, "results": str(results)}
 
-    async def gate(cfg, args, log, rid, *, timeout=60, twin_version=""):
+    async def gate(cfg, args, log, rid, *, timeout=60, twin_version="", lease=""):
         if args[0] == "lease":
             return 0, json.dumps({"token": "tok"}), ""
         return 0, json.dumps({"id": "q", "result": "reverted", "trial": "self-test failed (0x40)", "kept": {"selftest": 64}}), ""
@@ -294,7 +393,7 @@ def test_a_gate_refusal_holds_the_step_with_the_console_command(tmp_path, monkey
         return {"sequence": sequence, "image": "i", "manifest": "m", "commit": "c", "payload_digest": "p" * 64,
                 "payload_size": 1, "build_digest": "b" * 64, "signed_with": robot.SIGNED_BY_TEST_KEY, "results": str(results)}
 
-    async def gate(cfg, args, log, rid, *, timeout=60, twin_version=""):
+    async def gate(cfg, args, log, rid, *, timeout=60, twin_version="", lease=""):
         if args[0] == "lease":
             return 0, json.dumps({"token": "tok"}), ""
         return 1, "", "refused: twin is BLOCKED, not PASS"

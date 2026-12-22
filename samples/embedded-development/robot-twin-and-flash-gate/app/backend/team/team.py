@@ -1391,13 +1391,13 @@ class TeamRun:
             b["lease"] = entry["token"]
         if step == "flash":
             plan = b["plan"] or {}
-            args = ["flash", plan["manifest"], plan["image"], "--results", str(b["results"]), "--lease", b["lease"]]
+            args = ["flash", plan["manifest"], plan["image"], "--results", str(b["results"])]
         else:
             mv = cfg.get("move") or {}
-            args = ["move", "--lease", b["lease"], "--speed", str(int(mv.get("speed_mm_s", 100))),
+            args = ["move", "--speed", str(int(mv.get("speed_mm_s", 100))),
                     "--turn", str(int(mv.get("turn_decideg_s", 0))), "--seconds", str(float(mv.get("seconds", 1.0)))]
         rc, out, err = await robot_mod.gate(cfg, args, log, self.rid, timeout=robot_mod.ACTION_TIMEOUT_S,
-                                            twin_version=twin_version)
+                                            twin_version=twin_version, lease=b["lease"])  # in RB1_LEASE (#88)
         entry = robot_mod.parse_entry(out) if rc == 0 else None
         if rc == 0 and entry:
             return {"kind": "ok", "why": "", "entry": entry}

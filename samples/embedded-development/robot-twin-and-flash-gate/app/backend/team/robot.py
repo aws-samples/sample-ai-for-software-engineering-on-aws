@@ -1,7 +1,8 @@
 """Direct mode's bench and twin (D6): the app calls the scenario's own tools, as a person would, and reads the bench.
 
 - ``bench/lib/gate.py`` (#76) for the lease, the board's power, the flash and the test move, with ``RB1_REQUESTER`` set
-  to ``rb1-team <run>`` so that the action record ties each request to its run. Each flash and test move waits for a
+  to ``rb1-team <run>`` so that the action record ties each request to its run, and the lease's token in
+  ``RB1_LEASE`` (#88: never on the command line). Each flash and test move waits for a
   person at ``bench/console.py``: this module has no function that approves, and the board shows the console command
   instead of a button (D5).
 - Signing before the build server (open question 4): ``imgtool`` and the bench's test key sign the image, and
@@ -103,13 +104,19 @@ def console_command(cfg: dict[str, Any], request: dict[str, Any] | None = None) 
 
 
 async def gate(cfg: dict[str, Any], args: list[str], log: Path, rid: str, *, timeout: float = READ_TIMEOUT_S,
-               twin_version: str = "") -> tuple[int | None, str, str]:
-    """``gate.py <args>`` → (exit status or None on a time-out, stdout, the tail of stderr). Its output goes to *log*."""
+               twin_version: str = "", lease: str = "") -> tuple[int | None, str, str]:
+    """``gate.py <args>`` → (exit status or None on a time-out, stdout, the tail of stderr). Its output goes to *log*.
+    *lease* is the lease's token: gate.py reads it from ``RB1_LEASE`` and has no option for it (#88), since every user
+    of the host can read a process's arguments. Neither the log nor the returned stderr shows it, nor the token
+    ``lease acquire`` prints."""
     cmd = [str(path(cfg, "python")), str(path(cfg, "gate")), *args]
     log.parent.mkdir(parents=True, exist_ok=True)
+    env = gate_env(cfg, rid, twin_version)
+    if lease:
+        env["RB1_LEASE"] = lease
     try:
         proc = await asyncio.create_subprocess_exec(*cmd, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
-                                                    stderr=asyncio.subprocess.PIPE, env=gate_env(cfg, rid, twin_version))
+                                                    stderr=asyncio.subprocess.PIPE, env=env)
     except OSError as exc:
         return None, "", f"跑不了 {cmd[0]}：{exc}"
     try:
@@ -119,10 +126,16 @@ async def gate(cfg: dict[str, Any], args: list[str], log: Path, rid: str, *, tim
             proc.kill()
         return None, "", f"gate.py {args[0]} 超过 {timeout:g} 秒没结束"
     text, etext = out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
-    shown = ["…" if prev == "--lease" else a for prev, a in zip(["", *args], args)]  # the lease token stays out
+    acquired = (parse_entry(text) or {}).get("token") if args[:2] == ["lease", "acquire"] else None
+    tokens = [t for t in (lease, str(acquired or "")) if t]
+
+    def hide(s: str) -> str:
+        for t in tokens:
+            s = s.replace(t, "…")
+        return s
     with open(log, "a", encoding="utf-8") as f:
-        f.write(f"$ gate.py {shlex.join(shown)}\n{text}{etext}[exit {proc.returncode}]\n")
-    return proc.returncode, text, "\n".join(etext.strip().splitlines()[-4:])
+        f.write(hide(f"$ gate.py {shlex.join(args)}\n{text}{etext}[exit {proc.returncode}]\n"))
+    return proc.returncode, text, hide("\n".join(etext.strip().splitlines()[-4:]))
 
 
 def _read(p: Path, default: Any = None) -> Any:
