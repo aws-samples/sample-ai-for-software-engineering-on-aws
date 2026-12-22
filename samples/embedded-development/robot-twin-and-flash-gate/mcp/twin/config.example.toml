@@ -2,10 +2,10 @@
 # not writable by others (the server refuses to start otherwise).
 
 [paths]
-# The sample: twin/, knowledge/, checks/ and reference-project/tools/ are mounted read-only into the twin's container,
-# each only for the call that needs it; rehearsal/ never is.
+# The sample: twin/model, twin/harness, knowledge/ and reference-project/tools/ are mounted read-only into the twin's
+# container; twin/data/ and rehearsal/ never are.
 sample = "/srv/sample"
-# The server's own: results/ (push/ and fidelity.json), logs/, run/, audit.jsonl.
+# The server's own: results/push/, logs/, run/, audit.jsonl. Nothing here is a result the flash gate reads.
 state = "/srv/rb1-twin/state"
 # The build server's published results: build.json and artifacts/librb1_fil.so, read only.
 build_results = "/srv/rb1-build/state/results"
@@ -17,8 +17,6 @@ build_results = "/srv/rb1-build/state/results"
 # The rated push impulse in N*s. PUSH-RATED is not set yet in knowledge/facts (twin/README.md); the push tests' points
 # are fractions of it. A person sets it here, not the agent.
 rated_n_s = 0.45
-# The fidelity check, under the sample's checks/ (checks/README.md).
-fidelity = "checks/fidelity.sh"
 
 [sandbox]
 runner = "docker"
@@ -34,7 +32,6 @@ classes = ["read-only"]
 
 [timeouts]                        # seconds; a timed-out run is killed with its container and not retried
 push = 1800
-fidelity = 1800
 
 [environment]
 path = "/opt/rb1-twin/venv/bin:/usr/local/bin:/usr/bin:/bin"   # PATH inside the sandbox: the image's venv first
