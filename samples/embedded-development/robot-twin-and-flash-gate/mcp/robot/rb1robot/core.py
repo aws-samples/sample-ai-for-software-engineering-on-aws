@@ -16,7 +16,9 @@ those are the operator console's, and a person's.
 - A session that ends ends its requests: when the server exits (its client closed stdin, or SIGTERM, SIGHUP, SIGINT)
   it stops, under the bench's state lock, every gate process of its requests that has not begun its action, so the
   request expires and cannot be approved any more, and it gives the lease back. An action already begun (approved,
-  the target busy with it) is left to finish: stopping a write half-way would leave the board unknown.
+  the target busy with it) is left to finish: stopping a write half-way would leave the board unknown. `lease
+  release` stops the lease's requests the same way once it has given the lease back, and a call stops at once a
+  request the gate names that is not the call's (Quick's review of a948f2e, points 1 and 2).
 - The images it can ask to flash are the build server's signed images (`<build state>/signed/<sequence>/`), checked
   by the gate against the build server's published check results. No tool takes a path, a key or a results folder.
 - The server holds the lease's token itself: the agent asks for the lease and never sees the token, and the gate gets
@@ -178,8 +180,10 @@ class RobotService:
         # request: until `gate.py --submit` returns; it waits up to 60 s for its own process to make the request, so
         # this must be longer, or a gate process could make a request after the server gave up on it.
         self.timeouts = {"read": 30, "power": 180, "request": 120, **cfg.get("timeouts", {})}
-        if not float(self.timeouts["request"]) > 60:
-            raise ConfigError("timeouts.request must be more than 60 s (gate.py --submit waits up to 60 s)")
+        request = self.timeouts["request"]
+        if isinstance(request, bool) or not isinstance(request, (int, float)) or not request > 60:
+            raise ConfigError("timeouts.request must be a number of seconds more than 60 (gate.py --submit waits up "
+                              "to 60 s)")
         self.state = self.paths["state"]
         readers = self.readers(cfg)
         for name in ("sample", "state", "bench_state", "flash", "bootloader", "manifest_key"):
@@ -201,6 +205,9 @@ class RobotService:
         self.requests = {}  # request id -> {action, digest} of this session's requests
         self.lock = threading.Lock()
         self.lease_id = None  # the lease's id (not secret): the bench names it in each request of the lease
+        self.lease_ids = set()  # the ids of every lease this session held: the requests it may stop
+        self.inside = threading.local()  # .stopping: this thread runs stop_requests
+        self.deferred = None  # a signal that came during stop_requests in its thread, raised again when it returns
         self.ended = self.end_done = False
 
     @staticmethod
@@ -317,6 +324,12 @@ class RobotService:
         why = None if req.get("action") == command else f"it is a {req.get('action')!r} request"
         why = why or expect(req)
         if why:
+            # Point 1 of Quick's review of a948f2e: the one request the server knows should not exist is stopped now,
+            # not only at the session's end, so it cannot be approved meanwhile.
+            try:
+                self.stop_requests({rid}, f"the request gate.py returned is not this call's ({why})")
+            except Exception as e:  # noqa: BLE001 - the session's end tries again; the mismatch is still reported
+                why += f"; stopping it failed: {e}"
             raise RuntimeError(f"the request gate.py returned is not this call's: {why}")
         detail = req.get("detail") or {}
         build = detail.get("build_digest") or ((detail.get("manifest") or {}).get("build-digest") or {}).get("value")
@@ -350,21 +363,32 @@ class RobotService:
                     if rc == 0:
                         self.token = None
             with contextlib.suppress(Exception):
-                stopped, left = self.end_requests()
-                self.audit({"tool": "end_session", "tier": None, "args": {}, "outcome": "ok",
-                            "detail": f"{why}: stopped the gate processes of {len(stopped)} request(s) {stopped}"
-                                      + (f"; left {left}, whose action had begun" if left else "")})
+                self.stop_requests(set(self.requests), why, lease=self.lease_id, tool="end_session")
         finally:
             self.end_done = True
 
-    def end_requests(self):
-        """(stopped, left): the request ids whose gate process was stopped, and those left because their action had
-        begun."""
+    def stop_requests(self, rids, why, lease=None, tool="stop_requests"):
+        """Under the bench's state lock (the lock rs.begin takes, so none of them can begin meanwhile), stops the gate
+        process of each request of `rids`, and of each the bench names with the lease id `lease`, that has not begun
+        its action: the request then expires (the process that asked has ended) and cannot be approved. Left alone:
+        a request whose action has begun (the target busy with it: stopping a write half-way would leave the board
+        unknown), and one of a lease this session never held. Audited as `tool`; returns the ids stopped. Used by the
+        session's end, `lease release`, and submit() for a request it does not take.
+
+        A call runs in a worker thread of the MCP SDK: a signal meanwhile ends the session in the main thread, which
+        waits for this lock and then finds the request stopped. A signal that interrupts this in the main thread (the
+        end at exit, the tests) waits until it returns (end_on_exit): its handler ends the session, which takes this
+        lock and runs `gate.py lease release`, which takes it too, and neither could while the interrupted frame holds
+        it."""
         bench = self.paths["bench_state"]
-        if not (self.requests or self.lease_id) or not os.path.isdir(bench):
-            return [], []
-        fd = os.open(bench / "target.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        if not (rids or lease) or not os.path.isdir(bench):
+            self.audit({"tool": tool, "tier": None, "args": {}, "outcome": "ok",
+                        "detail": f"{why}: stopped the gate processes of 0 request(s) []"})
+            return []
+        self.inside.stopping = True
+        fd = None
         try:
+            fd = os.open(bench / "target.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
             deadline = time.monotonic() + 10
             while True:
                 try:
@@ -375,17 +399,21 @@ class RobotService:
                         raise RuntimeError("the bench's state lock stayed held for 10 s") from None
                     time.sleep(0.05)
             target = read_json(bench / "target.json") or {}
-            stopped, left = [], []
-            mine = set(self.requests)
-            if self.lease_id:
+            stopped, begun, others = [], [], []
+            mine = set(rids)
+            if lease:
                 for f in sorted((bench / "requests").glob("*.json")):
-                    if (read_json(f) or {}).get("lease") == self.lease_id and REQUEST_ID.fullmatch(f.stem):
+                    if (read_json(f) or {}).get("lease") == lease and REQUEST_ID.fullmatch(f.stem):
                         mine.add(f.stem)
             for rid in sorted(mine):
                 if target.get("state") == "busy" and target.get("request") == rid:
-                    left.append(rid)
+                    begun.append(rid)
                     continue
-                pid = (read_json(bench / "requests" / f"{rid}.json") or {}).get("pid")
+                req = read_json(bench / "requests" / f"{rid}.json") or {}
+                if req and req.get("lease") not in self.lease_ids:
+                    others.append(rid)
+                    continue
+                pid = req.get("pid")
                 if isinstance(pid, int) and self.gate_process(pid):
                     with contextlib.suppress(ProcessLookupError):
                         os.kill(pid, signal.SIGKILL)
@@ -393,9 +421,18 @@ class RobotService:
                     while self.gate_process(pid) and time.monotonic() < end:
                         time.sleep(0.02)
                     stopped.append(rid)
-            return stopped, left
+            self.audit({"tool": tool, "tier": None, "args": {}, "outcome": "ok",
+                        "detail": f"{why}: stopped the gate processes of {len(stopped)} request(s) {stopped}"
+                                  + (f"; left {begun}, whose action had begun" if begun else "")
+                                  + (f"; left {others}, not of this session's lease" if others else "")})
+            return stopped
         finally:
-            os.close(fd)
+            if fd is not None:
+                os.close(fd)
+            self.inside.stopping = False
+            sig, self.deferred = self.deferred, None
+            if sig:
+                signal.raise_signal(sig)
 
     def gate_process(self, pid):
         """Whether pid runs this server's gate.py (not a pid reused by another process), and is not a zombie."""
@@ -426,12 +463,18 @@ class RobotService:
             rc, out, err = self.gate_run("lease", "acquire", self.holder, timeout=self.timeouts["read"])
             self.refused(rc, err, "lease")
             lease = json.loads(out)
-            self.token, self.lease_id = lease["token"], lease.get("id")
+            # The id the bench names the lease by in its requests (rs.new_request: `acquired` for a lease without one).
+            self.token, self.lease_id = lease["token"], lease.get("id") or lease["acquired"]
+            self.lease_ids.add(self.lease_id)
             return {"holder": lease["holder"], "acquired": lease["acquired"]}
         if action == "release":
+            # Point 2 of Quick's review of a948f2e: as at the session's end, the lease is given back first (from then
+            # on the gate makes no request of it and begins none), then its requests not begun are stopped, so none
+            # stays pending at the console.
             rc, out, err = self.gate_run("lease", "release", timeout=self.timeouts["read"], lease=True)
             self.refused(rc, err, "lease")
-            self.token = None
+            self.token, lease_id, self.lease_id = None, self.lease_id, None
+            self.stop_requests(set(self.requests), "the lease was given back", lease=lease_id)
             return {"released": True}
         raise Refused("action must be one of acquire, release")
 
@@ -498,6 +541,9 @@ def end_on_exit(service):
     atexit.register(service.end_session)
 
     def on_signal(signum, _frame):
+        if getattr(service.inside, "stopping", False):
+            service.deferred = signum  # this thread holds or waits for the bench's lock: stop_requests raises it
+            return
         for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):  # one end only: a second signal waits for it
             signal.signal(sig, signal.SIG_IGN)
         if service.ended and not service.end_done:

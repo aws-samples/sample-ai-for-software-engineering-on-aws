@@ -30,7 +30,8 @@ Recovery, the scenario page's fourth tier, is not a tool: it is `console.py reco
 refused (its reason is the tool's error) or has put its request in front of the operator console (the request's ID,
 the digest the person approves, the build digest, the whole manifest for a flash, and when it expires). The server
 takes the request as the call's only when it is for that action and for the manifest's payload (a flash) or the speed,
-turn and duration asked (a move). The gate's own process then waits for the person's answer, checks again at the time
+turn and duration asked (a move); otherwise it stops that request's gate process at once, as at the session's end, and
+the call fails. The gate's own process then waits for the person's answer, checks again at the time
 of use and carries the action out, or records the refusal; `read_request` reads `gate.py status`. One request of the
 lease is open at a time: a second is refused by the gate while the first waits (review of #81, S1). The lease's token
 goes to the gate in `RB1_LEASE`, never on a command line, where `ps` would show it while a flash waits (S2). Everything the gate checks stays in the gate: the lease, one action at a
@@ -56,8 +57,8 @@ the console) or [`tests/test_dev_key.py`](tests/test_dev_key.py) (QEMU).
 | Closed arguments | No tool takes a path, a key, results or a manifest; numbers within bounds; unknown tools refused, also before the SDK | `ClosedArguments`, `McpLayer` |
 | A test move's bounds | The configuration's speed, turn and duration, refused by the server before any gate process runs, with values the gate itself would accept | `MoveBounds` |
 | The lease | A request needs this session's lease; another session cannot take it; the token is never returned or audited, and is on no process's command line while a request waits | `Lease`, `OneRequestAndTheToken.test_the_token_is_in_no_command_line_while_a_request_waits` |
-| One request at a time | A second request of the session is refused while the first waits; the request the gate names is checked against the call; a failure that is not the gate's `refused:` line is an error | `OneRequestAndTheToken` |
-| A session that ends ends its requests | On exit (stdin closed) and on SIGTERM, SIGHUP and SIGINT, the gate processes of requests not begun are stopped under the bench's state lock, so they expire and cannot be approved; an action begun is left to finish; the lease is given back | `SessionEnd` (the last one through the real MCP server over stdio) |
+| One request at a time | A second request of the session is refused while the first waits; the request the gate names is checked against the call, and one that is not the call's is stopped at once (it expires); a failure that is not the gate's `refused:` line is an error | `OneRequestAndTheToken`, `ARequestTheCallDoesNotTake` |
+| A session that ends ends its requests | On exit (stdin closed) and on SIGTERM, SIGHUP and SIGINT, the gate processes of requests not begun are stopped under the bench's state lock, so they expire and cannot be approved; an action begun is left to finish; the lease is given back. `lease release` gives the lease back and then stops the lease's requests not begun the same way, so none stays pending at the console | `SessionEnd` (the last one through the real MCP server over stdio), `LeaseRelease` |
 | The server's paths | The sample, its state and configuration, the bench state, flash file, bootloader folder and manifest key, and the build server's results and signed images (owned by root, the server's user or `trust.readers`) are refused when others could write or replace them | `TrustedPaths` |
 | The gate decides | The gate's refusals come back as the tool's error, with no request (a `BLOCKED` check, another twin version, no running board for a move); a pending flash shows the manifest | `TheGateDecides` |
 | Clean environment | Only the configured bench; a private key as the manifest key and unknown gate settings refuse the start | `CleanEnvironment` |

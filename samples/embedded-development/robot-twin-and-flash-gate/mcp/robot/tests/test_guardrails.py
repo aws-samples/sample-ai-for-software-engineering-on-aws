@@ -58,6 +58,10 @@ class NoToolCanApproveOrChangeTheRobot(Bench):
             core.subprocess.run, core.subprocess.Popen = real_run, real_popen
         self.assertTrue(seen)
         for argv in seen:
+            if argv[0] == "ps":  # stopping a request (lease release) first checks that its pid still runs gate.py
+                self.assertEqual(argv[:4], ["ps", "-o", "stat=,command=", "-p"], argv)
+                self.assertTrue(argv[4].isdigit() and len(argv) == 5, argv)
+                continue
             self.assertEqual(argv[1:3], ["-I", str(support.SAMPLE / "bench" / "lib" / "gate.py")], argv)
             self.assertIn(argv[3], core.GATE_COMMANDS)
             self.assertFalse(any("console" in a for a in argv), argv)
@@ -161,6 +165,99 @@ class Lease(Bench):
         self.assertNotIn(token, (self.state / "audit.jsonl").read_text())
 
 
+class LeaseRelease(Bench):
+    """Point 2 of Quick's review of a948f2e: `lease release` stops the lease's requests not begun first, as the
+    session end does, so none stays pending at the console."""
+
+    def test_release_stops_a_pending_request_so_it_cannot_be_approved(self):
+        s = self.service()
+        s.call("lease", action="acquire")
+        r = s.call("request_flash", sequence="2")
+        pid = rs.request(r["request_id"])["pid"]
+        s.call("lease", action="release")
+        self.assertFalse(rs.alive(pid))
+        self.assertEqual(s.call("read_request", request_id=r["request_id"])["outcome"], "expired")
+        with self.assertRaisesRegex(rs.GateError, "the process that asked has ended"):
+            self.decide(r["request_id"], "approved")
+        self.assertIsNone(rs.lease())
+        self.assertIsNone(s.lease_id)
+        self.assertIn(r["request_id"], [e for e in self.audit() if e["tool"] == "stop_requests"][-1]["detail"])
+
+    def test_release_leaves_an_action_already_begun(self):
+        s = self.service()
+        s.call("lease", action="acquire")
+        r = s.call("request_flash", sequence="2")
+        pid = rs.request(r["request_id"])["pid"]
+        rs.set_target("busy", "flash in progress", action="flash", digest=r["digest"], request=r["request_id"],
+                      pid=pid)
+        s.call("lease", action="release")
+        self.assertTrue(rs.alive(pid), "a begun action was stopped")
+        self.assertIsNone(rs.lease())
+        os.kill(pid, 9)
+
+
+class ARequestTheCallDoesNotTake(Bench):
+    """Point 1 of Quick's review of a948f2e: when the request the gate names is not this call's (another digest,
+    another move), the server stops its gate process before it raises, so it expires and cannot be approved.
+
+    The stand-in gate is the real one with its printed answer changed: `--submit` puts a real flash request in front
+    of the console (a move needs a running board), and the call is told another digest, or a move of another speed."""
+
+    def misreport(self, s, change):
+        real = s.gate_run
+        flash = [self.build / "signed" / "2" / "manifest.json", self.build / "signed" / "2" / "rb1_fw.signed.bin",
+                 "--results", self.results, "--submit"]
+
+        def run(command, *args, **kw):
+            if "--submit" not in args:
+                return real(command, *args, **kw)
+            rc, out, err = real("flash", *flash, **kw)
+            return rc, json.dumps(change(json.loads(out))) if rc == 0 else out, err
+        return mock.patch.object(s, "gate_run", run)
+
+    def assert_stopped(self, s, call, change):
+        s.call("lease", action="acquire")
+        with self.misreport(s, change):
+            with self.assertRaisesRegex(RuntimeError, "failed on the server"):
+                call()
+        (rid,) = s.requests
+        self.assertFalse(rs.alive(rs.request(rid)["pid"]))
+        self.assertEqual(json.loads(s.gate_run("status", rid, timeout=60)[1])["status"], "expired")
+        with self.assertRaisesRegex(rs.GateError, "the process that asked has ended"):
+            self.decide(rid, "approved")
+        self.assertIn(rid, [e for e in self.audit() if e["tool"] == "stop_requests"][-1]["detail"])
+        self.assertIn("is not this call's", self.audit()[-1]["detail"])
+        return rid
+
+    def test_a_flash_request_with_another_digest_is_stopped(self):
+        s = self.service()
+        self.assert_stopped(s, lambda: s.call("request_flash", sequence="2"), lambda r: {**r, "digest": "ab" * 32})
+        r = s.call("request_flash", sequence="2")  # the stopped one is not open: the lease may ask again
+        self.decide(r["request_id"], "refused")
+        self.assertEqual(self.wait_request(s, r["request_id"])["outcome"], "refused")
+
+    def test_a_move_request_of_another_speed_is_stopped(self):
+        s = self.service()
+        self.assert_stopped(s, lambda: s.call("request_move", speed_mm_s="100"), lambda r: {
+            **r, "action": "move", "detail": {"speed_mm_s": 150, "turn_decideg_s": 0, "seconds": 1.0}})
+
+    def test_a_request_of_another_lease_is_not_stopped(self):
+        """A gate that names a request this session did not make: the server raises and leaves it alone."""
+        s = self.service()
+        s.call("lease", action="acquire")
+        first = s.call("request_flash", sequence="2")
+        s.lease_ids.clear()  # as if that request were another lease's
+        fake = json.dumps({"request_id": first["request_id"], "action": "flash", "digest": "ab" * 32})
+        with mock.patch.object(s, "gate_run", return_value=(0, fake, "")):
+            with self.assertRaisesRegex(RuntimeError, "failed on the server"):
+                s.call("request_flash", sequence="2")
+        self.assertTrue(rs.alive(rs.request(first["request_id"])["pid"]))
+        self.assertIn("not of this session's lease", [e for e in self.audit() if e["tool"] == "stop_requests"][-1]
+                      ["detail"])
+        self.decide(first["request_id"], "refused")
+        self.wait_request(s, first["request_id"])
+
+
 class TheGateDecides(Bench):
     def test_a_flash_the_gate_refuses_returns_its_reason_and_makes_no_request(self):
         self.write_results("travel-term", lambda c, r: {**r, "verdict": "BLOCKED"} if c == "twin" else r)
@@ -227,6 +324,15 @@ class CleanEnvironment(Bench):
         self.config.write_text(text)
         with self.assertRaisesRegex(support.ConfigError, "not a setting of the gate"):
             self.service()
+
+    def test_a_request_timeout_that_is_not_a_number_is_a_configuration_error(self):
+        """Point 5 of Quick's review of a948f2e: a ConfigError, not a ValueError."""
+        for value in ('"two minutes"', "[120]", "30"):
+            with self.subTest(value):
+                text = self.write_config().read_text().replace("request = 120", f"request = {value}")
+                self.config.write_text(text)
+                with self.assertRaisesRegex(support.ConfigError, "timeouts.request must be"):
+                    self.service()
 
 
 class Audit(Bench):
