@@ -64,11 +64,13 @@ TARGETS = ("rb1_fw.elf", "rb1_fil", "all")
 # triage: the robot's checks have none.
 CHECKS = ("build", "static", "unit", "size", "trace", "sbom", "fidelity", "twin")
 # The sandbox of each check (Qiang's answer of 12-16 to the review of #81): which of the configuration's images it runs
-# in, and the folders of the sample it reads, read-only. The checks read checks/, knowledge/ and twin/
-# (checks/lib/common.py, check_trace.py); the twin checks also run the twin harness, which reads
-# reference-project/tools. Never the whole sample: rehearsal/ holds the answer keys, and bench/ is not the checks'.
-# checks/ and knowledge/ must be there; twin/ and reference-project/ are mounted when the sample has them.
-BUILD_MOUNTS = ("checks", "knowledge", "twin")
+# in, and the folders of the sample it reads, read-only. The checks read checks/ and knowledge/ (checks/lib/common.py);
+# of twin/, the six build checks read only twin/params.yaml (check_trace.py), so they get that file alone: twin/data/
+# holds the recorded pushes, which only the fidelity check reads (Quick's review of a948f2e, point 3). The twin checks
+# get all of twin/ and run the twin harness, which reads reference-project/tools. Never the whole sample: rehearsal/
+# holds the answer keys, and bench/ is not the checks'. checks/ and knowledge/ must be there; twin/params.yaml, twin/
+# and reference-project/ are mounted when the sample has them.
+BUILD_MOUNTS = ("checks", "knowledge", "twin/params.yaml")
 TWIN_MOUNTS = ("checks", "knowledge", "twin", "reference-project")
 CHECK_SANDBOX = {**{c: ("image", BUILD_MOUNTS) for c in CHECKS[:6]},
                  **{c: ("twin_image", TWIN_MOUNTS) for c in ("fidelity", "twin")}}
@@ -140,6 +142,14 @@ def real_dir(path):
     """A directory, not a symlink to one."""
     try:
         return stat.S_ISDIR(os.lstat(path).st_mode)
+    except OSError:
+        return False
+
+
+def real_file(path):
+    """A regular file, not a symlink to one."""
+    try:
+        return stat.S_ISREG(os.lstat(path).st_mode)
     except OSError:
         return False
 
@@ -427,8 +437,9 @@ class BuildService:
         missing = [r for r in REQUIRED_MOUNTS if not real_dir(self.sample / r)]
         if missing:
             raise ConfigError(f"the sample (the parent of paths.checks) has no {', '.join(missing)}/")
-        # The sample's folders a check mounts, as they are at start (twin/ and reference-project/ when there).
-        self.check_dirs = {r: self.sample / r for r in {*BUILD_MOUNTS, *TWIN_MOUNTS} if real_dir(self.sample / r)}
+        # The sample's folders and file a check mounts, as they are at start (when there, but checks/ and knowledge/).
+        self.check_dirs = {r: self.sample / r for r in {*BUILD_MOUNTS, *TWIN_MOUNTS} if real_dir(self.sample / r)
+                           or real_file(self.sample / r) and real_dir((self.sample / r).parent)}
         self.mounted = {p: os.stat(p)[1:3] for p in (self.workspace, self.state, self.sample, self.bootloader,
                                                      *self.check_dirs.values())}
         for d in ("builds", "logs", "results", "signed"):
@@ -521,10 +532,11 @@ class BuildService:
                 os.close(fd)
 
     def check_mounts(self):
-        """The folders mounted into a sandbox are still the ones checked at start, not something swapped in."""
+        """The folders (and twin/params.yaml) mounted into a sandbox are still the ones checked at start, not
+        something swapped in: the same file, and not a link to it."""
         for path, ident in self.mounted.items():
             try:
-                same = os.stat(path)[1:3] == ident and real_dir(path)
+                same = os.stat(path)[1:3] == ident and (real_dir(path) or real_file(path))
             except OSError:
                 same = False
             if not same:
@@ -716,7 +728,7 @@ class BuildService:
         return out
 
     def check_mounts_of(self, check):
-        """The sample's folders this check reads, read-only (CHECK_SANDBOX)."""
+        """The sample's folders (and file) this check reads, read-only (CHECK_SANDBOX)."""
         return [self.check_dirs[r] for r in CHECK_SANDBOX[check][1] if r in self.check_dirs]
 
     def bootloader_into(self, run, results, project, head, handed):

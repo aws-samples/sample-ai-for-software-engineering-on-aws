@@ -150,6 +150,9 @@ class Env(unittest.TestCase):
         for rel in ("knowledge", "twin", "reference-project", "rehearsal/seed-checks"):
             (self.sample / rel).mkdir(parents=True)
         (self.sample / "rehearsal" / "seed-checks" / "candidates.py").write_text("# the answer keys\n")
+        (self.sample / "twin" / "params.yaml").write_text("mass: 1.0  # fact: RB1-MASS\n")
+        (self.sample / "twin" / "data").mkdir()
+        (self.sample / "twin" / "data" / "pushes.csv").write_text("# the recorded pushes\n")
         for c in core.CHECKS:
             (self.checks / f"{c}.sh").write_text(FAKE_CHECK.format(python=sys.executable, fake=self.fake))
             (self.checks / f"{c}.sh").chmod(0o755)
@@ -615,19 +618,27 @@ class Mounts(Env):
                          {"fidelity": "twin_image", "twin": "twin_image"})
 
     def test_a_check_mounts_only_its_folders_of_the_sample_never_rehearsal(self):
-        """M3 of Qiang's review of #81: checks/, knowledge/, twin/ (and reference-project/ for the twin checks),
-        read-only; not the sample's root, so not rehearsal/ and not bench/."""
+        """M3 of Qiang's review of #81: checks/ and knowledge/, read-only; of twin/, the six build checks get only
+        twin/params.yaml (point 3 of Quick's review of a948f2e: the recorded pushes are the fidelity check's), the twin
+        checks all of twin/ and reference-project/; not the sample's root, so not rehearsal/ and not bench/."""
         s = self.service()
         seen = self.record_checks(s)
-        for c in ("unit", "twin"):
+        for c in core.CHECKS[:6] + ("twin",):
             s.call("run_check", check=c)
-        self.assertEqual(seen["unit"]["ro"], [str(self.sample / r) for r in ("checks", "knowledge", "twin")])
+        for c in core.CHECKS[:6]:
+            self.assertEqual(seen[c]["ro"], [str(self.sample / r) for r in ("checks", "knowledge", "twin/params.yaml")],
+                             c)
         self.assertEqual(seen["twin"]["ro"], [str(self.sample / r) for r in
                                               ("checks", "knowledge", "twin", "reference-project")])
         for v in seen.values():
             self.assertNotIn(str(self.sample), v["ro"])
             self.assertFalse(any("rehearsal" in m or m.endswith("/bench") for m in v["ro"]), v["ro"])
             self.assertTrue(all(b.endswith(",readonly") for b in v["binds"] if "/sample/" in b), v["binds"])
+        (self.sample / "twin" / "params.yaml").unlink()  # mounted only when the sample has it, as twin/
+        s = self.service()
+        seen = self.record_checks(s)
+        s.call("run_check", check="unit")
+        self.assertEqual(seen["unit"]["ro"], [str(self.sample / r) for r in ("checks", "knowledge")])
         shutil.rmtree(self.sample / "knowledge")
         with self.assertRaisesRegex(ConfigError, "has no knowledge/"):
             self.service()
@@ -652,21 +663,28 @@ class Mounts(Env):
     def test_a_mounted_folder_swapped_after_start_refuses_every_call(self):
         """S6 of the review: check_mounts compares each mounted folder's identity with the one checked at start."""
         s = self.service()
-        for rel in ("knowledge", "checks"):
+        for rel in ("knowledge", "checks", "twin/params.yaml"):
             with self.subTest(rel):
-                moved = self.tmp / f"moved-{rel}"
+                moved = self.tmp / f"moved-{rel.replace('/', '-')}"
                 (self.sample / rel).rename(moved)
-                shutil.copytree(moved, self.sample / rel)
+                (shutil.copytree if moved.is_dir() else shutil.copy2)(moved, self.sample / rel)
                 with self.assertRaisesRegex(Refused, "changed since the server started"):
                     s.call("run_check", check="unit")
-                shutil.rmtree(self.sample / rel)
+                (shutil.rmtree if moved.is_dir() else os.unlink)(self.sample / rel)
                 moved.rename(self.sample / rel)
+        (self.sample / "twin" / "params.yaml").rename(self.tmp / "params.yaml")  # a link to the same file
+        (self.sample / "twin" / "params.yaml").symlink_to(self.tmp / "params.yaml")
+        with self.assertRaisesRegex(Refused, "changed since the server started"):
+            s.call("run_check", check="unit")
+        (self.sample / "twin" / "params.yaml").unlink()
+        (self.tmp / "params.yaml").rename(self.sample / "twin" / "params.yaml")
         self.assertEqual(s.call("run_check", check="unit")["verdict"], "PASS")
 
     @unittest.skipUnless(shutil.which("docker"), "needs Docker")
     def test_in_the_container_a_check_cannot_read_rehearsal(self):
         """M3, as Qiang measured it: with the server's own Sandbox.run and a check's mounts, a program in the
-        container lists rehearsal/seed-checks/. Now it cannot; it can read checks/."""
+        container lists rehearsal/seed-checks/. Now it cannot; it can read checks/. Of twin/, a build check reads
+        params.yaml and not data/ (point 3 of Quick's review of a948f2e)."""
         image = os.environ.get("RB1_BUILD_IMAGE", "rb1-build")
         # `docker run`, not `docker image inspect`: Docker 29's inspect did not find images by name here that run does.
         if subprocess.run(["docker", "run", "--rm", "--pull", "never", image, "true"], capture_output=True,
@@ -675,15 +693,19 @@ class Mounts(Env):
         self.config = self.write_config(runner="docker")
         s = self.service()
         log = self.tmp / "probe.log"
-        probe = ("import os, sys\nfor p in sys.argv[1:]:\n    try:\n        print(p, sorted(os.listdir(p)))\n"
+        probe = ("import os, sys\nfor p in sys.argv[1:]:\n    try:\n        print(p, sorted(os.listdir(p)) "
+                 "if os.path.isdir(p) else open(p).read().strip())\n"
                  "    except OSError as e:\n        print(p, 'ERROR', type(e).__name__)\n")
+        twin = self.sample / "twin"
         paths = [self.sample / "rehearsal" / "seed-checks", self.sample / "rehearsal", self.sample / "bench",
-                 self.checks]
+                 self.checks, twin / "data", twin / "data" / "pushes.csv", twin / "params.yaml", twin]
         r = s.sandbox.run(["python3", "-c", probe, *paths], log, 120, ro=s.check_mounts_of("unit"),
                           image=s.sandbox.images["image"])
         lines = log.read_text().splitlines()[-len(paths):]  # after the command line the log starts with
         self.assertEqual(r["outcome"], "ok", lines)
-        self.assertEqual([ln.split(" ", 1)[1].startswith("ERROR") for ln in lines], [True, True, True, False], lines)
+        self.assertEqual([ln.split(" ", 1)[1].startswith("ERROR") for ln in lines],
+                         [True, True, True, False, True, True, False, False], lines)
+        self.assertEqual(lines[-1], f"{twin} ['params.yaml']", lines)
 
     def test_running_without_a_sandbox_needs_the_test_switch(self):
         os.environ.pop("RB1_BUILDSERVER_UNSANDBOXED_FOR_TESTS")
