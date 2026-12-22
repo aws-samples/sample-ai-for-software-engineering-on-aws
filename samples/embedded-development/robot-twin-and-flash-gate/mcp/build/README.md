@@ -199,7 +199,10 @@ python3 tests/test_guardrails.py      # from this folder, with the server's virt
 
 The tests run the server logic without a container (`sandbox.runner = "none"`), with stand-in checks and tools, the
 real imgtool and `bench/lib/manifest.py`, and a key made for the test; what each call mounts is checked on the docker
-arguments. They need git and imgtool 2.5.0 (installed with the server); the MCP-layer tests need the MCP SDK.
+arguments. They need git and imgtool 2.5.0 (installed with the server); the MCP-layer tests need the MCP SDK. The
+server checks who can write its paths: a group-writable folder anywhere in a path's chain is refused when its group has
+other members, such as `staff`, the primary group of every local user on a Mac; with the default umask 022 no folder is
+group-writable.
 
 ## Last run
 

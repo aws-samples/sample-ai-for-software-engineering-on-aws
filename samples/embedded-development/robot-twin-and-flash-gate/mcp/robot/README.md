@@ -116,7 +116,11 @@ RB1_KEY=... RB1_CANDIDATES=... RB1_BOOTLOADER_DIR=~/workplace/robot-bench/mcuboo
 
 From this folder, with the server's virtual environment (and `imgtool` on `PATH` or in `IMGTOOL`). The server checks
 who can write its paths, so the test folders and the repository checkout must not be writable by others or by a group
-that is not the user's own, also in a container (a checkout mounted there keeps its modes). The inputs are the
+that is not the user's own, also in a container (a checkout mounted there keeps its modes). A group-writable folder
+anywhere in a path's chain is refused when its group has other members, such as `staff`, the primary group of every
+local user on a Mac; with the default umask 022 no folder is group-writable. Without the MCP SDK (`mcp==2.3.0`, the
+version `pyproject.toml` pins), 11 tests of `test_guardrails.py` are skipped (the MCP-layer test and the `SessionEnd`
+cases through the real server over stdio): install it before a re-test. The inputs are the
 bench's ([bench/README.md](../../bench/README.md#tests)); `test_dev_key.py` also loads the `build` server
 (`../build`) and signs through its signing step. In the bench's board image (QEMU 8.2.2), with the repository mounted
 read-only and a scratch folder for `RB1_TEST_TMP` and `RB1_SOCK_DIR`, the same two commands run with `python3`; the

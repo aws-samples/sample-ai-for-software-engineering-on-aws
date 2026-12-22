@@ -88,7 +88,8 @@ RB1_CANDIDATES=~/workplace/robot-bench/candidates python3 tests/test_guardrails.
 ```
 
 From this folder, with the server's virtual environment. Without Docker, the `rb1-twin` image or `RB1_CANDIDATES`,
-`InTheContainer` is skipped; the MCP-layer test needs the MCP SDK.
+`InTheContainer` is skipped; the MCP-layer test needs the MCP SDK (`mcp==2.3.0`, the version `pyproject.toml` pins):
+without it, 1 test is skipped, so install it before a re-test.
 
 ## Last run
 
