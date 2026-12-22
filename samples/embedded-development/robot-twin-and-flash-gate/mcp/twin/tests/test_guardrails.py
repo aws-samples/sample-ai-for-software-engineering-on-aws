@@ -191,7 +191,7 @@ class WhatARunCanSee(Env):
         self.assertEqual(len(binds), len(core.PUSH_MOUNTS))
         self.assertTrue(all(b.endswith(",readonly") for b in binds))
         self.assertFalse(any("rehearsal" in b or "twin/data" in b for b in binds))
-        for opt in (["--network", "none"], ["--read-only"], ["--cap-drop", "ALL"]):
+        for opt in (["--network", "none"], ["--read-only"], ["--cap-drop", "ALL"], ["--pull", "never"]):
             self.assertTrue(any(argv[i:i + len(opt)] == opt for i in range(len(argv))), opt)
         self.assertIn("rb1-twin", argv)
 

@@ -200,7 +200,8 @@ class RobotService:
         self.token = None  # the lease's token: the server's, never returned
         self.requests = {}  # request id -> {action, digest} of this session's requests
         self.lock = threading.Lock()
-        self.ended = False
+        self.lease_id = None  # the lease's id (not secret): the bench names it in each request of the lease
+        self.ended = self.end_done = False
 
     @staticmethod
     def readers(cfg):
@@ -326,33 +327,41 @@ class RobotService:
     # ------------------------------------------------------------------------------------------ the end of a session
 
     def end_session(self, why="the session ended"):
-        """When the server ends (its client went away, a signal): every gate process of this session's requests that
-        has not begun its action is stopped, under the bench's state lock (the lock robotstate.begin takes), so none
-        can begin while this runs: its request then expires (the process that asked has ended) and cannot be
-        approved. An action already begun (the target busy with that request) is left to finish. Then the lease is
-        given back. Takes no lock of the server's: the call in progress may hold it. Runs once."""
+        """When the server ends (its client went away, a signal). First the lease is given back: from then on the gate
+        makes no new request of it (rs.new_request checks the lease under the state lock) and begins no action of it
+        (rs.begin checks it again). Then, under the bench's state lock (the lock rs.begin takes, so none can begin
+        meanwhile), every gate process of a request of this lease that has not begun its action is stopped: the
+        requests this server recorded, and any the bench names with this lease's id, such as one a call in progress
+        had made but not returned yet. Its request then expires (the process that asked has ended) and cannot be
+        approved. An action already begun (the target busy with that request) is left to finish. Takes no lock of
+        the server's: the call in progress may hold it. Runs once; end_on_exit keeps a second signal from cutting it
+        short."""
         if self.ended:
             return
         self.ended = True
-        with contextlib.suppress(Exception):
-            stopped, left = self.end_requests()
-            self.audit({"tool": "end_session", "tier": None, "args": {}, "outcome": "ok",
-                        "detail": f"{why}: stopped the gate processes of {len(stopped)} request(s) {stopped}"
-                                  + (f"; left {left}, whose action had begun" if left else "")})
-        if self.token:
+        try:
+            if self.token:
+                with contextlib.suppress(Exception):
+                    rc, _, err = self.gate_run("lease", "release", timeout=self.timeouts["read"], lease=True)
+                    self.audit({"tool": "lease", "tier": tier_of(ACTS), "args": {"action": "release"},
+                                "outcome": "ok" if rc == 0 else "error",
+                                "detail": f"{why}: the lease given back" if rc == 0 else
+                                f"{why}: lease release exited with {rc}: {err}"})
+                    if rc == 0:
+                        self.token = None
             with contextlib.suppress(Exception):
-                rc, _, err = self.gate_run("lease", "release", timeout=self.timeouts["read"], lease=True)
-                self.audit({"tool": "lease", "tier": tier_of(ACTS), "args": {"action": "release"},
-                            "outcome": "ok" if rc == 0 else "error",
-                            "detail": f"{why}: the lease given back" if rc == 0 else
-                            f"{why}: lease release exited with {rc}: {err}"})
-                self.token = None
+                stopped, left = self.end_requests()
+                self.audit({"tool": "end_session", "tier": None, "args": {}, "outcome": "ok",
+                            "detail": f"{why}: stopped the gate processes of {len(stopped)} request(s) {stopped}"
+                                      + (f"; left {left}, whose action had begun" if left else "")})
+        finally:
+            self.end_done = True
 
     def end_requests(self):
         """(stopped, left): the request ids whose gate process was stopped, and those left because their action had
         begun."""
         bench = self.paths["bench_state"]
-        if not self.requests or not os.path.isdir(bench):
+        if not (self.requests or self.lease_id) or not os.path.isdir(bench):
             return [], []
         fd = os.open(bench / "target.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         try:
@@ -367,7 +376,12 @@ class RobotService:
                     time.sleep(0.05)
             target = read_json(bench / "target.json") or {}
             stopped, left = [], []
-            for rid in list(self.requests):
+            mine = set(self.requests)
+            if self.lease_id:
+                for f in sorted((bench / "requests").glob("*.json")):
+                    if (read_json(f) or {}).get("lease") == self.lease_id and REQUEST_ID.fullmatch(f.stem):
+                        mine.add(f.stem)
+            for rid in sorted(mine):
                 if target.get("state") == "busy" and target.get("request") == rid:
                     left.append(rid)
                     continue
@@ -412,7 +426,7 @@ class RobotService:
             rc, out, err = self.gate_run("lease", "acquire", self.holder, timeout=self.timeouts["read"])
             self.refused(rc, err, "lease")
             lease = json.loads(out)
-            self.token = lease["token"]
+            self.token, self.lease_id = lease["token"], lease.get("id")
             return {"holder": lease["holder"], "acquired": lease["acquired"]}
         if action == "release":
             rc, out, err = self.gate_run("lease", "release", timeout=self.timeouts["read"], lease=True)
@@ -484,6 +498,10 @@ def end_on_exit(service):
     atexit.register(service.end_session)
 
     def on_signal(signum, _frame):
+        for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):  # one end only: a second signal waits for it
+            signal.signal(sig, signal.SIG_IGN)
+        if service.ended and not service.end_done:
+            return  # the end runs in the frame this signal interrupted (atexit): let it finish, then the exit follows
         service.end_session(f"the server got signal {signal.Signals(signum).name}")
         os._exit(128 + signum)
     for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):

@@ -9,6 +9,7 @@ Every request here ends at the operator console (refused by the person, or by th
 is written and QEMU is never started; tests/test_dev_key.py runs the flash itself. Needs Python 3.11+, cryptography
 and, for the MCP-layer tests, the MCP SDK (skipped without it).
 """
+import contextlib
 import json
 import os
 import subprocess
@@ -452,6 +453,43 @@ class SessionEnd(Bench):
             send({"id": i, "method": "tools/call", "params": {"name": tool, "arguments": args}})
             self.assertFalse(answer(i)["result"].get("isError"), tool)
         return p
+
+    def test_a_request_the_server_did_not_record_is_ended_by_its_lease(self):
+        """The bypass review of #81: a signal during request_flash, after the gate made the request and before
+        --submit returned, left a request the server had not recorded. The bench names the lease in each request,
+        so the end finds it by the lease."""
+        s = self.service()
+        s.call("lease", action="acquire")
+        r = s.call("request_flash", sequence="2")
+        s.requests.clear()  # as if the call had not returned yet
+        pid = rs.request(r["request_id"])["pid"]
+        s.end_session("the test ends the session")
+        self.assertFalse(rs.alive(pid))
+        with self.assertRaisesRegex(rs.GateError, "the process that asked has ended"):
+            self.decide(r["request_id"], "approved")
+        self.assertIsNone(rs.lease())
+
+    def test_a_second_signal_or_a_signal_after_stdin_closed_does_not_cut_the_end_short(self):
+        """The bypass review of #81: SIGTERM then SIGINT 5 ms later, or stdin closed then SIGTERM, ended the server
+        before it had stopped the request, which a person could then approve and the gate carried out."""
+        import signal
+        for first, second in (("SIGTERM", "SIGINT"), ("stdin", "SIGTERM"), ("SIGHUP", "SIGTERM")):
+            for gap in (0.005, 0.02):
+                with self.subTest(first=first, second=second, gap=gap):
+                    p = self.mcp_server()
+                    req = rs.pending()[-1]
+                    if first == "stdin":
+                        p.stdin.close()
+                    else:
+                        p.send_signal(getattr(signal, first))
+                    time.sleep(gap)
+                    with contextlib.suppress(ProcessLookupError):
+                        p.send_signal(getattr(signal, second))
+                    p.wait(30)
+                    self.assertTrue(rs.requester_gone(req), (first, second, gap))
+                    with self.assertRaisesRegex(rs.GateError, "the process that asked has ended"):
+                        self.decide(req["id"], "approved")
+                    self.assertIsNone(rs.lease(), (first, second, gap))
 
     def test_the_server_ends_its_requests_when_its_client_goes_away_or_on_a_signal(self):
         import signal

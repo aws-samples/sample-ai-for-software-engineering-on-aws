@@ -205,9 +205,11 @@ class Sandbox:
         return env
 
     def argv(self, cmd, name, ro=(), rw=(), workdir=None, extra=()):
-        full = ["docker", "run", "--rm", "--init", "--name", name, "--label", self.label, "--network", "none",
-                "--read-only", "--tmpfs", "/tmp:rw,exec,size=1g", "--user", self.user, "--cap-drop", "ALL",
-                "--security-opt", "no-new-privileges", "--pids-limit", "1024", *self.limits, *extra]
+        # --pull never: an image not built on this host is an error, never one fetched from a registry by its name.
+        full = ["docker", "run", "--rm", "--init", "--pull", "never", "--name", name, "--label", self.label,
+                "--network", "none", "--read-only", "--tmpfs", "/tmp:rw,exec,size=1g", "--user", self.user,
+                "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "1024", *self.limits,
+                *extra]
         for k, v in self.env().items():
             full += ["-e", f"{k}={v}"]
         for mounts, flag in ((ro, ",readonly"), (rw, "")):
