@@ -23,7 +23,11 @@ first_sequence = 2
 
 [sandbox]
 runner = "docker"                 # every build, check and git call on the agents' content runs in a container
-image = "rb1-build"               # the image of reference-project/tools/Dockerfile
+image = "rb1-build"               # the image of reference-project/tools/Dockerfile: build, static, unit, size,
+                                  # trace and sbom run in it, and the configure, build and git calls
+# fidelity and twin run in the twin's image with the fidelity layer (twin/tools/Dockerfile, then
+# twin/fidelity/Dockerfile). Which check runs in which image is fixed in the server (CHECK_SANDBOX), not here.
+twin_image = "rb1-twin-fidelity"
 memory = "8g"                     # optional limits of each container
 cpus = 4
 # docker_host = "unix:///run/user/<uid of rb1build>/docker.sock"   # for rootless Docker

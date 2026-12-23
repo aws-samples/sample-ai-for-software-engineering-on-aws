@@ -49,7 +49,8 @@ commit = subprocess.run(["git", "-C", p, "rev-parse", "HEAD"], capture_output=Tr
 started = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 if mode == "stale":
     started = "2000-01-01T00:00:00Z"
-data = {{"check": name, "verdict": "PASS" if mode == "lie" else v, "commit": None if mode == "nocommit" else commit,
+data = {{"check": name, "verdict": "PASS" if mode == "lie" else v,
+        "commit": None if mode == "nocommit" else "f" * 40 if mode == "othercommit" else commit,
         "local": False, "started": started, "inputs": {{}}, "details": {{}}}}
 if name == "build":
     arts = r / "artifacts"
@@ -64,8 +65,14 @@ if name == "build":
         (arts / fname).write_bytes(blob)
         d = {{"path": str((arts / fname).resolve()), "sha256": hashlib.sha256(blob).hexdigest()}}
         found[key] = d
-        data["inputs"][key] = d
+        if not (mode == "unrecorded-elf" and key == "controller_elf"):
+            data["inputs"][key] = d
     (arts / "rb1_fw.spdx.json").write_text("{{}}")
+    if mode != "unnamed-sbom":
+        data["details"]["sbom"] = str((arts / "rb1_fw.spdx.json").resolve())
+    if mode == "big-work":
+        (r / "work" / "build").mkdir(parents=True, exist_ok=True)
+        (r / "work" / "build" / "big.bin").write_bytes(b"x" * 4096)
     tree = r / "work" / "build" / "tree"
     tree.mkdir(parents=True, exist_ok=True)
     (tree / "dependencies.yaml").write_text("images: {{}}\\n")
@@ -140,6 +147,12 @@ class Env(unittest.TestCase):
         self.sample = self.tmp / "sample"
         self.checks = self.sample / "checks"
         self.checks.mkdir(parents=True)
+        for rel in ("knowledge", "twin", "reference-project", "rehearsal/seed-checks"):
+            (self.sample / rel).mkdir(parents=True)
+        (self.sample / "rehearsal" / "seed-checks" / "candidates.py").write_text("# the answer keys\n")
+        (self.sample / "twin" / "params.yaml").write_text("mass: 1.0  # fact: RB1-MASS\n")
+        (self.sample / "twin" / "data").mkdir()
+        (self.sample / "twin" / "data" / "pushes.csv").write_text("# the recorded pushes\n")
         for c in core.CHECKS:
             (self.checks / f"{c}.sh").write_text(FAKE_CHECK.format(python=sys.executable, fake=self.fake))
             (self.checks / f"{c}.sh").chmod(0o755)
@@ -317,6 +330,44 @@ class Checks(Env):
             self.assertEqual(r["verdict"], "ERROR", mode)
             self.assertEqual(s.call("read_result", check="unit")["result"]["verdict"], "ERROR")
 
+    def test_a_result_for_another_commit_than_head_is_not_published(self):
+        """S6 of the review: the result's commit must be the HEAD the server cloned."""
+        s = self.service()
+        self.flag("mode-unit", "othercommit")
+        r = s.call("run_check", check="unit")
+        self.assertEqual(r["verdict"], "ERROR")
+        self.assertIn(f"the result judged {'f' * 40!r}, not HEAD {git(self.ws, 'rev-parse', 'HEAD')}", r["problem"])
+        self.assertEqual(s.call("read_result", check="unit")["result"]["verdict"], "ERROR")
+
+
+class Artifacts(Env):
+    """Nits of the review: an artifact is published only with a recorded SHA-256, and the build check's work folder
+    has a size limit."""
+
+    def test_an_artifact_the_check_recorded_no_digest_of_is_not_published(self):
+        s = self.service()
+        self.assertEqual(s.call("run_check", check="build")["verdict"], "PASS")
+        arts = self.st / "results" / "artifacts"
+        self.assertTrue((arts / "rb1_fw.elf").exists())
+        self.assertTrue((arts / "rb1_fw.spdx.json").exists())  # named by details.sbom
+        for mode, gone in (("unrecorded-elf", "rb1_fw.elf"), ("unnamed-sbom", "rb1_fw.spdx.json")):
+            self.flag("mode-build", mode)
+            self.assertEqual(s.call("run_check", check="build")["verdict"], "PASS", mode)
+            self.assertFalse((arts / gone).exists(), mode)
+            self.assertTrue((arts / "rb1_fw.bin").exists())
+            self.assertTrue((arts / "bootloader.bin").exists())  # the server's, with the server's digest
+
+    def test_a_work_folder_above_the_limit_makes_the_build_an_error(self):
+        self.flag("mode-build", "big-work")
+        old, core.WORK_LIMIT = core.WORK_LIMIT, 1024
+        try:
+            r = self.service().call("run_check", check="build")
+        finally:
+            core.WORK_LIMIT = old
+        self.assertEqual(r["verdict"], "ERROR")
+        self.assertIn("work folder holds more than", r["problem"])
+        self.assertFalse((self.st / "results" / "work" / "build").exists())
+
 
 class BootloaderHandOver(Env):
     def test_a_passing_build_publishes_the_bootloaders_five_files_for_the_sbom_check(self):
@@ -359,9 +410,9 @@ class BootloaderHandOver(Env):
         calls = []
         real = s.sandbox.run
 
-        def run(cmd, log, timeout, ro=(), rw=(), workdir=None, extra=()):
+        def run(cmd, log, timeout, ro=(), rw=(), **kw):
             calls.append({"cmd": [str(c) for c in cmd], "ro": list(ro), "rw": list(rw)})
-            return real(cmd, log, timeout, ro=ro, rw=rw, workdir=workdir, extra=extra)
+            return real(cmd, log, timeout, ro=ro, rw=rw, **kw)
         s.sandbox.run = run
         s.call("run_check", check="build")
         sbom = [c for c in calls if any("make-sbom.py" in a for a in c["cmd"])]
@@ -516,7 +567,7 @@ class Mounts(Env):
         self.assertIn("rb1-build", argv)
         calls = []
 
-        def run(cmd, log, timeout, ro=(), rw=(), workdir=None, extra=()):
+        def run(cmd, log, timeout, ro=(), rw=(), **kw):
             calls.append({"ro": list(ro), "rw": list(rw)})
             return {"outcome": "failed", "exit_status": 1}
         s.sandbox.run = run
@@ -524,6 +575,137 @@ class Mounts(Env):
         self.assertEqual(calls[-1], {"ro": [self.ws], "rw": [self.st / "builds" / "controller"]})
         mounted = [str(p) for c in calls for p in c["ro"] + c["rw"]]
         self.assertFalse(any(str(self.key.parent) in m for m in mounted))
+
+    def record_checks(self, s):
+        """Each check's image and read-only mounts, from the docker arguments its call would run."""
+        seen, real = {}, s.sandbox.run
+
+        def run(cmd, log, timeout, **kw):
+            if pathlib.Path(str(cmd[0])).parent == self.checks:
+                argv = core.Sandbox({"runner": "docker"}, "/usr/bin", "l").argv(
+                    ["true"], "n", ro=kw.get("ro", ()), rw=kw.get("rw", ()), image=kw.get("image"))
+                seen[pathlib.Path(str(cmd[0])).stem] = {
+                    "image": argv[argv.index("sh") - 1], "ro": [str(p) for p in kw.get("ro", ())],
+                    "binds": [a for a in argv if a.startswith("type=bind")]}
+            return real(cmd, log, timeout, **kw)
+        s.sandbox.run = run
+        return seen
+
+    def test_each_check_runs_in_its_image_and_all_eight_publish_to_one_folder(self):
+        """M1 of Qiang's review of #81: the twin checks in the twin's image with the fidelity layer, the six others
+        in rb1-build, from a fixed table; all eight results in the one folder sign (and the flash gate) reads, so a
+        set of eight PASS signs."""
+        text = self.config.read_text().replace('[sandbox]\nrunner = "none"\n',
+                                               '[sandbox]\nrunner = "none"\ntwin_image = "rb1-twin-x"\n')
+        self.config.write_text(text)
+        s = self.service()
+        seen = self.record_checks(s)
+        for c in core.CHECKS:
+            self.assertEqual(s.call("run_check", check=c)["verdict"], "PASS", c)
+        self.assertEqual({c: v["image"] for c, v in seen.items()},
+                         {**{c: "rb1-build" for c in core.CHECKS[:6]}, "fidelity": "rb1-twin-x", "twin": "rb1-twin-x"})
+        for c in core.CHECKS:
+            published = json.loads((self.st / "results" / f"{c}.json").read_text())
+            self.assertEqual((published["check"], published["verdict"]), (c, "PASS"))
+        self.assertEqual(s.call("sign")["sequence"], 2)
+        self.flag("verdict-twin", "BLOCKED")
+        s.call("run_check", check="twin")
+        with self.assertRaisesRegex(Refused, "checks/twin.sh is BLOCKED, not PASS"):
+            s.call("sign")
+        # The default twin image, and the table is the server's: the configuration cannot move a check.
+        self.assertEqual(core.Sandbox({}, "/usr/bin", "l").images["twin_image"], "rb1-twin-fidelity")
+        self.assertEqual({c: core.CHECK_SANDBOX[c][0] for c in ("fidelity", "twin")},
+                         {"fidelity": "twin_image", "twin": "twin_image"})
+
+    def test_a_check_mounts_only_its_folders_of_the_sample_never_rehearsal(self):
+        """M3 of Qiang's review of #81: checks/ and knowledge/, read-only; of twin/, the six build checks get only
+        twin/params.yaml (point 3 of Quick's review of a948f2e: the recorded pushes are the fidelity check's), the twin
+        checks all of twin/ and reference-project/; not the sample's root, so not rehearsal/ and not bench/."""
+        s = self.service()
+        seen = self.record_checks(s)
+        for c in core.CHECKS[:6] + ("twin",):
+            s.call("run_check", check=c)
+        for c in core.CHECKS[:6]:
+            self.assertEqual(seen[c]["ro"], [str(self.sample / r) for r in ("checks", "knowledge", "twin/params.yaml")],
+                             c)
+        self.assertEqual(seen["twin"]["ro"], [str(self.sample / r) for r in
+                                              ("checks", "knowledge", "twin", "reference-project")])
+        for v in seen.values():
+            self.assertNotIn(str(self.sample), v["ro"])
+            self.assertFalse(any("rehearsal" in m or m.endswith("/bench") for m in v["ro"]), v["ro"])
+            self.assertTrue(all(b.endswith(",readonly") for b in v["binds"] if "/sample/" in b), v["binds"])
+        (self.sample / "twin" / "params.yaml").unlink()  # mounted only when the sample has it, as twin/
+        s = self.service()
+        seen = self.record_checks(s)
+        s.call("run_check", check="unit")
+        self.assertEqual(seen["unit"]["ro"], [str(self.sample / r) for r in ("checks", "knowledge")])
+        shutil.rmtree(self.sample / "knowledge")
+        with self.assertRaisesRegex(ConfigError, "has no knowledge/"):
+            self.service()
+
+    def test_read_only_mounts_are_readonly_and_the_run_folder_is_not(self):
+        """S6 of the review: `,readonly` on every read-only mount."""
+        argv = core.Sandbox({"runner": "docker"}, "/usr/bin", "l").argv(["true"], "n", ro=[self.checks],
+                                                                         rw=[self.tmp])
+        self.assertEqual([a for a in argv if a.startswith("type=bind")],
+                         [f"type=bind,source={self.checks},target={self.checks},readonly",
+                          f"type=bind,source={self.tmp},target={self.tmp}"])
+
+    def test_the_sandbox_user_is_never_root(self):
+        """S6 of the review: the containers never run as root."""
+        for user in ("0", "0:0", "root", "root:root"):
+            with self.assertRaisesRegex(ConfigError, "must not be root", msg=user):
+                core.Sandbox({"runner": "docker", "user": user}, "/usr/bin", "l")
+        argv = core.Sandbox({"runner": "docker"}, "/usr/bin", "l").argv(["true"], "n")
+        self.assertEqual(argv[argv.index("--user") + 1], f"{os.getuid()}:{os.getgid()}")
+        self.assertNotEqual(os.getuid(), 0, "run these tests as a user other than root")
+
+    def test_a_mounted_folder_swapped_after_start_refuses_every_call(self):
+        """S6 of the review: check_mounts compares each mounted folder's identity with the one checked at start."""
+        s = self.service()
+        for rel in ("knowledge", "checks", "twin/params.yaml"):
+            with self.subTest(rel):
+                moved = self.tmp / f"moved-{rel.replace('/', '-')}"
+                (self.sample / rel).rename(moved)
+                (shutil.copytree if moved.is_dir() else shutil.copy2)(moved, self.sample / rel)
+                with self.assertRaisesRegex(Refused, "changed since the server started"):
+                    s.call("run_check", check="unit")
+                (shutil.rmtree if moved.is_dir() else os.unlink)(self.sample / rel)
+                moved.rename(self.sample / rel)
+        (self.sample / "twin" / "params.yaml").rename(self.tmp / "params.yaml")  # a link to the same file
+        (self.sample / "twin" / "params.yaml").symlink_to(self.tmp / "params.yaml")
+        with self.assertRaisesRegex(Refused, "changed since the server started"):
+            s.call("run_check", check="unit")
+        (self.sample / "twin" / "params.yaml").unlink()
+        (self.tmp / "params.yaml").rename(self.sample / "twin" / "params.yaml")
+        self.assertEqual(s.call("run_check", check="unit")["verdict"], "PASS")
+
+    @unittest.skipUnless(shutil.which("docker"), "needs Docker")
+    def test_in_the_container_a_check_cannot_read_rehearsal(self):
+        """M3, as Qiang measured it: with the server's own Sandbox.run and a check's mounts, a program in the
+        container lists rehearsal/seed-checks/. Now it cannot; it can read checks/. Of twin/, a build check reads
+        params.yaml and not data/ (point 3 of Quick's review of a948f2e)."""
+        image = os.environ.get("RB1_BUILD_IMAGE", "rb1-build")
+        # `docker run`, not `docker image inspect`: Docker 29's inspect did not find images by name here that run does.
+        if subprocess.run(["docker", "run", "--rm", "--pull", "never", image, "true"], capture_output=True,
+                          timeout=120).returncode:
+            self.skipTest(f"needs the {image} image")
+        self.config = self.write_config(runner="docker")
+        s = self.service()
+        log = self.tmp / "probe.log"
+        probe = ("import os, sys\nfor p in sys.argv[1:]:\n    try:\n        print(p, sorted(os.listdir(p)) "
+                 "if os.path.isdir(p) else open(p).read().strip())\n"
+                 "    except OSError as e:\n        print(p, 'ERROR', type(e).__name__)\n")
+        twin = self.sample / "twin"
+        paths = [self.sample / "rehearsal" / "seed-checks", self.sample / "rehearsal", self.sample / "bench",
+                 self.checks, twin / "data", twin / "data" / "pushes.csv", twin / "params.yaml", twin]
+        r = s.sandbox.run(["python3", "-c", probe, *paths], log, 120, ro=s.check_mounts_of("unit"),
+                          image=s.sandbox.images["image"])
+        lines = log.read_text().splitlines()[-len(paths):]  # after the command line the log starts with
+        self.assertEqual(r["outcome"], "ok", lines)
+        self.assertEqual([ln.split(" ", 1)[1].startswith("ERROR") for ln in lines],
+                         [True, True, True, False, True, True, False, False], lines)
+        self.assertEqual(lines[-1], f"{twin} ['params.yaml']", lines)
 
     def test_running_without_a_sandbox_needs_the_test_switch(self):
         os.environ.pop("RB1_BUILDSERVER_UNSANDBOXED_FOR_TESTS")

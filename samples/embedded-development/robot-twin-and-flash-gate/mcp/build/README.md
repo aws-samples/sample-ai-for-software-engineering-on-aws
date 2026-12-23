@@ -37,15 +37,37 @@ host paths:
 | `workspace_status` | the work tree | none |
 | `configure`, `build` | the work tree | `builds/<profile>` of the state |
 | `run_check`, taking HEAD | the work tree, then the bundle | a scratch folder for `git bundle` of HEAD, then `run/` for the clone |
-| `run_check` | the sample (`checks/` and its parent) | `run/`: the clean clone and a copy of the published results |
+| `run_check` | the sample's `checks/` and `knowledge/`, and of `twin/` the file `twin/params.yaml` alone; for `fidelity` and `twin` all of `twin/` and `reference-project/` (never the sample's root, `rehearsal/` or `bench/`) | `run/`: the clean clone and a copy of the published results |
 | the bootloader's SBOM, after a passing `build` | `run/` | `sbom-out/`, its output only |
 
 The signing key, `signed/`, `sequence.json`, the logs and `audit.jsonl` are never mounted.
 
+**Which image and which folders a check gets** is a fixed table in the server (`CHECK_SANDBOX`), not a setting: `build`,
+`static`, `unit`, `size`, `trace` and `sbom` run in `sandbox.image` (`rb1-build`); `fidelity` and `twin` in
+`sandbox.twin_image`, the twin's image with the fidelity layer (`rb1-twin-fidelity`: `twin/tools/Dockerfile`, then
+`twin/fidelity/Dockerfile`, #74 and #89). All eight publish to the one `results/` folder that `sign` and the flash
+gate read; the `twin` server's runs never write there. `docker run --pull never`: an image that is not built on the
+host is an error, never one fetched by its name. `checks/` and `knowledge/` must be in the sample; `twin/params.yaml`,
+`twin/` and `reference-project/` are mounted when it has them at the server's start, and each call is refused when one
+was replaced since (a link to the same file included).
+
+**The agents' user must not be able to read `rehearsal/`.** It holds the answer keys (the reference model, the
+generators, the candidate firmwares). The checks run the agents' code and the log tail comes back in `run_check` and
+`read_result`, so a check never mounts it; and on the host, the sample the server reads is the server's, with
+`rehearsal/` not readable by the agents' user (mode 700 for `rb1build`, or not on the agents' host at all).
+
+**The six build checks do not get `twin/data/` either.** It holds the recorded pushes, which only the fidelity check
+judges the twin on (the `twin` server never gives them to a push test); a build check runs the project's code, so it
+mounts only the one file of `twin/` the build checks read, `twin/params.yaml` (`checks/lib/check_trace.py`), as a
+read-only bind mount of that file.
+
 What a build check publishes: its result, log and diff; the files of `artifacts/` that the later checks and the signing
-step read, each only with the SHA-256 the check recorded for it; and its work folder `work/build/` (the committed tree,
-the controller's link map and compile database), copied without links or FIFOs, because `checks/sbom.sh` reads them
-from the same results. As in the in-vehicle server, a project can fool the check that builds it: the project's code
+step read, each only with the SHA-256 recorded for it (by the check in its `inputs`; for the bootloader's five files, by
+the server when it put them there), and no file without one, except the controller's SBOM `rb1_fw.spdx.json`, which
+`checks/build.sh` names in `details.sbom` but records no SHA-256 of; and its work folder `work/build/` (the committed
+tree, the controller's link map and compile database), copied without links or FIFOs, because `checks/sbom.sh` reads
+them from the same results. A work folder of more than 256 MiB of regular files turns the build result into an
+`ERROR`. As in the in-vehicle server, a project can fool the check that builds it: the project's code
 ran in that container and could change its work folder, so a verdict is what the check saw, and the person at the
 gate still reviews the change. Git runs on the agents' work
 tree only inside a container; the server reads only the bundle's header. At start the server refuses its configuration,
@@ -104,7 +126,10 @@ Each has a test in [`tests/test_guardrails.py`](tests/test_guardrails.py).
 | Closed arguments | Profiles, targets, checks and log kinds from fixed lists; an unknown tool, an extra or missing argument or a value that is not a string is refused and audited, also before the SDK would reject it | `ClosedArguments`, `DenyByDefault.test_unknown_tools_extra_and_missing_arguments_are_refused_and_audited`, `McpLayer.test_a_sign_call_with_a_key_is_refused_before_the_sdk_and_audited` |
 | The server's paths are not the agents' | State, checks and bootloader outside the work tree; relative paths refused | `ServerPaths.test_server_paths_inside_the_work_tree_are_rejected`, `test_a_relative_key_or_path_is_rejected` |
 | Only the committed HEAD, fixed check arguments | `--project` and `--results` only, never `--local`, on a clone | `Checks.test_fixed_arguments_on_a_clean_clone_and_never_local` |
-| Results that are this run's | A result that disagrees with the exit status or is older than the call becomes `ERROR` | `Checks.test_a_result_that_disagrees_or_is_old_is_not_published` |
+| Results that are this run's | A result that disagrees with the exit status, is older than the call or judged another commit than the cloned HEAD becomes `ERROR` | `Checks.test_a_result_that_disagrees_or_is_old_is_not_published`, `test_a_result_for_another_commit_than_head_is_not_published` |
+| Each check's image and folders | A fixed table: the twin checks in the twin's image, the others in `rb1-build`; `checks/` and `knowledge/` read-only, with `twin/params.yaml` alone for the build checks and all of `twin/` and `reference-project/` for the twin checks, never `rehearsal/`; all eight in one results folder, which signs | `Mounts.test_each_check_runs_in_its_image_and_all_eight_publish_to_one_folder`, `test_a_check_mounts_only_its_folders_of_the_sample_never_rehearsal`, `test_in_the_container_a_check_cannot_read_rehearsal` (Docker, `rb1-build`) |
+| Mounts as checked | Read-only mounts carry `,readonly`; a mounted folder swapped after start refuses the call; the container user is never root | `Mounts.test_read_only_mounts_are_readonly_and_the_run_folder_is_not`, `test_a_mounted_folder_swapped_after_start_refuses_every_call`, `test_the_sandbox_user_is_never_root` |
+| Artifacts with a recorded digest | No artifact without its SHA-256 (the SBOM `details.sbom` names excepted); a work folder above 256 MiB is an `ERROR` | `Artifacts` |
 | The bootloader's files are its record's | Copied only with the recorded SHA-256; a mismatch is an `ERROR`; nothing on a failing build; the generator cannot write them | `BootloaderHandOver` (all four) |
 | Signs only what every check passed | All eight `PASS`, one committed commit, the recorded image | `Signing.test_signs_only_when_every_check_passed` (FAIL, BLOCKED and ERROR of each check), `test_a_missing_check_a_local_result_or_two_commits_refuse`, `test_an_image_that_is_not_the_one_the_build_check_recorded_refuses` |
 | imgtool's arguments and #76's manifest | The header, padding, slot size and version of the robot notes; a manifest the gate's `manifest.load` verifies | `Signing.test_the_image_and_manifest_as_the_gate_reads_them` |
@@ -174,7 +199,10 @@ python3 tests/test_guardrails.py      # from this folder, with the server's virt
 
 The tests run the server logic without a container (`sandbox.runner = "none"`), with stand-in checks and tools, the
 real imgtool and `bench/lib/manifest.py`, and a key made for the test; what each call mounts is checked on the docker
-arguments. They need git and imgtool 2.5.0 (installed with the server); the MCP-layer tests need the MCP SDK.
+arguments. They need git and imgtool 2.5.0 (installed with the server); the MCP-layer tests need the MCP SDK. The
+server checks who can write its paths: a group-writable folder anywhere in a path's chain is refused when its group has
+other members, such as `staff`, the primary group of every local user on a Mac; with the default umask 022 no folder is
+group-writable.
 
 ## Last run
 

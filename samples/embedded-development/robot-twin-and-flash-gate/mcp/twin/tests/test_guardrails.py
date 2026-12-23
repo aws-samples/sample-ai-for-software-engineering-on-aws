@@ -6,7 +6,7 @@
     python3 tests/test_guardrails.py
 
 Most run the server logic without a container (`sandbox.runner = "none"`, allowed only for these tests), on a sample
-with a stand-in push.py and fidelity check; what each call mounts is checked on the docker arguments. `InTheContainer`
+with a stand-in push.py; what each call mounts is checked on the docker arguments. `InTheContainer`
 runs the real twin (`twin/harness/push.py`, MuJoCo) in its container `rb1-twin` on the real sample and probes what a
 run can see; it needs Docker with that image and RB1_CANDIDATES (rehearsal/seed-checks/make-candidates.sh's output),
 and is skipped without them. The MCP-layer test needs the MCP SDK.
@@ -53,22 +53,6 @@ rows = [{{"test": "PT-01", "direction": "front", "impulse_n_s": 0.1, "seed": s, 
 (out / "elsewhere.txt").write_text("not a trace")
 sys.exit({{"PASS": 0, "FAIL": 1}}[v])
 """
-FAKE_FIDELITY = """#!{python}
-import datetime, json, pathlib, sys
-fake = pathlib.Path("{fake}")
-(fake / "argv-fidelity").write_text("\\n".join(sys.argv[1:]))
-a = dict(zip(sys.argv[1::2], sys.argv[2::2]))
-started = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-if (fake / "stale").exists():
-    started = "2000-01-01T00:00:00Z"
-r = pathlib.Path(a["--results"])
-(r / "fidelity.json").write_text(json.dumps({{"check": "fidelity", "verdict": "BLOCKED", "commit": None,
-                                              "started": started, "details": {{"twin_version": "rb1-twin-fake"}}}}))
-(r / "fidelity.log").write_text("fidelity: BLOCKED\\n")
-sys.exit(3)
-"""
-
-
 def sha(blob):
     return hashlib.sha256(blob).hexdigest()
 
@@ -80,13 +64,10 @@ class Env(unittest.TestCase):
         self.fake = self.tmp / "fake"
         self.fake.mkdir()
         self.sample = self.tmp / "sample"
-        for rel in (*core.PUSH_MOUNTS, *core.FIDELITY_MOUNTS, "twin/data/recorded-pushes", "rehearsal/reference-model"):
+        for rel in (*core.PUSH_MOUNTS, "checks", "twin/data/recorded-pushes", "rehearsal/reference-model"):
             (self.sample / rel).mkdir(parents=True, exist_ok=True)
         (self.sample / "twin" / "harness" / "push.py").write_text(FAKE_PUSH.format(python=sys.executable,
                                                                                   fake=self.fake))
-        (self.sample / "checks" / "fidelity.sh").write_text(FAKE_FIDELITY.format(python=sys.executable,
-                                                                                fake=self.fake))
-        (self.sample / "checks" / "fidelity.sh").chmod(0o755)
         self.results = self.tmp / "build" / "results"
         (self.results / "artifacts").mkdir(parents=True)
         self.lib = b"\x7fELF a twin library"
@@ -111,7 +92,7 @@ class Env(unittest.TestCase):
                 f'[twin]\nrated_n_s = {rated}\n[sandbox]\nrunner = "{runner}"\n'
                 '[roles.developer]\nclasses = ["read-only", "controlled-write"]\n'
                 '[roles.reviewer]\nclasses = ["read-only"]\n'
-                f'[timeouts]\npush = 600\nfidelity = 120\n[tools]\npython = "{sys.executable}"\n')
+                f'[timeouts]\npush = 600\n[tools]\npython = "{sys.executable}"\n')
         cfg = self.tmp / "config.toml"
         cfg.write_text(text + extra)
         return cfg
@@ -137,8 +118,7 @@ class Env(unittest.TestCase):
 class NoTestFileSeedOrPath(Env):
     def test_no_tool_takes_a_test_file_a_seed_list_an_impulse_or_a_path(self):
         self.assertEqual({k: v[1] for k, v in core.TOOLS.items()},
-                         {"run_push_tests": (), "read_push_results": (), "read_trace": ("point", "seed"),
-                          "run_fidelity": (), "read_fidelity": ()})
+                         {"run_push_tests": (), "read_push_results": (), "read_trace": ("point", "seed")})
         s = self.service()
         for args in ({"tests": "/tmp/easy.yaml"}, {"seeds": "1"}, {"rated": "0.01"}, {"lib": "/x"},
                      {"points": "PT-01"}):
@@ -203,18 +183,6 @@ class WhatARunCanSee(Env):
             self.assertFalse(m.startswith(str(self.sample / "rehearsal")), m)
         self.assertEqual(calls[0]["rw"], [str(self.st / "run" / "out")])
 
-    def test_only_the_fidelity_check_mounts_the_recorded_pushes_and_never_rehearsal(self):
-        s = self.service()
-        calls = self.recording(s)
-        r = s.call("run_fidelity")
-        self.assertEqual(r["verdict"], "BLOCKED")
-        mounted = calls[0]["ro"]
-        self.assertIn(str(self.sample / "twin"), mounted)  # twin/data/recorded-pushes with it
-        self.assertFalse(any(m.startswith(str(self.sample / "rehearsal")) for m in mounted))
-        self.assertNotIn(str(self.sample), mounted)
-        argv = (self.fake / "argv-fidelity").read_text().splitlines()
-        self.assertEqual(argv[0::2], ["--results", "--run"])
-
     def test_the_docker_arguments_carry_only_those_mounts(self):
         s = self.service()
         argv = core.Sandbox({"runner": "docker"}, "/usr/bin", "label").argv(
@@ -223,7 +191,7 @@ class WhatARunCanSee(Env):
         self.assertEqual(len(binds), len(core.PUSH_MOUNTS))
         self.assertTrue(all(b.endswith(",readonly") for b in binds))
         self.assertFalse(any("rehearsal" in b or "twin/data" in b for b in binds))
-        for opt in (["--network", "none"], ["--read-only"], ["--cap-drop", "ALL"]):
+        for opt in (["--network", "none"], ["--read-only"], ["--cap-drop", "ALL"], ["--pull", "never"]):
             self.assertTrue(any(argv[i:i + len(opt)] == opt for i in range(len(argv))), opt)
         self.assertIn("rb1-twin", argv)
 
@@ -237,29 +205,53 @@ class WhatARunCanSee(Env):
                 s.call("read_trace", point=point, seed=seed)
         self.assertFalse((self.st / "results" / "push" / "elsewhere.txt").exists())
 
-
-class Fidelity(Env):
-    def test_without_the_checks_of_build_plan_item_5_the_call_is_refused(self):
-        shutil.rmtree(self.sample / "checks")
+    def test_a_point_the_run_named_is_still_read_by_the_trace_pattern_only(self):
+        """S6 of the review: results.jsonl is written in the container, where the agents' library runs, so a point it
+        names is checked against the trace file-name pattern too."""
         s = self.service()
-        with self.assertRaisesRegex(Refused, "checks/fidelity.sh"):
-            s.call("run_fidelity")
+        s.call("run_push_tests")
+        push = self.st / "results" / "push"
+        (push / "results.jsonl").write_text(json.dumps({"test": "../../audit", "seed": 1}) + "\n")
+        (self.st / "audit-seed01.csv").write_text("the server's own file\n")
+        with self.assertRaisesRegex(Refused, "no trace of that test point and seed"):
+            s.call("read_trace", point="../../audit", seed="1")
 
-    def test_a_result_that_is_not_this_runs_is_not_published(self):
-        (self.fake / "stale").write_text("")
-        r = self.service().call("run_fidelity")
-        self.assertEqual(r["verdict"], "ERROR")
-        self.assertIsNone(self.service().call("read_fidelity")["result"])
+    def test_a_malformed_trace_fields_file_is_a_refusal(self):
+        """Nit of the review: a trace-fields.json that is not JSON is refused, not an error."""
+        s = self.service()
+        s.call("run_push_tests")
+        (self.st / "results" / "push" / "trace-fields.json").write_text("{not json")
+        with self.assertRaisesRegex(Refused, "trace-fields.json is not JSON"):
+            s.call("read_trace", point="PT-01", seed="1")
+        self.assertEqual(self.audit()[-1]["outcome"], "refused")
+
+
+class NothingTheGateAccepts(Env):
+    """M2 of Qiang's review of #81: the twin server writes nothing the flash gate would take as check results."""
+
+    def test_the_gate_refuses_every_folder_the_server_writes(self):
+        sys.path.insert(0, str(SAMPLE / "bench" / "lib"))
+        import gate
+        self.assertEqual(sorted(core.TOOLS), ["read_push_results", "read_trace", "run_push_tests"])
+        r = self.service().call("run_push_tests")
+        self.assertEqual(r["verdict"], "PASS")
+        folders = [pathlib.Path(d) for d, _, _ in os.walk(self.st)]
+        self.assertIn(self.st / "results" / "push", folders)
+        for d in folders:
+            problems, _ = gate.check_results(d, sha(self.lib), r["twin_version"])
+            self.assertTrue(problems, d)
+            self.assertIn("no result of checks/build.sh", problems, d)
+        names = {f for _, _, files in os.walk(self.st) for f in files}
+        self.assertFalse(names & {f"{c}.json" for c in gate.CHECKS}, names)
 
 
 class DenyByDefault(Env):
     def test_a_read_only_role_cannot_run_the_twin(self):
         s = self.service("reviewer")
-        for tool in ("run_push_tests", "run_fidelity"):
-            with self.assertRaisesRegex(Refused, "not granted"):
-                s.call(tool)
+        with self.assertRaisesRegex(Refused, "not granted"):
+            s.call("run_push_tests")
         s.call("read_push_results")
-        self.assertEqual([e["outcome"] for e in self.audit()], ["refused", "refused", "started", "ok"])
+        self.assertEqual([e["outcome"] for e in self.audit()], ["refused", "started", "ok"])
 
     def test_the_audit_names_the_twin_version_and_the_library(self):
         self.service().call("run_push_tests")
@@ -270,7 +262,9 @@ class DenyByDefault(Env):
 
 def docker_image(name):
     try:
-        return subprocess.run(["docker", "image", "inspect", name], capture_output=True, timeout=30).returncode == 0
+        # `docker run`, not `docker image inspect`: Docker 29's inspect did not find images by name that run does.
+        return subprocess.run(["docker", "run", "--rm", "--pull", "never", name, "true"], capture_output=True,
+                              timeout=120).returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
 
@@ -327,7 +321,7 @@ class McpLayer(Env):
                 return {t.name: t.input_schema.get("properties", {}) for t in (await c.list_tools()).tools}
         tools = asyncio.run(go())
         self.assertEqual(sorted(tools), sorted(core.TOOLS))
-        self.assertEqual((tools["run_push_tests"], tools["run_fidelity"]), ({}, {}))
+        self.assertEqual(tools["run_push_tests"], {})
 
 
 if __name__ == "__main__":

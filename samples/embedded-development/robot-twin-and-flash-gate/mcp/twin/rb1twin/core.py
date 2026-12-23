@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT-0
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
-"""The `twin` service: the frozen push tests and the fidelity check in the twin (build plan item 3, `twin/`), on the
-build that `checks/build.sh` recorded, with the guardrails of the scenario page (section 4). This module has no MCP
+"""The `twin` service: the frozen push tests in the twin (build plan item 3, `twin/`), on the build that
+`checks/build.sh` recorded, with the guardrails of the scenario page (section 4). This module has no MCP
 dependency; `server.py` exposes it over MCP and the tests call it directly.
 
 The twin runs the host build of the firmware (`librb1_fil.so`) in the loop, in its own process: that library is the
@@ -10,9 +10,11 @@ written again here) with the twin's image (`twin/tools/Dockerfile`), and only th
 
 - the push tests: the model, the harness, the knowledge (facts and the frozen push tests) and the reference project's
   tools (make-calibration.py), read-only. Not `twin/data/` (the recorded pushes) and never `rehearsal/` (the reference
-  model that generates them, the generators and the answer keys);
-- the fidelity check: also `checks/` and the whole of `twin/`, read-only, so the recorded pushes are read only through
-  it; still never `rehearsal/`.
+  model that generates them, the generators and the answer keys).
+
+The server is for exploration: it never writes a result the flash gate would read. The checks the gate reads, the
+fidelity check and the frozen push tests among them, are the `build` server's (`run_check fidelity`, `run_check twin`),
+published in its results folder (Qiang's review of #81, M2).
 
 Guardrails, enforced here whatever the agent session allows:
 - deny by default: a call runs only when the server's role grants the tool's permission class;
@@ -49,16 +51,11 @@ TOOLS = {
     "run_push_tests": (CONTROLLED_WRITE, ()),
     "read_push_results": (READ_ONLY, ()),
     "read_trace": (READ_ONLY, ("point", "seed")),
-    "run_fidelity": (CONTROLLED_WRITE, ()),
-    "read_fidelity": (READ_ONLY, ()),
 }
 OPTIONAL = set()
-CHECKS = ("fidelity",)  # Sandbox.check_args may name it
 # What the push tests read, relative to the sample (twin/harness/push.py version_files and its imports); twin/data is
 # not among them.
 PUSH_MOUNTS = ("twin/model", "twin/harness", "knowledge", "reference-project/tools")
-# What the fidelity check reads besides: the checks and the whole twin, the recorded pushes included.
-FIDELITY_MOUNTS = ("checks", "knowledge", "twin", "reference-project")
 NEVER = ("rehearsal",)  # the reference model, the generators and the answer keys
 TRACE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*-seed[0-9]{2}\.csv")
 VERDICTS = {0: "PASS", 1: "FAIL", 2: "USAGE", 3: "BLOCKED"}
@@ -184,11 +181,6 @@ class Sandbox:
         self.user = str(cfg.get("user", f"{os.getuid()}:{os.getgid()}"))
         if self.user.split(":")[0] in ("0", "root"):
             raise ConfigError("sandbox.user must not be root")
-        # Extra docker options per check, e.g. unit = ["--security-opt", "seccomp=unconfined"] for TSan's setarch -R.
-        self.check_args = {str(k): [str(a) for a in v] for k, v in cfg.get("check_args", {}).items()}
-        unknown = sorted(set(self.check_args) - set(CHECKS))
-        if unknown:
-            raise ConfigError(f"sandbox.check_args: unknown checks {unknown}")
         self.limits = [f"--{k}={cfg[k]}" for k in ("memory", "cpus") if k in cfg]
         self.docker_host = cfg.get("docker_host")  # e.g. rootless Docker's socket, which sudo's clean environment loses
         self.env_path = env_path
@@ -213,9 +205,11 @@ class Sandbox:
         return env
 
     def argv(self, cmd, name, ro=(), rw=(), workdir=None, extra=()):
-        full = ["docker", "run", "--rm", "--init", "--name", name, "--label", self.label, "--network", "none",
-                "--read-only", "--tmpfs", "/tmp:rw,exec,size=1g", "--user", self.user, "--cap-drop", "ALL",
-                "--security-opt", "no-new-privileges", "--pids-limit", "1024", *self.limits, *extra]
+        # --pull never: an image not built on this host is an error, never one fetched from a registry by its name.
+        full = ["docker", "run", "--rm", "--init", "--pull", "never", "--name", name, "--label", self.label,
+                "--network", "none", "--read-only", "--tmpfs", "/tmp:rw,exec,size=1g", "--user", self.user,
+                "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "1024", *self.limits,
+                *extra]
         for k, v in self.env().items():
             full += ["-e", f"{k}={v}"]
         for mounts, flag in ((ro, ",readonly"), (rw, "")):
@@ -305,10 +299,6 @@ class TwinService:
         self.rated = twin.get("rated_n_s")
         if not isinstance(self.rated, (int, float)) or isinstance(self.rated, bool) or self.rated <= 0:
             raise ConfigError("twin.rated_n_s (the rated push impulse the push tests are fractions of) is not set")
-        fidelity = twin.get("fidelity", "checks/fidelity.sh")
-        self.fidelity = (self.sample / fidelity).resolve()
-        if not inside(self.fidelity, self.sample / "checks") or self.fidelity == (self.sample / "checks").resolve():
-            raise ConfigError("twin.fidelity must be a script under the sample's checks/")
         self.state.mkdir(parents=True, exist_ok=True)
         for name, path in (("sample", self.sample), ("state", self.state), ("config", config_path)):
             check_trusted(path, name)
@@ -324,7 +314,7 @@ class TwinService:
         if unknown:
             raise ConfigError(f"role {role}: unknown permission classes {unknown}")
         self.granted = set(granted)
-        self.timeouts = {"push": 1800, "fidelity": 1800, **cfg.get("timeouts", {})}
+        self.timeouts = {"push": 1800, **cfg.get("timeouts", {})}
         env_path = cfg.get("environment", {}).get("path", "/opt/rb1-twin/venv/bin:/usr/local/bin:/usr/bin:/bin")
         label = hashlib.sha256(str(self.state).encode()).hexdigest()[:16]
         self.sandbox = Sandbox({"image": "rb1-twin", **cfg.get("sandbox", {})}, env_path, label)
@@ -521,48 +511,9 @@ class TwinService:
             raise Refused("no trace of that test point and seed in the last push test run")
         blob = read_nofollow(self.state / "results" / "push" / name, limit=512 * 1024)
         fields = read_nofollow(self.state / "results" / "push" / "trace-fields.json")
+        try:
+            fields = json.loads(fields) if fields else None
+        except ValueError:
+            raise Refused("the last push test run's trace-fields.json is not JSON") from None
         return {"point": point, "seed": int(seed), "trace_csv": blob.decode(errors="replace") if blob else None,
-                "fields": json.loads(fields) if fields else None}
-
-    def _run_fidelity(self):
-        missing = [r for r in FIDELITY_MOUNTS if not real_dir(self.sample / r)]
-        if missing or not os.path.isfile(self.fidelity):
-            raise Refused(f"the sample has no {self.fidelity.relative_to(self.sample)} or no {', '.join(missing)}/ "
-                          "(the checks are build plan item 5)")
-        run = self.state / "run"
-        clear(run)
-        run.mkdir()
-        commit, name, digest = self.stage(run)
-        results = run / "results"
-        results.mkdir()
-        log = self.state / "logs" / "fidelity.out"
-        call_start = now()
-        cmd = [self.fidelity, "--results", results, "--run", run]
-        r = self.sandbox.run(cmd, log, self.timeouts["fidelity"], ro=[*self.mounts(FIDELITY_MOUNTS), run / "build-host",
-                                                                      run / "candidate.json"], rw=[results],
-                             workdir=results, extra=self.sandbox.check_args.get("fidelity", ()))
-        verdict = VERDICTS.get(r["exit_status"], "ERROR") if r["outcome"] != "timeout" else "ERROR"
-        try:
-            data = json.loads(read_nofollow(results / "fidelity.json") or b"")
-        except ValueError:
-            data = None
-        if not isinstance(data, dict) or data.get("check") != "fidelity" or data.get("verdict") != verdict or \
-                not isinstance(data.get("started"), str) or data["started"] < call_start:
-            data, verdict = None, "ERROR"
-        dest = self.state / "results"
-        for f in ("fidelity.json", "fidelity.log"):
-            (dest / f).unlink(missing_ok=True)
-        if data is not None:
-            write_atomic(dest / "fidelity.json", json.dumps(data, indent=2) + "\n")
-            write_atomic(dest / "fidelity.log", read_nofollow(results / "fidelity.log") or b"")
-        clear(run)
-        return {**r, "verdict": verdict, "tier": "simulation", "commit": commit, "twin_library_sha256": digest,
-                "twin_version": (data or {}).get("details", {}).get("twin_version") if data else None,
-                "result": data, "summary": tail(log, 2048)}
-
-    def _read_fidelity(self):
-        try:
-            data = json.loads(read_nofollow(self.state / "results" / "fidelity.json") or b"")
-        except ValueError:
-            data = None
-        return {"result": data, "log_tail": tail(self.state / "results" / "fidelity.log")}
+                "fields": fields}

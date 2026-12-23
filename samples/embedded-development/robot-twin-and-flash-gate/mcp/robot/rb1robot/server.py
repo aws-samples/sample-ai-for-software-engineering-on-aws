@@ -15,7 +15,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.shared.exceptions import MCPError
 
-from .core import ConfigError, Refused, RobotService
+from .core import ConfigError, Refused, RobotService, end_on_exit
 
 INVALID_PARAMS = -32602
 
@@ -70,12 +70,12 @@ def make_server(service):
         return guarded("read_records", count=count)
 
     @server.tool(description="Acquire or release the lease: one session holds the robot at a time. The token stays "
-                             "with the server. action: acquire or release. Observe tier.")
+                             "with the server. action: acquire or release. Test-move or persistent-write tier.")
     def lease(action: str) -> dict:
         return guarded("lease", action=action)
 
     @server.tool(description="Start or stop the emulated board (needs the lease; the motion switch is off after every "
-                             "start). state: on or off. Observe tier.")
+                             "start). state: on or off. Test-move or persistent-write tier.")
     def power(state: str) -> dict:
         return guarded("power", state=state)
 
@@ -93,8 +93,8 @@ def make_server(service):
     def request_move(speed_mm_s: str = "100", turn_decideg_s: str = "0", seconds: str = "1") -> dict:
         return guarded("request_move", speed_mm_s=speed_mm_s, turn_decideg_s=turn_decideg_s, seconds=seconds)
 
-    @server.tool(description="How a request of this session ended: waiting, done (with the gate's record), refused "
-                             "or failed. Observe tier.")
+    @server.tool(description="How a request of this session stands: waiting (pending or approved), done (with the "
+                             "gate's record), refused, expired or failed. Observe tier.")
     def read_request(request_id: str) -> dict:
         return guarded("read_request", request_id=request_id)
 
@@ -111,5 +111,6 @@ def main(argv=None):
     except ConfigError as e:
         print(f"rb1robot: {e}", file=sys.stderr)
         return 2
+    end_on_exit(service)  # a session that ends ends its requests and gives the lease back
     make_server(service).run("stdio")
     return 0

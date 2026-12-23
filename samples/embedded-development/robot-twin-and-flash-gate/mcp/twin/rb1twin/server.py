@@ -45,9 +45,10 @@ def make_screen(service):
 def make_server(service):
     server = MCPServer(
         name="twin",
-        instructions=("The RB-1 twin: the frozen push tests with the firmware's host build in the loop, and the "
-                      "fidelity check against the recorded pushes, on the build the build server's checks recorded. "
-                      "Results are simulation, never device results. No tool takes a test file, a seed or a path."),
+        instructions=("The RB-1 twin: the frozen push tests with the firmware's host build in the loop, on the build "
+                      "the build server's checks recorded, for exploration. Results are simulation, never device "
+                      "results, and never ones the flash gate reads: the build server runs the checks it reads. No "
+                      "tool takes a test file, a seed or a path."),
         middleware=[make_screen(service)],
     )
 
@@ -73,16 +74,6 @@ def make_server(service):
                              "Read-only.")
     def read_trace(point: str, seed: str) -> dict:
         return guarded("read_trace", point=point, seed=seed)
-
-    @server.tool(description="Run the fidelity check: the twin replays the recorded pushes, which only this check "
-                             "reads. Returns its verdict (0 PASS, 1 FAIL, 3 BLOCKED) and the twin version. Controlled "
-                             "write.")
-    def run_fidelity() -> dict:
-        return guarded("run_fidelity")
-
-    @server.tool(description="The last fidelity result and the tail of its log. Read-only.")
-    def read_fidelity() -> dict:
-        return guarded("read_fidelity")
 
     return server
 
