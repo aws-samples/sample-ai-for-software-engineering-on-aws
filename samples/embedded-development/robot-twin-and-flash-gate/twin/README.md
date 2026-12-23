@@ -276,7 +276,7 @@ identifies one build, not a reproducible one; the Python packages are pinned.
 ## Last run
 
 2026-12-21, on a Mac (Apple silicon, Docker Desktop, linux/arm64 containers), after the merge of `main` (57d49e3: #79
-RB1-NOTES rev 1.1, #80's candidates) and the IMU latency. Docker's images had been reset, so both were rebuilt from
+RB1-NOTES rev 1.1, the sweep's candidates) and the IMU latency. Docker's images had been reset, so both were rebuilt from
 the unchanged Dockerfiles: twin image `rb1-twin` (`docker build -t rb1-twin twin/tools/`, local image ID
 `sha256:22652a82aeb37c9529921fbf8753eab1e221ba12b90d233d41a879a51ab14f63`, Python 3.12.3, MuJoCo 4.1.0, NumPy 2.5.5,
 PyYAML 6.0.4) and the build image `rb1-build` (`docker build -t rb1-build reference-project/tools/`, local image ID
