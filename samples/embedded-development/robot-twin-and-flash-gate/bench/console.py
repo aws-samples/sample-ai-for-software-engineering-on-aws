@@ -158,22 +158,47 @@ def reconcile(yes=False, by=None):
     return state
 
 
+def previous_problem(info, fl):
+    """Why the secondary slot's image (info) is not the previous image, or None."""
+    now = gate.running_image(fl)["sequence"]
+    if now is None or info["sequence"] >= now:
+        # After a revert the secondary slot holds the newer image that just failed, not the previous one.
+        return (f"the secondary slot's image (sequence {info['sequence']}) is not older than the running image "
+                f"(sequence {now}): it is not the previous image")
+    return None
+
+
+def backup_problem(src, data, cal):
+    """Why the bytes of backup file src cannot be restored, or None."""
+    made = [e for e in rs.records() if e["event"] == "backup" and e.get("file") == src.name]
+    if not made:
+        return f"{src.name} is not a backup the bench made (no backup entry in the action record)"
+    shown = gate.mf.sha256(data)
+    if made[-1]["sha256"] != shown:
+        return f"{src.name} has SHA-256 {shown[:12]}, not the {made[-1]['sha256'][:12]} recorded when it was backed up"
+    if len(data) != gate.board.FLASH_SIZE:
+        return f"{src.name} is {len(data)} bytes, not a whole flash"
+    if gate.mf.sha256(data[gate.board.CAL_OFF:gate.board.CAL_OFF + gate.board.CAL_SIZE]) != cal:
+        return (f"{src.name} has another calibration area; calibration is written only by the calibration procedure "
+                "[RB1-NOTES p.6 §5.1]")
+    return None
+
+
 def recover(kind, backup=None, digest=None, by=None):
     """Recovery (its own risk tier, scenario page section 4): mark the previous image for the next start, or restore a
     backup of the whole flash. It lives here, not in the agents' module (lib/gate.py): a request of its own, approved
     by the person at this console with the digest prefix, under the flash's physical gate before the decision and
-    again right before the write; backed up first and read back after."""
+    again right before the write; the previous rule or the backup's checks again at the time of use, under the lock;
+    backed up first and read back after."""
     by = by or rs.who()
     gate.ready_target("recover")
     fl = gate.flash_path()
     cal = gate.calibration(fl)
     if kind == "previous":
         info, data = gate.previous_image(fl)
-        now = gate.running_image(fl)["sequence"]
-        if now is None or info["sequence"] >= now:
-            # After a revert the secondary slot holds the newer image that just failed, not the previous one.
-            gate.refuse("recover", f"the secondary slot's image (sequence {info['sequence']}) is not older than the "
-                                   f"running image (sequence {now}): it is not the previous image")
+        why = previous_problem(info, fl)
+        if why:
+            gate.refuse("recover", why)
         shown = info["build_digest"]
         detail = {"kind": kind, "sequence": info["sequence"], "build_digest": shown}
     elif kind == "backup":
@@ -182,20 +207,28 @@ def recover(kind, backup=None, digest=None, by=None):
             gate.refuse("recover", f"no backup {backup}")
         data = src.read_bytes()
         shown = gate.mf.sha256(data)
-        made = [e for e in rs.records() if e["event"] == "backup" and e.get("file") == src.name]
-        if not made:
-            gate.refuse("recover", f"{src.name} is not a backup the bench made (no backup entry in the action record)")
-        if made[-1]["sha256"] != shown:
-            gate.refuse("recover", f"{src.name} has SHA-256 {shown[:12]}, not the {made[-1]['sha256'][:12]} recorded "
-                                   "when it was backed up")
-        if len(data) != gate.board.FLASH_SIZE:
-            gate.refuse("recover", f"{src.name} is {len(data)} bytes, not a whole flash")
-        if gate.mf.sha256(data[gate.board.CAL_OFF:gate.board.CAL_OFF + gate.board.CAL_SIZE]) != cal:
-            gate.refuse("recover", f"{src.name} has another calibration area; calibration is written only by the "
-                                   "calibration procedure [RB1-NOTES p.6 §5.1]")
+        why = backup_problem(src, data, cal)
+        if why:
+            gate.refuse("recover", why)
         detail = {"kind": kind, "backup": src.name, "sha256": shown}
     else:
         raise rs.GateError("recovery is previous or backup")
+
+    def still():  # at the time of use, under the lock: the flash or the backup may have changed during the prefix
+        if gate.calibration(fl) != cal:
+            raise rs.GateError("the calibration area changed since the request")
+        if kind == "previous":
+            now_info, now_data = gate.previous_image(fl)
+            if now_data != data:
+                raise rs.GateError("the secondary slot changed since the request")
+            problem = previous_problem(now_info, fl)
+        else:
+            now_data = src.read_bytes() if src.is_file() else None
+            if now_data != data:
+                raise rs.GateError(f"{src.name} changed since the request")
+            problem = backup_problem(src, now_data, cal)
+        if problem:
+            raise rs.GateError(problem)
     why = gate.flash_conditions(rs.robot())
     rs.record("gate", action="recover", digest=shown, stage="before the request", passed=not why, why=why)
     if why:
@@ -209,7 +242,7 @@ def recover(kind, backup=None, digest=None, by=None):
     except rs.GateError as e:
         rs.decide(rid, "refused", by, f"not approved: {e}")
         raise
-    gate.begin("recover", rid, shown, None)
+    gate.begin("recover", rid, shown, None, still)
     b = None
     try:
         gate.stop_qemu(fl)

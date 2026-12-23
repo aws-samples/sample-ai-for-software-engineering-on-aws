@@ -7,11 +7,21 @@ board/board.py. This is the agents' side of the bench (build plan item 6's `robo
 robot state and asks for approvals, which only a person gives at the operator console (bench/console.py).
 
   gate.py state                                        robot, target, lease and pending requests (read only)
-  gate.py lease acquire HOLDER | release TOKEN         one session holds the robot at a time
-  gate.py power on|off --lease TOKEN                   start or stop the emulated board
-  gate.py flash MANIFEST IMAGE --results DIR --lease TOKEN
-  gate.py move --lease TOKEN [--speed MM_S] [--turn DECI_DEG_S] [--seconds S]
+  gate.py lease acquire HOLDER | release               one session holds the robot at a time
+  gate.py power on|off                                 start or stop the emulated board
+  gate.py flash MANIFEST IMAGE --results DIR [--submit]
+  gate.py move [--speed MM_S] [--turn DECI_DEG_S] [--seconds S] [--submit]
+  gate.py status ID                                    pending, approved, refused, expired, done or failed (read only)
   gate.py log [-n N]
+
+The lease's token (what `lease acquire` prints) comes from RB1_LEASE, never from the command line: a process's
+arguments are readable by every user of the host (ps, /proc/<pid>/cmdline) for as long as it runs, and a flash waits
+minutes for its answer. Its environment is readable only by its own user.
+
+A flash or a move waits for the person's answer at the operator console, carries the action out and prints the entry
+it appended to the action record. With --submit it returns once its request is in front of the console (or refused
+without one): a gate process of its own waits for the answer and carries the action out, and `status` tells how it
+ended. One request of a lease waits at a time.
 
 Settings, from the environment: RB1_FLASH (the flash file), RB1_BOOTLOADER_DIR (bootloader.bin and its record),
 RB1_BOOTLOADER_SHA256 (the bootloader's pinned digest; without it, the record's),
@@ -25,6 +35,7 @@ import json
 import os
 import pathlib
 import re
+import secrets
 import shutil
 import signal
 import struct
@@ -232,7 +243,80 @@ def detach(b):
     b.detach()
 
 
-MEM_PATH = re.compile(r"mem-path=((?:[^,\s]|,,)+)")
+def _procargs(pid):
+    """macOS: a process's arguments from the kernel (sysctl KERN_PROCARGS2, what ps reads), as bytes; None when the
+    kernel does not give them (the process ended, or it is another user's)."""
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.sysctl.argtypes = [ctypes.POINTER(ctypes.c_int), ctypes.c_uint, ctypes.c_void_p,
+                            ctypes.POINTER(ctypes.c_size_t), ctypes.c_void_p, ctypes.c_size_t]
+    argmax, size = ctypes.c_int(0), ctypes.c_size_t(ctypes.sizeof(ctypes.c_int))
+    if libc.sysctl((ctypes.c_int * 2)(1, 8), 2, ctypes.byref(argmax), ctypes.byref(size), None, 0):  # KERN_ARGMAX
+        return None
+    buf, size = ctypes.create_string_buffer(argmax.value), ctypes.c_size_t(argmax.value)
+    if libc.sysctl((ctypes.c_int * 3)(1, 49, int(pid)), 3, buf, ctypes.byref(size), None, 0):  # KERN_PROCARGS2
+        return None
+    raw = buf.raw[:size.value]
+    # argc, the executable's path, NUL padding, then argc NUL-terminated arguments (the environment after them).
+    argc, rest = int.from_bytes(raw[:4], sys.byteorder), raw[4:]
+    i = rest.find(b"\0")
+    while 0 <= i < len(rest) and rest[i] == 0:
+        i += 1
+    args = rest[i:].split(b"\0") if i >= 0 else []
+    return args[:argc] if argc and len(args) > argc else None
+
+
+def _argv(pid):
+    """A process's arguments, each whole as it was passed (a path with spaces is one argument): /proc/<pid>/cmdline on
+    Linux, the kernel's KERN_PROCARGS2 on macOS. None when the process has ended. Raises GateError when it runs and its
+    arguments cannot be read."""
+    raw = None
+    if os.path.isdir("/proc/self"):
+        with contextlib.suppress(OSError):
+            data = pathlib.Path(f"/proc/{pid}/cmdline").read_bytes()
+            raw = data[:-1].split(b"\0") if data.endswith(b"\0") else None
+    elif sys.platform == "darwin":
+        raw = _procargs(pid)
+    if raw:
+        return [os.fsdecode(a) for a in raw]
+    if not board.pid_alive(pid):
+        return None
+    raise GateError(f"QEMU {pid}: the bench cannot read its arguments, so not which file it uses")
+
+
+def _options(arg):
+    """A QEMU option list (`memory-backend-file,id=psram,mem-path=...`) as its key=value items; a comma in a value is
+    written ",,"."""
+    items, cur, i = [], [], 0
+    while i < len(arg):
+        if arg.startswith(",,", i):
+            cur.append(",")
+            i += 2
+            continue
+        if arg[i] == ",":
+            items.append("".join(cur))
+            cur = []
+        else:
+            cur.append(arg[i])
+        i += 1
+    return items + ["".join(cur)]
+
+
+def _mem_paths(args):
+    """The files QEMU's arguments map as guest memory: `-mem-path FILE`, and mem-path in an option list
+    (`-object memory-backend-file,...,mem-path=FILE`) or in -object's JSON form."""
+    out = []
+    for i, a in enumerate(args):
+        if a in ("-mem-path", "--mem-path"):
+            out += args[i + 1:i + 2]
+        elif a.startswith("{"):
+            with contextlib.suppress(ValueError):
+                v = json.loads(a)
+                if isinstance(v, dict) and "mem-path" in v:
+                    out.append(str(v["mem-path"]))
+        else:
+            out += [v for k, eq, v in (item.partition("=") for item in _options(a)) if eq and k == "mem-path"]
+    return out
 
 
 def _cwd(pid):
@@ -248,9 +332,11 @@ def _cwd(pid):
 
 def _strays(flash):
     """{pid: command line} of the QEMU processes that use this flash file, whoever started them. A QEMU's file is the
-    mem-path of its memory backend, compared by file identity (st_dev, st_ino), so a symbolic link, a hard link or
-    another spelling of the path is the same file; a relative path is taken from the process's working directory.
-    Raises GateError for a QEMU whose file cannot be told: it might be this one."""
+    mem-path of its memory backend, read from its arguments as they were passed (ps joins them with spaces, which cuts
+    a path with a space in it), compared by file identity (st_dev, st_ino), so a symbolic link, a hard link or another
+    spelling of the path is the same file; a relative path is taken from the process's working directory.
+    Raises GateError for a QEMU whose file cannot be told (its arguments unreadable, a mem-path that cannot be
+    stat'ed): it might be this one."""
     want = os.stat(flash)
     out = subprocess.run(["ps", "-ww", "-A", "-o", "pid=,command="], capture_output=True, text=True).stdout
     found = {}
@@ -258,8 +344,8 @@ def _strays(flash):
         pid, _, cmd = ln.strip().partition(" ")
         if "qemu" not in cmd:
             continue
-        for path in MEM_PATH.findall(cmd):
-            path = path.replace(",,", ",")  # QEMU's escape for a comma in an option value
+        args = _argv(int(pid))
+        for path in _mem_paths(args or []):
             if not os.path.isabs(path):
                 cwd = _cwd(pid)
                 if cwd is None:
@@ -267,8 +353,11 @@ def _strays(flash):
                 path = os.path.join(cwd, path)
             try:
                 st = os.stat(path)
-            except OSError:
-                continue  # not a file now, so not this one
+            except OSError as e:
+                if not board.pid_alive(int(pid)):
+                    break  # it ended: it uses no file now
+                raise GateError(f"QEMU {pid} uses mem-path {path}, which the bench cannot stat ({e.strerror}): it "
+                                "might be the flash file") from None
             if (st.st_dev, st.st_ino) == (want.st_dev, want.st_ino):
                 found[int(pid)] = cmd
     return found
@@ -410,13 +499,14 @@ def power(on, token):
 
 # ---- the flash ------------------------------------------------------------------------------------------------------
 
-def authorize(action, digest, detail, conditions):
-    """A person's approval at the console for this digest, with the physical gate before and after it."""
+def authorize(action, digest, detail, conditions, token):
+    """A person's approval at the console for this digest, with the physical gate before and after it. The request is
+    the lease's only open one (rs.new_request)."""
     why = conditions(rs.robot())
     rs.record("gate", action=action, digest=digest, stage="before the request", passed=not why, why=why)
     if why:
         raise GateError("physical gate: " + "; ".join(why))
-    req = rs.new_request(action, digest, detail)
+    req = rs.new_request(action, digest, detail, lease=token)
     dec = rs.wait_decision(req["id"])
     if dec["verdict"] != "approved":
         raise GateError(f"refused ({dec['by']}): {dec['reason'] or 'no reason given'}")
@@ -551,7 +641,7 @@ def flash(manifest_path, image_path, results, token):
     detail = {"manifest": m["manifest"], "manifest_sha256": m["manifest-sha256"],
               "source_commit": commit, "running": now}
     try:
-        rid = authorize("flash", digest, detail, flash_conditions)
+        rid = authorize("flash", digest, detail, flash_conditions, token)
     except GateError as e:
         refuse("flash", str(e), digest=digest)
 
@@ -647,7 +737,7 @@ def move(token, speed_mm_s=100, turn=0, seconds=1.0):
     detail = {"build_digest": img["build_digest"], "sequence": img["sequence"], "speed_mm_s": speed_mm_s,
               "turn_decideg_s": turn, "seconds": seconds}
     try:
-        rid = authorize("move", img["build_digest"], detail, move_conditions)
+        rid = authorize("move", img["build_digest"], detail, move_conditions, token)
     except GateError as e:
         refuse("move", str(e), digest=img["build_digest"])
 
@@ -705,6 +795,99 @@ def move(token, speed_mm_s=100, turn=0, seconds=1.0):
             detach(b)
 
 
+# ---- a request that returns at once, and its status ------------------------------------------------------------------
+
+SUBMIT_WAIT_S = 60  # until the gate process has made its request: the checks before it only read files
+REQUEST_ID = re.compile(r"[0-9]{8}T[0-9]{6}-(flash|move|recover)-[0-9a-f]{4}")
+
+
+def _request_of(pid, since):
+    """The request the process pid made at or after `since` (the request ids' time format), or None."""
+    for p in sorted((rs.state_dir() / "requests").glob("*.json")):
+        if p.name >= since:
+            r = rs.read_json(p)
+            if r and r.get("pid") == pid:
+                return r
+    return None
+
+
+def submit(action, argv):
+    """`gate.py flash|move --submit`: the same command without --submit runs as a process in a session of its own,
+    which makes the request, waits for the person's answer and carries the action out (or refuses), exactly as the
+    blocking command does. It inherits this environment, RB1_LEASE included: the token is never on its command line.
+    This returns once that process has made its request, or raises GateError when it refused without one. The request's
+    pid is that process: a request whose process ended expires (rs.requester_gone), and a busy target whose process was
+    killed becomes unknown (rs.target)."""
+    since = time.strftime("%Y%m%dT%H%M%S")
+    log = logs_dir() / f"{since}-{action}-{secrets.token_hex(4)}.out"
+    with open(log, "x") as f:
+        p = subprocess.Popen([sys.executable, *(["-I"] if sys.flags.isolated else []), str(pathlib.Path(__file__)),
+                              *(a for a in argv if a != "--submit")], stdin=subprocess.DEVNULL, stdout=f,
+                             stderr=subprocess.STDOUT, start_new_session=True)
+    end = time.time() + SUBMIT_WAIT_S
+    while True:
+        ended = p.poll() is not None  # first: a process seen ended has made every request it will make
+        req = _request_of(p.pid, since)
+        if req:
+            os.replace(log, logs_dir() / f"{req['id']}.out")
+            return {**status(req["id"]), "tier": req["tier"], "detail": req["detail"],
+                    "expires": rs.utc(req["expires"])}
+        if ended:
+            lines = log.read_text(errors="replace").strip().splitlines()
+            last = lines[-1] if lines else ""
+            if p.returncode == 1 and last.startswith("refused: "):
+                raise GateError(last[len("refused: "):])
+            raise GateError(f"the gate process ended with exit {p.returncode}: {last} (logs/{log.name})")
+        if time.time() > end:
+            p.kill()
+            p.wait()
+            raise GateError(f"the gate process made no request within {SUBMIT_WAIT_S} s (logs/{log.name})")
+        time.sleep(0.05)
+
+
+def status(rid):
+    """Where request rid stands: pending, approved (being carried out), refused, expired, done or failed, with why and
+    the target's state. Read in this order: whether the process that carries it out still runs, the target, the
+    decision, the action record; a process seen ended has written everything it will, so what is read after is
+    complete."""
+    if not isinstance(rid, str) or not REQUEST_ID.fullmatch(rid):
+        raise GateError("not a request id")
+    r = rs.request(rid)
+    if not r:
+        raise GateError(f"no request {rid}")
+    gone = rs.requester_gone(r)
+    t = rs.target()
+    dec = rs.decision(rid)
+    mine = [e for e in rs.records() if e.get("id") == rid]
+    out = {"request_id": rid, "action": r["action"], "digest": r["digest"], "target": t["state"]}
+    if t["state"] == "busy" and t.get("request") == rid:  # its result may be recorded already; the action ends after
+        return {**out, "status": "approved", "why": f"approved by {dec['by']}; the gate carries it out"}
+    final = [e for e in mine if e["event"] == r["action"]]
+    if final:
+        if final[-1].get("result") == "failed":
+            return {**out, "status": "failed", "why": final[-1].get("why")}
+        return {**out, "status": "done", "result": final[-1]}
+    refusals = [e for e in mine if e["event"] == "gate" and e.get("passed") is False]
+    if refusals:
+        e = refusals[-1]
+        why = e["why"] if isinstance(e["why"], str) else f"physical gate {e.get('stage')}: " + "; ".join(e["why"])
+        return {**out, "status": "refused", "why": why}
+    if not dec:
+        if gone:
+            return {**out, "status": "expired", "why": "the process that asked has ended"}
+        if time.time() >= r["expires"]:
+            return {**out, "status": "expired", "why": f"no answer at the operator console within {r['timeout_s']:g} s"}
+        return {**out, "status": "pending", "expires_in_s": round(r["expires"] - time.time(), 1)}
+    if dec["verdict"] == "refused":
+        if dec["by"] == rs.TIMED_OUT:
+            return {**out, "status": "expired", "why": dec["reason"]}
+        return {**out, "status": "refused", "why": f"refused ({dec['by']}): {dec['reason'] or 'no reason given'}"}
+    if not gone:
+        return {**out, "status": "approved", "why": f"approved by {dec['by']}; the gate carries it out"}
+    return {**out, "status": "failed", "why": f"approved, but the process carrying it out ended without a result; the "
+                                              f"target is {t['state']}: {t['why']}"}
+
+
 # ---- reads for the console: the previous image, the facts for a reconcile (recovery itself is in console.py) ------
 
 def previous_image(flash):
@@ -727,10 +910,15 @@ def probe():
         others = sorted(set(_strays(fl)) - {info and int(info["pid"])})
     except GateError as e:
         others = [str(e)]
+    on_flash = False
+    if info:  # board.json's flash file is RB1_FLASH, by file identity
+        with contextlib.suppress(OSError, KeyError, TypeError):
+            on_flash = os.path.samefile(info["flash"], fl)
     facts = {"flash": str(fl), "flash_sha256": sha256_file(fl), "calibration_sha256": calibration(fl),
              "primary": board.slot_state(fl, board.PRIMARY_OFF), "secondary": board.slot_state(fl, board.SECONDARY_OFF),
              "primary_image": running_image(fl), "qemu_running": bool(info) or bool(others),
-             "bench_qemu": info and int(info["pid"]), "other_qemu": others}
+             "bench_qemu": info and int(info["pid"]), "bench_qemu_flash": info and info.get("flash"),
+             "bench_qemu_on_flash": on_flash, "other_qemu": others}
     if info:
         try:
             b = attach(info)
@@ -746,9 +934,13 @@ def probe():
 
 def reconciled(facts):
     """The state a reconcile records from the facts: off when no QEMU runs on the flash file; known when only the
-    bench's runs and its link answers. Anything else is not a state the bench can name (GateError)."""
+    bench's runs, board.json gives RB1_FLASH as its flash file, and its link answers. Anything else is not a state the
+    bench can name (GateError)."""
     if not facts["qemu_running"]:
         return "off"
+    if facts["bench_qemu"] and not facts.get("bench_qemu_on_flash"):
+        raise GateError(f"the bench's QEMU (board.json) runs on {facts.get('bench_qemu_flash')}, not on the flash file "
+                        f"{facts['flash']} (RB1_FLASH): stop it, then reconcile again")
     if facts["bench_qemu"] and not facts["other_qemu"] and isinstance(facts.get("link"), dict):
         return "known"
     if facts["other_qemu"]:
@@ -765,29 +957,37 @@ def state():
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("cmd", choices=("state", "lease", "power", "flash", "move", "log"))
+    # No abbreviations: submit() takes --submit out by its exact spelling.
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0], allow_abbrev=False)
+    ap.add_argument("cmd", choices=("state", "lease", "power", "flash", "move", "status", "log"))
     ap.add_argument("args", nargs="*")
-    ap.add_argument("--lease", default="")
     ap.add_argument("--results")
     ap.add_argument("--speed", type=int, default=100)
     ap.add_argument("--turn", type=int, default=0)
     ap.add_argument("--seconds", type=float, default=1.0)
+    ap.add_argument("--submit", action="store_true", help="return once the request is made; `status` tells the rest")
     ap.add_argument("-n", type=int, default=20)
+    argv = sys.argv[1:] if argv is None else list(argv)
     a = ap.parse_args(argv)
+    token = os.environ.get("RB1_LEASE", "")
     try:
+        if a.cmd in ("flash", "move") and a.submit and (a.cmd == "move" or len(a.args) == 2):
+            print(json.dumps(submit(a.cmd, argv), indent=1))
+            return 0
         if a.cmd == "state":
             print(json.dumps(state(), indent=1))
         elif a.cmd == "lease" and len(a.args) == 2 and a.args[0] == "acquire":
             print(json.dumps(rs.acquire_lease(a.args[1])))
-        elif a.cmd == "lease" and len(a.args) == 2 and a.args[0] == "release":
-            rs.release_lease(a.args[1])
+        elif a.cmd == "lease" and a.args == ["release"]:
+            rs.release_lease(token)
         elif a.cmd == "power" and a.args in (["on"], ["off"]):
-            print(json.dumps(power(a.args[0] == "on", a.lease)))
+            print(json.dumps(power(a.args[0] == "on", token)))
         elif a.cmd == "flash" and len(a.args) == 2:
-            print(json.dumps(flash(a.args[0], a.args[1], a.results, a.lease), indent=1))
+            print(json.dumps(flash(a.args[0], a.args[1], a.results, token), indent=1))
         elif a.cmd == "move":
-            print(json.dumps(move(a.lease, a.speed, a.turn, a.seconds), indent=1))
+            print(json.dumps(move(token, a.speed, a.turn, a.seconds), indent=1))
+        elif a.cmd == "status" and len(a.args) == 1:
+            print(json.dumps(status(a.args[0]), indent=1))
         elif a.cmd == "log":
             for e in rs.records()[-a.n:]:
                 print(json.dumps(e))

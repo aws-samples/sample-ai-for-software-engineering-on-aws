@@ -18,6 +18,7 @@ import os
 import pathlib
 import secrets
 import socket
+import threading
 import time
 from datetime import datetime, timezone
 
@@ -81,11 +82,27 @@ def records():
     return [json.loads(line) for line in p.read_text().splitlines()] if p.exists() else []
 
 
+_held = threading.local()
+
+
 @contextlib.contextmanager
 def locked():
+    """The state lock (flock on target.lock), between processes and between threads. Re-entrant within one thread, so
+    a read that may write (target()) can be called with the lock held or not."""
+    if getattr(_held, "depth", 0):
+        _held.depth += 1
+        try:
+            yield
+        finally:
+            _held.depth -= 1
+        return
     with open(state_dir() / "target.lock", "a") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
-        yield
+        _held.depth = 1
+        try:
+            yield
+        finally:
+            _held.depth = 0
 
 
 # ---- the simulated supply (CC1-PN §8.1, §8.2) ----
@@ -140,14 +157,27 @@ def _alive(pid):
         return True
 
 
+def _read_target():
+    return read_json(state_dir() / "target.json", {"state": "off", "why": "the emulated CC-1 is not running"})
+
+
+def _interrupted(t):
+    return t.get("state") == "busy" and not _alive(int(t.get("pid", 0)))
+
+
 def target():
-    p = state_dir() / "target.json"
-    t = read_json(p, {"state": "off", "why": "the emulated CC-1 is not running"})
-    if t.get("state") == "busy" and not _alive(int(t.get("pid", 0))):
-        t = {"state": "unknown", "since": utc(),
-             "why": f"{t.get('action')} of {t.get('digest', '')[:12]} was interrupted (request {t.get('request')})"}
-        write_json(p, t)
-        record("target", state="unknown", why=t["why"])
+    """The target state. A busy target whose process is gone becomes unknown: decided again under the lock on the
+    target read there, so a newer action that began in the meantime keeps its busy."""
+    t = _read_target()
+    if not _interrupted(t):
+        return t
+    with locked():
+        t = _read_target()
+        if _interrupted(t):
+            t = {"state": "unknown", "since": utc(),
+                 "why": f"{t.get('action')} of {t.get('digest', '')[:12]} was interrupted (request {t.get('request')})"}
+            write_json(state_dir() / "target.json", t)
+            record("target", state="unknown", why=t["why"])
     return t
 
 

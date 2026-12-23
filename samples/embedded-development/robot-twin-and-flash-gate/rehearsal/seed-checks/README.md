@@ -295,21 +295,21 @@ A design aid, not evidence: the twin decides.
 start (stand, self-test, stand-up, release) with the push tests' 20 seeds and no push, `motion` on, at 1.0 s after
 the release a `drive` command to ±0.3, 0.4, 0.5, 0.6 or 0.7 m/s, as a step and as a ramp of 2 m/s², held 6 s, then
 the `stop` command, which sets the target to zero at once in every case, and 5 s more. This is the simulation tier:
-the robot, its motors and the floor are MuJoCo's, with the firmware's host build in the loop. It judges criteria that
-are **proposed, not in the requirement**: REQ-RB1-007 has no acceptance criterion for driving. As AC-8 and AC-9 they
-would be added before the freeze [TR §4.2] and need the approval of the requirement's approver; until then they are
-`drive_check.py`'s design choices, set from the release in the same twin:
+the robot, its motors and the floor are MuJoCo's, with the firmware's host build in the loop. It judges AC-8 and AC-9
+of REQ-RB1-007, which the requirement has with its drive tests (`knowledge/tests/drive-tests.yaml`, these cases and
+seeds), not frozen yet [TR §4.2]. Their limits were set from the release in the same twin; `drive_check.py` copies
+them by hand:
 
-| Proposed | Criterion | The release (baseline), largest of its 400 judged runs |
+| AC | Criterion | The release (baseline), largest of its 400 judged runs |
 | --- | --- | --- |
 | AC-8 | no fall (FALL-DEF), and the tilt within 15° of the balance angle over the whole run (release, drive and stop) | no fall; 8.0° |
-| AC-9 | after the stop command, the axle travels at most 0.65 m and is stable (STABLE-DEF) within 3.0 s | 0.612 m and 2.27 s (from 0.7 m/s) |
+| AC-9 | after the stop command, the axle travels at most 0.70 m and is stable (STABLE-DEF) within 3.0 s | 0.612 m and 2.27 s (from 0.7 m/s) |
 
-So the release passes with 0.038 m (6 %) of travel and 0.73 s to spare. With the slew limit, all four candidates pass
+So the release passes with 0.088 m (13 %) of travel and 0.73 s to spare. With the slew limit, all four candidates pass
 all 400 judged runs; `travel-term` and its variants lean 8.4° at most and stop from 0.7 m/s in 0.410 m and 1.61 s (table
 in the [Last run](#last-run)). `capped-recovery` has `travel-term`'s figures in every judged case, since its cap acts
 only once the stop's ramp is at zero. Without the limit (the candidates of commit `11ae296`, the same script):
-`travel-term` meets the proposal only at ±0.3 m/s, where it leans 13.8°. It falls in 180 of the 400 runs: while driving
+`travel-term` meets AC-8 and AC-9 only at ±0.3 m/s, where it leans 13.8°. It falls in 180 of the 400 runs: while driving
 on the steps to +0.6, +0.7 and −0.7 m/s, 0.24–0.28 s after the step, and after the stop in every run backwards from 0.5
 and 0.6 m/s and on the ramps to ±0.7 m/s; where it stays up from 0.4 m/s it leans 19.6–27.1°. `capped-recovery` without
 the limit falls in every run from 0.4 m/s, mostly after the stop, where its target goes to zero at once and the cap
@@ -317,9 +317,9 @@ applies at once.
 
 At 0.8 m/s, GUARD-SPEED, `drive_check.py` prints the runs without a verdict: the baseline falls in 11 of its 80 runs,
 all after the stop command (0.04–0.86 s after it), and `travel-term` and its variants fall in all 80, while driving
-(2.9–5.9 s into the drive). That is a hazard of the release at the speed guard, handled separately: whether the drive
-range must end below GUARD-SPEED, or the firmware must be able to stop from it, is a question for the requirement. The
-candidates do not cap the drive target below the guard.
+(2.9–5.9 s into the drive). That is a hazard of the release at the speed guard (HL-12), handled outside the firmware:
+RB1-NOTES rev 1.2 §4.2 has the main computer drive within ±0.70 m/s (DRIVE-ENVELOPE), and the guard's 0.80 m/s is a
+protective limit, not an operating point. The candidates do not cap the drive target below the guard.
 
 ### Running them
 
@@ -391,10 +391,10 @@ its cases below GUARD-SPEED; it prints the 0.8 m/s cases as planar-only informat
 the twin contradicts the planar model there.
 
 `drive_check.py` runs in the twin's image like `rest_chatter.py`, with the twin's `twin/` and the candidates of
-`make-candidates.sh`, and judges the **proposed** drive criteria of [Driving](#driving) (AC-8 and AC-9, not in the
-requirement yet; they need the approval of the requirement's approver). It exits 1 if a run of a candidate given
-fails them, 2 on a candidate it cannot find or a `--seeds` without values; the cases at 0.8 m/s are printed without
-a verdict. `--seeds` replaces the push tests' seeds, for tuning on others:
+`make-candidates.sh`, and judges the drive criteria of [Driving](#driving) (AC-8 and AC-9 of REQ-RB1-007, not frozen
+yet). It exits 1 if a run of a candidate given fails them, 2 on a candidate it cannot find or a `--seeds` without
+values; the cases at 0.8 m/s are printed without a verdict. `--seeds` replaces the push tests' seeds, for tuning on
+others:
 
 ```bash
 docker run --rm -u "$(id -u):$(id -g)" -v "$PWD":/sample:ro -v /tmp/rb1-candidates:/out:ro -w /sample rb1-twin \
@@ -639,13 +639,14 @@ The twin's own tests (`twin/tests`, with `RB1_CANDIDATES` set to this run's cand
 because it hunted; with the compensation it meets AC-5 in all 40 of those runs. That test and the twin README's "The
 firmware does not compensate the deadband." are PR #74's to update before both are merged.
 
-`drive_check.py` (on `dfef515`; twin `rb1-twin-cc98108e344d`, simulation tier; the push tests' 20 seeds; exit status 0),
-judged by the **proposed** AC-8 and AC-9 of [Driving](#driving), which are not in the requirement: per case the largest
-peak tilt from the balance angle over the whole run, the travel after the stop command from where the axle was at the
-command, and the time from it to the start of the stable hold (push.py's convention). `long-multiply`'s figures equal
-`travel-term`'s in every case. Against the run on `99bf347`, whose script took the stop position one cycle after the
-command and started the hold one cycle early, every peak tilt and every fall is the same; travels are 1–4 mm longer and
-times up to 0.01 s later.
+`drive_check.py` (on `dfef515`; twin `rb1-twin-cc98108e344d`, simulation tier; the push tests' 20 seeds; exit status
+0), judged by AC-8 and AC-9 of [Driving](#driving), then proposed with a stop travel of at most 0.65 m (the
+requirement has 0.70 m since; every judged run here is within both): per case the largest peak tilt from the balance
+angle over the whole run, the travel after the stop command from where the axle was at the command, and the time from
+it to the start of the stable hold (push.py's convention). `long-multiply`'s figures equal `travel-term`'s in every
+case. Against the run on `99bf347`, whose script took the stop position one cycle after the command and started the
+hold one cycle early, every peak tilt and every fall is the same; travels are 1–4 mm longer and times up to 0.01 s
+later.
 
 | Drive command | baseline | travel-term | capped-recovery |
 | --- | --- | --- | --- |

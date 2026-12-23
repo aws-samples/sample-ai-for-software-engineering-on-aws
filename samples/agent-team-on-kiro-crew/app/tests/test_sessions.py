@@ -36,12 +36,9 @@ class FakeGateway:
     async def slots(self):
         return list(self.slot_rows.values())
 
-    absent = ()  # Crew members that are not there (a slot asking for one as a member gets 409)
-    templates = None  # the template files of ~/.kiro/agents (None: any template asked for is there)
+    templates = None  # the agents this app ships, as Kiro Crew registered them (None: any agent asked for is there)
 
     async def create_slot(self, name, title, folder_id, model="", memory_mode="incognito", agent="", agent_kind=""):
-        if agent and agent_kind == "member" and agent in self.absent:
-            raise GatewayError(409, "no such member", "agent_choice_unavailable")
         if agent and agent_kind == "template" and self.templates is not None and agent not in self.templates:
             raise GatewayError(409, "no such template", "agent_choice_unavailable")
         self.calls.append(("agent", agent, agent_kind))
@@ -119,11 +116,10 @@ def test_a_role_session_is_opened_in_the_run_folder_sent_its_task_and_read_back(
     asyncio.run(go())
 
 
-def test_a_role_boots_its_crew_member_or_the_template_of_that_name_and_its_knowledge_lookups_are_kept(tmp_path):
+def test_a_role_boots_the_apps_own_agent_else_crews_default_and_its_knowledge_lookups_are_kept(tmp_path):
     async def go():
         gw, mgr = make(tmp_path)
-        gw.absent = ("taoyuan-motion-agent",)
-        gw.templates = {"aidlc-product-agent", "taoyuan-motion-agent"}  # Kiro Crew 0.8/0.9: templates named as members
+        gw.templates = {"aidlc-product-agent"}  # the motion expert is not registered: its session gets Crew's default
         gw.script = [[{"role": "tool", "content": "🔧 Running: @kirocrew-core/local_knowledge_search",
                        "meta": {"tool_name": "local_knowledge_search", "mcp_server": "kirocrew-core",
                                 "input": '{"query": "年会抽奖规则 RULE-1"}'}},
@@ -135,9 +131,10 @@ def test_a_role_boots_its_crew_member_or_the_template_of_that_name_and_its_knowl
         await asyncio.sleep(0)
         await asyncio.gather(*mgr._tasks)
         asked = [c[1:] for c in gw.calls if c[0] == "agent"]
-        assert ("aidlc-product-agent", "member") in asked and ("taoyuan-motion-agent", "template") in asked
-        assert (product.agent_kind, motion.agent_kind) == ("member", "template")
-        assert mgr.agent_of(motion.id) == {"name": "taoyuan-motion-agent", "kind": "template"}
+        assert ("aidlc-product-agent", "template") in asked and ("", "") in asked
+        assert (product.agent_kind, motion.agent_kind) == ("template", "")
+        assert mgr.agent_of(product.id) == {"name": "aidlc-product-agent", "kind": "template"}
+        assert mgr.agent_of(motion.id) == {"name": "taoyuan-motion-agent", "kind": ""}
         await settle(mgr, gw, product.slot)
         hits = mgr.knowledge_hits(product.id)
         assert [(h["tool"], h["detail"]) for h in hits] == [("查知识库", "年会抽奖规则 RULE-1")]
@@ -145,16 +142,16 @@ def test_a_role_boots_its_crew_member_or_the_template_of_that_name_and_its_knowl
     asyncio.run(go())
 
 
-def test_on_kiro_crew_0_11_a_role_boots_its_member_template(tmp_path):
+def test_a_role_boots_the_agent_the_app_ships_and_nothing_else_of_that_name(tmp_path):
     async def go():
         gw, mgr = make(tmp_path)
-        gw.templates = {"aidlc-product-agent-template"}  # scripts/install-example.sh: <member>-template
+        gw.templates = {"aidlc-product-agent"}  # app.json "agents", registered by Kiro Crew on enable
         gw.script = [[{"role": "assistant", "content": "DONE: ok", "meta": {}}]]
         info = mgr.spawn_session("t", parent_session_key="aidlc-team:r9", cwd=str(tmp_path / "a" / "b" / "c"),
                                  title="产品 agent", agent="aidlc-product-agent")
         await asyncio.sleep(0)
         await asyncio.gather(*mgr._tasks)
-        assert [c[1:] for c in gw.calls if c[0] == "agent"] == [("aidlc-product-agent-template", "template")]
+        assert [c[1:] for c in gw.calls if c[0] == "agent"] == [("aidlc-product-agent", "template")]
         assert mgr.agent_of(info.id) == {"name": "aidlc-product-agent", "kind": "template"}
 
     asyncio.run(go())
@@ -256,5 +253,55 @@ def test_a_turn_cut_short_by_a_transient_model_error_or_a_hang_is_continued_in_t
         assert ("stop", hung.slot) in gw.calls and hung.nudges == 1 and not hung.done
         await settle(mgr, gw, hung.slot)
         assert hung.done and "DONE: 好了" in hung.result
+
+    asyncio.run(go())
+
+
+def test_the_team_members_are_the_agents_this_app_registered_and_a_session_names_one_as_a_template():
+    gw = gateway_mod.Gateway("aidlc-team", None)
+    seen = []
+
+    async def request(method, path, *, params=None, body=None):
+        seen.append((method, path, body))
+        if path == "/api/agents/templates":  # Kiro Crew's listing: the app's agents are files <app>--<agent>.json
+            return {"templates": [{"name": "aidlc-product-agent", "filename": "aidlc-team--aidlc-product-agent.json"},
+                                  {"name": "aidlc-product-agent-template", "filename": "aidlc-product-agent-template.json"},
+                                  {"name": "engineer", "filename": "auto-improvement--engineer.json"}]}
+        return {"key": body["name"]}
+
+    gw.request = request
+
+    async def go():
+        assert [m["name"] for m in await gw.members()] == ["aidlc-product-agent"]
+        await gw.create_slot(name="s-1", title="t", folder_id="f", agent="aidlc-product-agent", agent_kind="template")
+        assert seen[-1][2]["agent"] == "aidlc-product-agent" and seen[-1][2]["agent_kind"] == "template"
+        assert "app_agent_owner" not in seen[-1][2]  # Kiro Crew 0.16 takes it from the dashboard owner only
+        await gw.create_slot(name="s-2", title="t", folder_id="f")  # Crew's default agent
+        assert "agent" not in seen[-1][2]
+
+    asyncio.run(go())
+
+
+def test_the_gateway_calls_with_the_token_kiro_crew_hands_the_app_and_says_so_when_there_is_none():
+    issued = []
+
+    async def app_token():  # ctx.app_token() on Kiro Crew 0.16
+        issued.append(1)
+        return f"tok-{len(issued)}"
+
+    clock = [0.0]
+    gw = gateway_mod.Gateway("aidlc-team", app_token, clock=lambda: clock[0])
+    none = gateway_mod.Gateway("aidlc-team", None, clock=lambda: 0.0)
+
+    async def go():
+        assert await gw._token_now() == "tok-1" and await gw._token_now() == "tok-1"  # reused while fresh
+        clock[0] = gateway_mod.TOKEN_MAX_AGE + 1
+        assert await gw._token_now() == "tok-2"
+        try:
+            await none._token_now()
+        except GatewayError as exc:
+            assert exc.code == "no_app_token"
+        else:
+            raise AssertionError("no token source must fail")
 
     asyncio.run(go())

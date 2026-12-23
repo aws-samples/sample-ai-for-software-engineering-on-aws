@@ -25,10 +25,20 @@ node_ok && ok "Node $("$NODE_DIR/node" -v)" || { bad "Node 22 or newer is missin
 export PATH="$NODE_DIR:$PATH"
 crew_up || { bad "Kiro Crew is not running: open it, sign in, and run setup.sh again"; exit 1; }
 v="$("$KC" GET /api/version | "$PY" -c 'import json,sys; print(json.load(sys.stdin).get("version",""))' 2>/dev/null || true)"
-ok "Kiro Crew ${v:-?}"
+crew_new_enough "${v:-0}" && ok "Kiro Crew $v" || { bad "Kiro Crew ${v:-?}: this version of the sample needs Kiro Crew 0.16 or newer (update Kiro Crew, then run setup.sh again)"; exit 1; }
+# The app's agents take the AI-DLC experts' names. An agent file of the same name (an install of this sample on
+# Kiro Crew 0.8 or 0.9 wrote them) would make the name ambiguous, and Kiro Crew would run neither.
+clash=()
+for m in "${MEMBERS[@]}"; do [ -e "$HOME/.kiro/agents/$m.json" ] && clash+=("$m"); done
+if [ ${#clash[@]} -gt 0 ]; then
+  bad "agent files with the team's names are in ~/.kiro/agents/: ${clash[*]}"
+  echo "     Move them out of ~/.kiro/agents/ (or run the cleanup.sh of the copy that installed them), then run setup.sh again."
+  exit 1
+fi
 
-step 2/4 "Build the app and install it into Kiro Crew"
+step 2/4 "Build the app and its team of agents, and install it into Kiro Crew"
 echo "  This adds the app aidlc-team to Kiro Crew's trusted apps (for this one app only), so that Kiro Crew runs it."
+echo "  The app brings the team's 15 agents; Kiro Crew registers them while the app is enabled."
 installed() { "$KC" GET /api/apps/aidlc-team | "$PY" -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if isinstance(d, dict) and d.get("name") else 1)' 2>/dev/null; }
 installed || "$PY" "$ROOT/scripts/state.py" add created app
 if [ -z "$CONSENT" ]; then
@@ -48,7 +58,7 @@ if echo "$out" | grep -q '"started": true'; then ok "app installed: Kiro Crew si
   exit 1
 fi
 
-step 3/4 "Example: knowledge base, data and team members"
+step 3/4 "Example: knowledge base and data"
 bash "$ROOT/scripts/install-example.sh" 2>&1 | sed 's/^/     /'
 ok "example installed"
 
