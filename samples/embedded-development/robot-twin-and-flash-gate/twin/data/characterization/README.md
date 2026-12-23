@@ -3,11 +3,19 @@
 The recordings the twin's wheel friction is identified from (`../../identify/friction.py`), and nothing else is. They
 come from a test of its own, made on the stand, with no push in it: the recorded pushes (`../recorded-pushes/` and
 item 3B's validation set) measure the twin's error and are never used to set a twin parameter (twin verification
-plan, "Recorded pushes").
+plan, "Recorded pushes"). `../recorded-pushes/`, the verification plan and the generator below arrive with item 3B
+(#89); they are not in this part.
 
 All of it is synthetic, like RB-1. A real team records these on the robot. Here the reference model of
 `../../../rehearsal/reference-model/` stands in for the robot (`characterize.py` there, facilitators only); the twin
-does not read the reference model, only these files.
+does not read the reference model, only these files. `manifest.json` names that generator and its source commit,
+`36b6bcc`, a commit of item 3B's branch (#89), where `characterize.py` is.
+
+**The fit is not blind.** Before `friction.py` ran on these files, the person and the agent doing it had read item
+3B's first report, which states the reference model's settings (0.010 N·m of hinge friction, a 4 % deadband). The
+twin's value is the one `friction.py` computes from these files alone (0.0100 N·m); its break-away estimator was
+revised twice after the first look at the data, before any value went into the model (`../../README.md`, "Wheel
+hinge friction"). The fit is independent of the recorded pushes, not of knowing what the reference model was set to.
 
 ## The experiment
 

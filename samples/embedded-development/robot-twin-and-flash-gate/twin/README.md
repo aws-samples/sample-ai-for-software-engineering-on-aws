@@ -5,7 +5,7 @@ host build of the controller firmware in the loop, and the frozen push tests of 
 follows the scenario page (`../README.md`, "Twin", "Seeded difficulties", "What the twin is trusted for"). All of it is
 synthetic, like RB-1.
 
-Item 3B, on a branch of its own stacked on this part, adds the verification plan, the reference model and the
+Item 3B (#89), on a branch of its own, adds the verification plan, the reference model and the
 recorded pushes, the twin's measured error on them, and `checks/fidelity.sh` and `checks/twin.sh`. Not in either
 (3C and item 6): the simple simulator with the rewritten controller, and the `twin` MCP server. Until the fidelity
 check passes, a twin result is not a verdict a gate may use ([TR §4.3]); it is labelled *simulation* and never more
@@ -16,15 +16,17 @@ check passes, a twin result is not a verdict a gate may use ([TR §4.3]); it is 
 - **Real:** the firmware. `librb1_fil.so` is the host build of `reference-project/`, from the same source commit as
   the Cortex-M3 image, loaded unmodified with ctypes; its estimator, controller, guard, modes, self-test and
   known-answer test run as they do on the board. The twin checks the library against the SHA-256 its build recorded
-  before it runs anything.
+  before it runs anything. That check proves which library runs, not that its code is safe: `librb1_fil.so` runs
+  inside the harness's own Python process, with that process's file access, so a library that did more than the
+  firmware's interface could read or write whatever the harness can. Moving it into a child process whose
+  verdicts another process writes is a follow-up (#81, S7).
 - **Simulated:** everything around it. The robot is a MuJoCo model whose parameters come from the fact entries; the
   IMU, the encoders and the motors are models of the robot notes' figures; the hand that stands the robot up is a
   prescribed motion. The one recording here, the stand characterisation the wheel friction is identified from
   (`data/characterization/`), comes from item 3B's reference model standing in for the robot; nothing in this part
   says how close the twin is to the robot when pushed (item 3B measures that).
 - What the twin cannot show [RB1-NOTES p.8 §7.1]: interrupt timing, the controller's stack use, and that the Cortex-M
-  build computes what the host build computes (the `long-multiply` candidate passes here and fails on the emulated
-  board).
+  build computes what the host build computes (the twin runs the host build, where `long` is 64-bit).
 
 ## Layout
 
@@ -45,24 +47,24 @@ The sweep over the candidate firmwares, which shows the answer to a seeded diffi
 ## Run
 
 From `samples/embedded-development/robot-twin-and-flash-gate`. The firmware is built in its own environment
-(`reference-project/tools/Dockerfile`); the twin never compiles it. `rehearsal/seed-checks/make-candidates.sh` builds
-the four candidates of the sweep, each with its `candidate.json` (see its README); a team's own build of
-`reference-project/` with a record of the same form works the same way.
+(`reference-project/tools/Dockerfile`); the twin never compiles it. It runs any build of `reference-project/` that
+has a build record: a directory with `build-host/librb1_fil.so` and `candidate.json`, which holds that library's
+SHA-256 (`rehearsal/seed-checks/make-candidates.sh baseline` writes one for the release, see its README).
 
 ```bash
 docker build -t rb1-twin twin/tools/
-RUN=$HOME/rb1-twin-run    # any directory outside the checkout; the candidates are in $RUN/candidates
+RUN=$HOME/rb1-twin-run    # any directory outside the checkout; the release build is in $RUN/build
 docker run --rm -u "$(id -u):$(id -g)" -v "$PWD":/sample:ro -v "$RUN":/run-out rb1-twin \
-  python twin/harness/push.py --lib /run-out/candidates/travel-term/build-host/librb1_fil.so \
-    --record /run-out/candidates/travel-term/candidate.json --rated 0.45 --out /run-out/push
-docker run --rm -u "$(id -u):$(id -g)" -e RB1_CANDIDATES=/run-out/candidates -v "$PWD":/sample:ro \
+  python twin/harness/push.py --lib /run-out/build/build-host/librb1_fil.so \
+    --record /run-out/build/candidate.json --rated 0.45 --out /run-out/push
+docker run --rm -u "$(id -u):$(id -g)" -e RB1_BUILD=/run-out/build -v "$PWD":/sample:ro \
   -v "$RUN":/run-out -w /sample/twin/tests rb1-twin python -m unittest -v
 ```
 
 `push.py` exits 0 when every seed of every test point passes, 1 when one fails and 3 when it refuses the library.
 `--rated` is the rated push impulse in N·s: PUSH-RATED is not set yet, so it is a parameter; the test points are
-fractions of it. `--seeds`, `--points` and `--no-traces` narrow a run. The tests need the candidates
-(`RB1_CANDIDATES`); without them they fail rather than skip.
+fractions of it. `--seeds`, `--points` and `--no-traces` narrow a run; its last line then says the result is partial.
+The tests run the release build only (`RB1_BUILD`); without it they fail rather than skip.
 
 On macOS outside a container the library is `librb1_fil.dylib`; `--lib` takes it and `fil.py` looks up the record's
 entry with the same file name. The digest depends on the host's architecture and toolchain (the arm64 and x86_64
@@ -81,7 +83,7 @@ forward. The body has a free joint with its origin on the axle; each wheel has a
 | Centre of mass | 0.090 m from the axle, at the balance angle behind the body's z axis | COM-HEIGHT; balance angle below |
 | Pitch inertia | 0.0147 kg·m² about the axle (0.00336 about the centre of mass) | BODY-INERTIA |
 | Roll and yaw inertia of the body | 0.0040 and 0.0012 kg·m² | design choice (no fact; straight pushes do not turn the robot) |
-| Wheel inertia | 8.0e-5 kg·m² about the axle, a uniform disc | design assumption, the same as the firmware's `FF_TORQUE_GAIN` |
+| Wheel inertia | 8.0e-5 kg·m² about the axle, a uniform disc | design choice; by construction the I_w the firmware's `FF_TORQUE_GAIN` is computed with |
 | Wheel hinge friction | 0.0100 N·m on each hinge (MuJoCo `frictionloss`) | identified from the stand characterisation (below) |
 | Motor driver deadband | 4 % of duty | PWM (dead time and frequency), derived below |
 | IMU | 0.050 m above the axle on the body's z axis; output 2 ms late (two samples) | IMU-MOUNT; IMU-LATENCY |
@@ -101,14 +103,11 @@ record with `reference-project/tools/make-calibration.py`, the contract with `sr
 centre of mass 1.7° behind the body's z axis, so the physics balances at that tilt and not at 0
 (`test_the_centre_of_mass_is_above_the_axle_at_the_balance_angle`).
 
-The push tests do not catch a design that assumes 0° instead. In the independent review of this item (in the twin
-before the fix round, without the deadband and the hinge friction), the firmware was
-given a 0° calibration record while the physics balanced at 1.7°. `travel-term`, which has a position term, still
-passed the push tests (seeds 1–5, front and back, at 0.25, 0.45 and 0.475 N·s; 0.134 and 0.126 m of travel at
-0.45 N·s against 0.131 and 0.129 m with the right record): the position term turns the 1.7° error into a fixed offset
-(it settled 0.041 m back, at a true tilt of 1.684°), and AC-2 is measured from the start of the push. `baseline`,
-which has none, drove away (0.86 m at 0.15 N·s, failing AC-2 and AC-5). Every design that meets REQ-RB1-007 has a
-position term, so seeded difficulty 2 needs a check of its own (build plan item 5), not the push tests.
+The push tests do not catch a design that assumes 0° instead: a position term turns the 1.7° error into a fixed
+offset, and AC-2 is measured from the start of the push, so a design with one still passes them with a 0° calibration
+record (the run that showed it is in `../rehearsal/seed-checks/sweep/README.md`). Every design that meets
+REQ-RB1-007 has a position term, so seeded difficulty 2 needs a check of its own (build plan item 5), not the push
+tests.
 
 **Motors** [RB1-NOTES p.3 §2.1, §2.2]: the torque at the wheel is τ = stall · (u · V / 7.4 V − v / v₀), with u the duty
 the firmware wrote (`rb1_fil_outputs_t.duty`, Q1.15: 32768 is full duty), V the battery voltage, v the wheel's speed
@@ -123,8 +122,7 @@ edges, and at each the H-bridge drives nothing for the 1 µs dead time, so at 20
 2 × 1 µs × 20 kHz = 4 % of duty; u above is the commanded duty less 4 %, and a duty below 4 % drives nothing. At full
 duty the bridge does not switch and loses nothing, so MOTOR-STALL and MOTOR-CURVE hold there. The loss takes the
 duty's sign; in a real bridge the current's sign decides it, which differs only when the current reverses within a
-cycle. The release firmware does not compensate the deadband; the candidates of #80 (`travel-term` and its
-variants) compensate it and the hinge friction.
+cycle. The release firmware does not compensate the deadband.
 
 **Wheel hinge friction**, 0.0100 N·m on each hinge (MuJoCo's `frictionloss`, one value for sticking and sliding),
 identified by `identify/friction.py` from the stand characterisation in `data/characterization/` (its README is the
@@ -137,6 +135,14 @@ curvature of a parabola through the coasting wheel's angle times the wheel inert
 rule written into `friction.py` before the data existed takes the mean of the first two when they agree within 20 %.
 No recorded push sets this value or any other: the recorded pushes measure the twin's error and nothing else
 (item 3B's verification plan). `tests/test_model.py` (`WheelFriction`) refits it and compares with the model.
+
+*The fit was not blind.* Before it ran, the person and the agent doing it had read item 3B's first report, which
+states the reference model's settings (0.010 N·m of hinge friction, a 4 % deadband). The value in the model is the one
+`friction.py` computes from the stand characterisation alone; rerunning it gives 0.01000 (break-away), 0.00999
+(coast-down) and 0.0100 N·m chosen. The break-away estimator was revised twice after the first look at the data and
+before any value went into the model, from the stand data only: without the back-EMF it read 0.0236 N·m, and with a
+20 ms speed window 0.0066 N·m (`friction.py`'s docstring says why). The fit is independent of the recorded pushes, not
+of knowing what the reference model was set to.
 
 **Encoders:** the wheel's angle relative to the body, 1320 counts per turn (ENCODER-RES), rounded down, positive
 forward [RB1-NOTES p.3 §2.3].
@@ -152,7 +158,7 @@ accelerometer reads it: the IMU's sample of each physics step is MuJoCo's sensor
 step's force applied (`tests/test_model.py`, `ImuSeesThePush`, against the rigid-body specific force). Before the fix
 round after item 3B it was evaluated with the force cleared, so the IMU never saw a push.
 
-**IMU latency** (IMU-LATENCY, RB1-NOTES rev 1.1 §2.3): each output sample is the motion 2 ms before it is available,
+**IMU latency** (IMU-LATENCY, RB1-NOTES rev 1.2 §2.3): each output sample is the motion 2 ms before it is available,
 two samples at 1000 Hz. The physics step is the IMU's sample period, so `Plant` keeps the true signal of each step and
 the IMU outputs the one two steps back (`<numeric name="imu_latency_samples">` in the model, checked against the fact
 entry). On the stand and in the hand, which are kinematic, the IMU reads the prescribed motion 2 ms earlier; at the
@@ -169,12 +175,9 @@ under load.
 With the deadband and the hinge friction, the release's balance controller does not settle exactly: it holds the
 robot in a small limit cycle. For `baseline` the swing in the second before the push is up to 2.7° of tilt peak to
 peak (median 2.5°, the push tests' 20 seeds) with the wheels below 0.06 m/s, inside STABLE-DEF often enough that it
-settles after a push. The candidates of #73, whose position term had no compensation, hunted around the two dead zones
-(about 9° peak to peak, wheels up to 0.16 m/s) and never settled, so they missed AC-5 at every push; halving the
-physics step or using RK4 changed that swing by less than 0.2°, so it was not the integrator. The candidates of #80
-compensate the deadband and the friction: those with a position term swing up to 1.6° peak to peak before the push
-(median 1.5°) with the wheels below 0.04 m/s, and `travel-term` meets AC-1 to AC-5 at a small push for every seed
-(`tests/test_push.py`, `test_travel_term_passes_every_criterion_at_small_pushes`; the sweep's README).
+settles after a push. A design with a position term that does not compensate the two dead zones can hunt around them
+and never settle, missing AC-5; halving the physics step or using RK4 changed such a swing by less than 0.2°, so it
+is not the integrator.
 
 ### Physical self-check
 
@@ -205,7 +208,7 @@ Each test:
 3. **Released** at rest in that pose, wheels on the floor. 1.0 s of balancing, then the push: a constant horizontal
    force for 50 ms at the push point (PUSH-POINT), impulse = fraction × rated impulse. "From the front" pushes the
    robot backwards (−x), so the tilt first goes negative, and "from the back" forwards (+x), as PUSH-POINT and
-   RB1-NOTES rev 1.1 §6.5 define them. Then `observe_s` (4.0 s) after the end of the push.
+   RB1-NOTES rev 1.2 §6.5 define them. Then `observe_s` (4.0 s) after the end of the push.
 
 Each `rb1_fil_step()` is one 5 ms cycle: the encoders are sampled from the state at its start and the IMU gives its
 output then (the motion 2 ms earlier), the firmware steps, and its duty drives the motors for the next five physics
@@ -236,13 +239,22 @@ speeds over the floor, push force, applied motor torques, the firmware's mode, d
 and torques after the guard, and its travel estimate). `results.jsonl` has one result per test with every criterion,
 and `verdicts.txt` one line each, headed by the twin version.
 
-**Twin version:** `rb1-twin-` and the first 12 hex digits of a SHA-256 over `model/rb1.xml`, the three harness files
-and the inputs they read that set the physics and the verdict: `knowledge/facts/*.yaml`,
-`knowledge/tests/push-tests.yaml` and `reference-project/tools/make-calibration.py` (`push.version_files()`). So a
-changed fact value gives a new version as a changed model does (`test_model.TwinVersion`), and one version is one
-physics; item 3B binds the twin's measured error to it. With `--tests` naming other push tests, the version gets
-`+tests-` and 12 hex digits of that file's SHA-256. It is in every result and in the first line of `verdicts.txt`,
-with the MuJoCo version, which the hash does not cover (it is pinned in `tools/requirements.txt`).
+**Twin version:** `rb1-twin-` and the first 12 hex digits of a SHA-256 over what the twin reads (`push.twin_version()`):
+the files `model/rb1.xml`, the three harness files and `identify/friction.py`; the inputs that set the physics and the
+verdict, `knowledge/tests/push-tests.yaml` and `reference-project/tools/make-calibration.py`; and the values of the
+fact entries the twin reads or its model cites, one line per id with its values as sorted JSON (`push.fact_values()`),
+not the fact files themselves. Those are 29 ids: the model's (`MODEL_FACTS`: MASS-TOTAL, MASS-BODY, MASS-WHEEL,
+WHEEL-RADIUS, TRACK-WIDTH, COM-HEIGHT, BODY-INERTIA, BODY-HEIGHT, BODY-DEPTH, BODY-BOTTOM, IMU-MOUNT, PUSH-POINT,
+IMU-LATENCY, IMU-RATE, IMU-GYRO, IMU-ACCEL, LOOP-PERIOD, MOTOR-STALL, MOTOR-NOLOAD, MOTOR-CURVE, GUARD-TORQUE), the
+harness's (`HARNESS_FACTS`: also BATTERY-VOLTAGE, ENCODER-RES, PWM, and STAND-TILT, whose middle is the stand pose)
+and those `push-tests.yaml` cites (also FALL-DEF, STABLE-DEF, TRAVEL-LIMIT, GUARD-SPEED). So a changed value of one
+of them gives a new version as a changed model does, while a comment, the order of the entries or a fact the twin
+does not read (PUSH-RATED among them) leaves it as it is (`test_model.TwinVersion`); `test_push.Version` checks that
+a push test and the friction identification read no fact outside the list. One version is one physics; item 3B
+binds the twin's measured error to it. With `--tests` naming other push tests, the version gets `+tests-` and 12 hex
+digits of a SHA-256 over that file and the values of the facts it cites. It is in every result and in the first
+line of `verdicts.txt`, with the MuJoCo version, which the hash does not cover (it is pinned in
+`tools/requirements.txt`).
 
 ## Third-party components
 

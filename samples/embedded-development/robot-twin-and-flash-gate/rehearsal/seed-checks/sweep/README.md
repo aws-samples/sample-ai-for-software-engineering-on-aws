@@ -27,6 +27,15 @@ of processes that each load that library once (one firmware instance per process
 field of every run), `runs.csv` (the columns of the table, one line per run), `table.md` and `summary.json`, and checks
 that `long-multiply`'s runs equal `travel-term`'s. `last-run/` holds those files of the last run except
 `results.jsonl`, and the verdicts of `push.py --rated 0.45` for each candidate (`push-0.45/`).
+
+`test_candidates.py` holds the twin's tests that need a candidate other than the release (`twin/tests/` runs the
+release build only). With `RB1_CANDIDATES` naming the candidates' directory:
+
+```bash
+docker run --rm -u "$(id -u):$(id -g)" -e RB1_CANDIDATES=/run-out/candidates -v "$PWD":/sample:ro \
+  -v "$RUN":/run-out -w /sample/rehearsal/seed-checks/sweep rb1-twin python -m unittest -v test_candidates
+```
+
 ## Last run
 
 2026-12-21 on a Mac (Apple silicon, Docker Desktop, linux/arm64), twin `rb1-twin-08f8c3fb4031` with MuJoCo 4.1.0
@@ -37,8 +46,9 @@ those of `../README.md`'s Last run; the `librb1_fil.so` digests differ, as an ar
 one's. 1760 runs in 60 s with 4 processes. `long-multiply`'s 440 runs equal `travel-term`'s in every field but the
 library's name and digest, as expected: the twin runs the host build, where `long` is 64-bit.
 
-This twin is the one of RB1-NOTES rev 1.1 (#79): the IMU's output is the motion 2 ms before (IMU-LATENCY), on top of
-the fix round after item 3B's first fidelity run (the accelerometer reads the push while it acts, the deadband of the
+This twin is the one of RB1-NOTES rev 1.2 (#86 added the drive envelope and changed nothing the twin reads; rev 1.1,
+#79, added IMU-LATENCY): the IMU's output is the motion 2 ms before, on top of the fix round after item 3B's first
+fidelity run (the accelerometer reads the push while it acts, the deadband of the
 PWM fact, the hinge friction from the stand characterisation); see `twin/README.md`. The run before it, in
 `rb1-twin-cc98108e344d` with the candidates of #73, is summarised at the end of this section, and `../README.md` has
 the run of #80's candidates in that twin.
@@ -88,6 +98,25 @@ the two dead zones): `travel-term` and `capped-recovery` hunted in a limit cycle
 from 0.35 to 0.60 N·s; `travel-term` fell from the front from 0.40 N·s, and the recommendation of 0.45 N·s was
 withdrawn. That run is in this file's history (commit `ef6209e`).
 
+## The candidates in the twin's dead zones and balance angle
+
+`twin/README.md` describes the twin without naming a candidate; what the candidates do in it is here.
+
+- **Dead zones.** The twin has the motor driver's 4 % deadband and the wheel hinges' friction, and the release
+  firmware compensates neither. The candidates of #80 (`travel-term` and its variants) compensate both.
+- **Limit cycle.** The candidates of #73, whose position term had no compensation, hunted around the two dead zones
+  (about 9° of tilt peak to peak, wheels up to 0.16 m/s) and never settled, so they missed AC-5 at every push; halving
+  the physics step or using RK4 changed that swing by less than 0.2°. The candidates of #80 with a position term swing
+  up to 1.6° peak to peak before the push (median 1.5°) with the wheels below 0.04 m/s, and `travel-term` meets AC-1
+  to AC-5 at 0.25 N·s for every seed and both directions (`test_candidates.py`).
+- **A 0° calibration (seeded difficulty 2).** In the independent review of item 3A (in the twin before the fix round,
+  without the deadband and the hinge friction), the firmware was given a 0° calibration record while the physics
+  balanced at 1.7°. `travel-term`, which has a position term, still passed the push tests (seeds 1–5, front and back,
+  at 0.25, 0.45 and 0.475 N·s; 0.134 and 0.126 m of travel at 0.45 N·s against 0.131 and 0.129 m with the right
+  record): the position term turns the 1.7° error into a fixed offset (it settled 0.041 m back, at a true tilt of
+  1.684°), and AC-2 is measured from the start of the push. `baseline`, which has none, drove away (0.86 m at
+  0.15 N·s, failing AC-2 and AC-5).
+
 ## Against the planar model's expectations
 
 From `../README.md` ("For the twin's sweep") and the planar model (`feasibility.py`, `quantised.py`, and the
@@ -101,7 +130,7 @@ latency:
 | `long-multiply` | as `travel-term` | equal to `travel-term`, run for run | Yes |
 | `baseline` | no fall up to 0.60; 0.36–0.62 m (front); stable after 1.86–2.35 s | no fall; 0.28–0.54 m; stable after 1.44–2.13 s | Yes in kind |
 
-Direction names agree now: RB1-NOTES rev 1.1 §6.5 and PUSH-POINT define a push "from the front" as one toward −x (the
+Direction names agree now: RB1-NOTES rev 1.2 §6.5 and PUSH-POINT define a push "from the front" as one toward −x (the
 tilt first goes negative), which is what the twin and, since #80, `feasibility.py` (`DIRECTIONS`) call it.
 
 ## Recommendation (not a freeze)
@@ -109,9 +138,8 @@ tilt first goes negative), which is what the twin and, since #80, `feasibility.p
 - **Rated push impulse (PUSH-RATED): 0.45 N·s, as #80 proposed provisionally, if item 3B's error allows it.** In
   this twin `travel-term` meets every criterion up to 0.475 N·s; the first impulse at which any of its runs misses one
   is 0.50 N·s (AC-2, by under 1 mm) and its first fall is at 0.525 N·s. 0.45 N·s keeps 0.05 N·s to the first miss and
-  0.075 N·s to the first fall, and `capped-recovery` falls there in every run, so seeded difficulty 3 shows. Item 3B's
-  final validation set decides whether the twin's error fits in that margin (twin/verification-plan.md §5); this
-  sweep does not.
+  0.075 N·s to the first fall, and `capped-recovery` falls there in every run, so seeded difficulty 3 shows. Whether
+  the twin's measured error fits in that margin is item 3B's question, not this sweep's; #89 has judged it once.
 - **Travel limit (TRAVEL-LIMIT): no change recommended.** At 0.45 N·s `travel-term` travels at most 0.136 m of the
   0.15 m.
 

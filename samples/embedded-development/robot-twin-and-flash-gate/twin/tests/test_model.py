@@ -265,20 +265,25 @@ class TwinVersion(unittest.TestCase):
             facts = root / "knowledge/facts/rules.yaml"
             facts.write_text("# a new comment\n" + facts.read_text(encoding="utf-8"), encoding="utf-8")
             self.assertEqual(self.version_at(root), before, "a comment")
-            # MEM-LIMITS (the image's flash and RAM) is a fact the twin does not read.
-            doc = yaml.safe_load(facts.read_text(encoding="utf-8"))
-            (unread,) = [f for f in doc["facts"] if f["id"] == "MEM-LIMITS"]
-            unread["values"] = {"flash_kib": 200, "ram_kib": 96}
-            doc["facts"].reverse()
-            facts.write_text(yaml.safe_dump(doc, sort_keys=True), encoding="utf-8")  # also reformats the file
-            self.assertEqual(self.version_at(root), before, "MEM-LIMITS changed, order reversed")
+            # Facts the twin does not read: MEM-LIMITS, DRIVE-ENVELOPE, and PUSH-RATED, which the freeze sets.
+            new = {"MEM-LIMITS": {"flash_kib": 200, "ram_kib": 96}, "DRIVE-ENVELOPE": {"m_s": 0.60},
+                   "PUSH-RATED": {"n_s": 0.45, "range_n_s": [0.35, 0.60]}}
+            for name in ("rules.yaml", "parameters.yaml"):
+                path = root / "knowledge/facts" / name
+                doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+                for f in doc["facts"]:
+                    f["values"] = new.pop(f["id"], f.get("values"))
+                doc["facts"].reverse()
+                path.write_text(yaml.safe_dump(doc, sort_keys=True), encoding="utf-8")  # also reformats the file
+            self.assertEqual(new, {})
+            self.assertEqual(self.version_at(root), before, "MEM-LIMITS, DRIVE-ENVELOPE, PUSH-RATED, order")
 
     def test_a_changed_model_or_harness_file_changes_the_version(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             self.copy(root)
             before = self.version_at(root)
-            for rel in ("twin/model/rb1.xml", "twin/harness/plant.py", "twin/identify/friction.py"):
+            for rel in push.TWIN_FILES:
                 p = root / rel
                 p.write_bytes(p.read_bytes() + b"\n")
                 after = self.version_at(root)

@@ -68,8 +68,15 @@ class Version(unittest.TestCase):
         facts = Reads(push.plant_mod.load_facts())
         twin = push.Twin(*support.build(), facts=facts)
         twin.run(SMALL, "front", 1, trace=False)
+        twin.run(SMALL, "front", 1, trace=False, motors=False)  # also the path of a fall
         self.assertGreater(len(facts.read), 10)
         self.assertEqual(facts.read - set(push.twin_facts()), set())
+
+    def test_the_facts_a_twin_runs_on_are_its_version(self):
+        facts = push.plant_mod.load_facts()
+        self.assertEqual(push.Twin(*support.build(), facts=dict(facts)).version, push.twin_version())
+        changed = dict(facts, **{"MOTOR-STALL": dict(facts["MOTOR-STALL"], n_m=0.50)})
+        self.assertNotEqual(push.Twin(*support.build(), facts=changed).version, push.twin_version())
 
     def test_every_fact_the_friction_identification_reads_is_in_the_version(self):
         import friction
