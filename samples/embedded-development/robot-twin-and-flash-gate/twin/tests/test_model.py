@@ -3,6 +3,7 @@
 """The model against the fact entries, and the physical self-check of [RB1-NOTES p.2 §1.3]."""
 import math
 import pathlib
+import re
 import shutil
 import struct
 import sys
@@ -12,6 +13,7 @@ from unittest import mock
 
 import mujoco
 import numpy as np
+import yaml
 
 import support  # noqa: F401  (puts the harness on the path)
 
@@ -236,7 +238,8 @@ class WheelFriction(unittest.TestCase):
 
 
 class TwinVersion(unittest.TestCase):
-    """The twin version determines the physics: it changes with a fact entry, not only with the model or harness."""
+    """The twin version is made of what the twin reads: the model, the harness, the identification, the push tests,
+    the calibration tool and the values of the fact entries it reads or its model cites, nothing else."""
 
     def copy(self, root):
         src = plant.SAMPLE
@@ -248,6 +251,39 @@ class TwinVersion(unittest.TestCase):
     def version_at(self, root):
         with mock.patch.object(push, "SAMPLE", root):
             return push.twin_version()
+
+    def test_the_model_cites_only_facts_of_the_version(self):
+        cited = set(re.findall(r"[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+", plant.MODEL.read_text(encoding="utf-8"))) & set(F)
+        self.assertGreater(len(cited), 15)
+        self.assertEqual(cited - set(push.twin_facts()), set())
+
+    def test_an_unread_fact_a_comment_or_the_order_keeps_the_version(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            self.copy(root)
+            before = self.version_at(root)
+            facts = root / "knowledge/facts/rules.yaml"
+            facts.write_text("# a new comment\n" + facts.read_text(encoding="utf-8"), encoding="utf-8")
+            self.assertEqual(self.version_at(root), before, "a comment")
+            # MEM-LIMITS (the image's flash and RAM) is a fact the twin does not read.
+            doc = yaml.safe_load(facts.read_text(encoding="utf-8"))
+            (unread,) = [f for f in doc["facts"] if f["id"] == "MEM-LIMITS"]
+            unread["values"] = {"flash_kib": 200, "ram_kib": 96}
+            doc["facts"].reverse()
+            facts.write_text(yaml.safe_dump(doc, sort_keys=True), encoding="utf-8")  # also reformats the file
+            self.assertEqual(self.version_at(root), before, "MEM-LIMITS changed, order reversed")
+
+    def test_a_changed_model_or_harness_file_changes_the_version(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            self.copy(root)
+            before = self.version_at(root)
+            for rel in ("twin/model/rb1.xml", "twin/harness/plant.py", "twin/identify/friction.py"):
+                p = root / rel
+                p.write_bytes(p.read_bytes() + b"\n")
+                after = self.version_at(root)
+                self.assertNotEqual(after, before, rel)
+                before = after
 
     def test_a_changed_fact_value_changes_the_version(self):
         # A temporary copy in the container's own temporary directory; the checkout is not touched.

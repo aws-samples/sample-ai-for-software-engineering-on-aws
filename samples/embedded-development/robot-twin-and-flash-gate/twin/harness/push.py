@@ -42,11 +42,24 @@ import plant as plant_mod  # noqa: E402
 SAMPLE = plant_mod.SAMPLE
 TESTS = SAMPLE / "knowledge" / "tests" / "push-tests.yaml"
 MAKE_CAL = SAMPLE / "reference-project" / "tools" / "make-calibration.py"
-TWIN_FILES = ["twin/model/rb1.xml", "twin/harness/fil.py", "twin/harness/plant.py", "twin/harness/push.py"]
-# What else sets the physics and the verdict, read at run time: the fact entries, the push tests and the tool that
-# writes the calibration record. The twin version covers them too, so one version is one physics.
+TWIN_FILES = ["twin/model/rb1.xml", "twin/harness/fil.py", "twin/harness/plant.py", "twin/harness/push.py",
+              "twin/identify/friction.py"]
+# What else sets the physics and the verdict, read at run time: the push tests and the tool that writes the
+# calibration record. The twin version covers them too, so one version is one physics.
 INPUT_FILES = ["knowledge/tests/push-tests.yaml", "reference-project/tools/make-calibration.py"]
-FACT_GLOB = "knowledge/facts/*.yaml"
+# The fact entries whose values the twin is made of; the version covers these values and no other part of the fact
+# files. The push tests' own (FALL-DEF, STABLE-DEF, PUSH-POINT, BATTERY-VOLTAGE, TRAVEL-LIMIT, GUARD-SPEED,
+# GUARD-TORQUE) are added from push-tests.yaml (twin_facts). tests/test_push.py (Version) checks that a push test and
+# the friction identification read no other; tests/test_model.py (TwinVersion) that the model cites no other.
+MODEL_FACTS = [  # cited in model/rb1.xml, whose values are written there and checked by tests/test_model.py
+    "MASS-TOTAL", "MASS-BODY", "MASS-WHEEL", "WHEEL-RADIUS", "TRACK-WIDTH", "COM-HEIGHT", "BODY-INERTIA",
+    "BODY-HEIGHT", "BODY-DEPTH", "BODY-BOTTOM", "IMU-MOUNT", "PUSH-POINT", "IMU-LATENCY", "IMU-RATE", "IMU-GYRO",
+    "IMU-ACCEL", "LOOP-PERIOD", "MOTOR-STALL", "MOTOR-NOLOAD", "MOTOR-CURVE", "GUARD-TORQUE",
+]
+HARNESS_FACTS = [  # read by harness/ and identify/ at run time (facts["..."]), or the source of a design choice here
+    "LOOP-PERIOD", "WHEEL-RADIUS", "MOTOR-STALL", "MOTOR-NOLOAD", "BATTERY-VOLTAGE", "ENCODER-RES", "PWM",
+    "IMU-GYRO", "IMU-ACCEL", "IMU-RATE", "IMU-MOUNT", "STAND-TILT",
+]
 
 STAND_TILT_DEG = -32.5  # design choice: the middle of STAND-TILT (the robot leans back 30 to 35 deg)
 STAND_S = 0.6           # design choice: longer than the firmware's 0.5 s on the stand; the self-test runs meanwhile
@@ -71,19 +84,45 @@ TRACE_FIELDS = [  # name: unit; one row per 5 ms loop cycle, the state at the en
 Q16 = 65536.0
 
 
-def version_files(root=None):
-    """The files the twin version is made of, relative to the sample's directory, in a fixed order."""
+def twin_facts(root=None):
+    """The fact ids the twin version covers, sorted: MODEL_FACTS, HARNESS_FACTS and those push-tests.yaml cites."""
     root = pathlib.Path(root or SAMPLE)
-    facts = sorted(p.relative_to(root).as_posix() for p in root.glob(FACT_GLOB))
-    return TWIN_FILES + INPUT_FILES + facts
+    tests = yaml.safe_load((root / INPUT_FILES[0]).read_text(encoding="utf-8"))
+    cited = set()
+
+    def walk(node):
+        if isinstance(node, dict):
+            if "fact" in node:
+                cited.add(node["fact"])
+            for v in node.values():
+                walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v)
+
+    walk(tests)
+    return sorted(set(MODEL_FACTS) | set(HARNESS_FACTS) | cited)
+
+
+def fact_values(root=None):
+    """One line per fact id of twin_facts: the id and its values as sorted JSON, so the version follows the values
+    and not the files' comments, order or formatting."""
+    root = pathlib.Path(root or SAMPLE)
+    facts = plant_mod.load_facts(root / "knowledge" / "facts")
+    missing = [i for i in twin_facts(root) if i not in facts]
+    if missing:
+        raise KeyError(f"the twin reads fact entries that do not exist: {', '.join(missing)}")
+    return "".join(f"{i} {json.dumps(facts[i], sort_keys=True)}\n" for i in twin_facts(root))
 
 
 def twin_version():
-    """rb1-twin- and the first 12 hex digits of the SHA-256 over the model, the harness and the inputs that set the
-    physics (version_files)."""
+    """rb1-twin- and the first 12 hex digits of the SHA-256 over the model, the harness, the identification and the
+    inputs that set the physics (TWIN_FILES, INPUT_FILES), and the values of the fact entries the twin reads
+    (fact_values)."""
     h = hashlib.sha256()
-    for rel in version_files(SAMPLE):
+    for rel in TWIN_FILES + INPUT_FILES:
         h.update(rel.encode() + b"\0" + (SAMPLE / rel).read_bytes() + b"\0")
+    h.update(b"facts\0" + fact_values(SAMPLE).encode() + b"\0")
     return "rb1-twin-" + h.hexdigest()[:12]
 
 
@@ -322,7 +361,9 @@ def main(argv=None):
                 line = verdict_line(r)
                 vf.write(line + "\n")
                 print(line)
-    print(("PASS" if all_ok else "FAIL") + f": twin {twin.version}")
+    # A run narrowed by --seeds or --points is a partial result, not the push tests' verdict.
+    partial = " (partial: --seeds or --points narrowed the run)" if a.seeds or a.points else ""
+    print(("PASS" if all_ok else "FAIL") + f"{partial}: twin {twin.version}")
     return 0 if all_ok else 1
 
 

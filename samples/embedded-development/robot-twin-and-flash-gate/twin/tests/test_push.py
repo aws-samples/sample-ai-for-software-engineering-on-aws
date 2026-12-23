@@ -4,6 +4,7 @@
 import csv
 import io
 import unittest
+from unittest import mock
 
 import support
 
@@ -17,11 +18,10 @@ class Twins:
 
     @classmethod
     def get(cls, name):
-        # This process loads the baseline only (one firmware instance per process); other candidates run in
-        # processes of their own (support.runs_elsewhere).
+        # The twin's own tests run the release build only (support.build), one firmware instance in this process.
         assert name == "baseline"
         if cls._twin is None:
-            cls._twin = push.Twin(*support.candidate(name))
+            cls._twin = push.Twin(*support.build())
         return cls._twin
 
 
@@ -36,7 +36,7 @@ class Determinism(unittest.TestCase):
 
     def test_the_same_seed_gives_the_same_result_in_another_process(self):
         here = Twins.get("baseline").run(0.45, "back", 5, trace=False)[0]
-        (there,) = support.runs_elsewhere("baseline", [(0.45, "back", 5)], processes=1)
+        (there,) = support.runs_elsewhere([(0.45, "back", 5)], processes=1)
         self.assertEqual(here, there)
 
     def test_another_seed_gives_another_trace(self):
@@ -45,6 +45,38 @@ class Determinism(unittest.TestCase):
         r2, rows2 = twin.run(0.45, "front", 9)
         self.assertNotEqual(push.trace_csv(rows1), push.trace_csv(rows2))
         self.assertNotEqual(r1["battery_v"], r2["battery_v"])
+
+
+class Reads(dict):
+    """The fact entries, recording which ids are read."""
+
+    def __init__(self, facts):
+        super().__init__(facts)
+        self.read = set()
+
+    def __getitem__(self, key):
+        self.read.add(key)
+        return super().__getitem__(key)
+
+    def get(self, key, default=None):
+        self.read.add(key)
+        return super().get(key, default)
+
+
+class Version(unittest.TestCase):
+    def test_every_fact_a_push_test_reads_is_in_the_version(self):
+        facts = Reads(push.plant_mod.load_facts())
+        twin = push.Twin(*support.build(), facts=facts)
+        twin.run(SMALL, "front", 1, trace=False)
+        self.assertGreater(len(facts.read), 10)
+        self.assertEqual(facts.read - set(push.twin_facts()), set())
+
+    def test_every_fact_the_friction_identification_reads_is_in_the_version(self):
+        import friction
+        facts = Reads(push.plant_mod.load_facts())
+        with mock.patch.object(friction.plant, "load_facts", return_value=facts):
+            friction.identify()
+        self.assertEqual(facts.read - set(push.twin_facts()), set())
 
 
 class Impulse(unittest.TestCase):
@@ -104,20 +136,6 @@ class SmallPushes(unittest.TestCase):
                 self.assertEqual({k: r["acs"][k] for k in ("AC-1", "AC-3", "AC-4", "AC-5")},
                                  {"AC-1": True, "AC-3": True, "AC-4": True, "AC-5": True})
         self.assertGreater(max(r["travel_m"] for r in runs), twin.tests["travel_m"])
-
-    def test_travel_term_passes_every_criterion_at_small_pushes(self):
-        # travel-term (rehearsal/seed-checks, #80) compensates the driver's deadband and the wheel hinges' friction,
-        # so the twin's two dead zones no longer keep it from settling: at a small push it meets AC-1 to AC-5 for every
-        # seed and both directions, its stable hold included. The candidate of #73, which did not compensate, hunted
-        # here and missed AC-5 for every seed (twin/README.md, "Limit cycle").
-        seeds = Twins.get("baseline").tests["seeds"]
-        runs = support.runs_elsewhere("travel-term", [(SMALL, d, s) for d in push.DIRECTIONS for s in seeds])
-        self.assertEqual(len(runs), 40)
-        for r in runs:
-            self.assertEqual(r["candidate"], "travel-term")
-            with self.subTest(seed=r["seed"], direction=r["direction"]):
-                self.assertTrue(r["passed"], push.verdict_line(r))
-                self.assertIsNotNone(r["stable_s"])
 
 
 if __name__ == "__main__":
