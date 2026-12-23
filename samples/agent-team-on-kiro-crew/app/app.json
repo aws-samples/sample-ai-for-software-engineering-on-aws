@@ -1,10 +1,10 @@
 {
   "name": "aidlc-team",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "displayName": "AI-DLC 多 Agent 团队",
   "description": "A team of AI-DLC expert agents on Kiro Crew: from a one-sentence requirement through human gates, company checks and an independent review to a local deployment, with a live team board and a CTO view.",
   "author": "aws-samples",
-  "minKiroCrewVersion": "0.8.0",
+  "minKiroCrewVersion": "0.16.0",
   "backend": {
     "hooks": {
       "routes": "backend.routes:register_routes",
@@ -12,6 +12,23 @@
       "on_shutdown": "backend.hooks:on_shutdown"
     }
   },
+  "agents": [
+    "agents/aidlc-product-agent.json",
+    "agents/aidlc-product-lead-agent.json",
+    "agents/aidlc-architect-agent.json",
+    "agents/aidlc-architecture-reviewer-agent.json",
+    "agents/aidlc-design-agent.json",
+    "agents/aidlc-developer-agent.json",
+    "agents/aidlc-quality-agent.json",
+    "agents/aidlc-devsecops-agent.json",
+    "agents/aidlc-compliance-agent.json",
+    "agents/aidlc-pipeline-deploy-agent.json",
+    "agents/aidlc-aws-platform-agent.json",
+    "agents/aidlc-operations-agent.json",
+    "agents/aidlc-delivery-agent.json",
+    "agents/aidlc-composer-agent.json",
+    "agents/taoyuan-motion-agent.json"
+  ],
   "ui": {
     "entry": "dist/index.mjs",
     "pages": [

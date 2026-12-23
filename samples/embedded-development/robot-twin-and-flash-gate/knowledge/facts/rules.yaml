@@ -1,4 +1,4 @@
-# Rules and limits extracted from RB1-NOTES rev 1.1 and REQ-RB1-007. Synthetic, written for this sample.
+# Rules and limits extracted from RB1-NOTES rev 1.2 and REQ-RB1-007. Synthetic, written for this sample.
 # Every entry cites its page and section, or the requirement; tools/check_knowledge.py checks that its numbers are
 # there.
 facts:
@@ -10,6 +10,11 @@ facts:
   statement: The actuator guard limits the commanded wheel speed at the tyre.
   values: {m_s: 0.80}
   source: '[RB1-NOTES p.4 §3.3]'
+- id: DRIVE-ENVELOPE
+  statement: In normal use the main computer commands drive targets within plus or minus 0.70 m/s; GUARD-SPEED is a
+    protective limit, not an operating point. The controller does not hold the target to the drive envelope.
+  values: {m_s: 0.70}
+  source: '[RB1-NOTES p.5 §4.2]'
 - id: GUARD-TORQUE
   statement: The actuator guard limits the commanded torque per wheel to 70 % of the stall torque.
   values: {n_m: 0.315, percent: 70}
@@ -42,9 +47,15 @@ facts:
     erase destroys it.
   source: '[RB1-NOTES p.6 §5.2]'
 - id: BOOT-TRIAL
-  statement: A new image is swapped in only with a valid signature, runs as a trial, confirms itself in its image
-    trailer in the primary slot, and is swapped back at the next reset unless it confirmed itself. The flash gate, not
-    the bootloader, refuses a lower sequence number.
+  statement: A new image is swapped in only with a valid signature and a sequence number not lower than the primary
+    slot's (BOOT-DOWNGRADE), runs as a trial, confirms itself in its image trailer in the primary slot, and is swapped
+    back at the next reset unless it confirmed itself.
+  source: '[RB1-NOTES p.6 §5.4]'
+- id: BOOT-DOWNGRADE
+  statement: The bootloader refuses a new image in the secondary slot whose version, compared with the sequence number
+    as the build number, is lower than that of the image in the primary slot; the same sequence number passes. The flash
+    gate also refuses a lower sequence number. Going back to older code is a new release, the old code signed again with
+    a higher sequence number, or a restore of the full backup. The swap back of an unconfirmed trial is not compared.
   source: '[RB1-NOTES p.6 §5.4]'
 - id: SELF-TEST
   statement: Within 2 s of starting, the firmware checks the IMU, 10 loop periods with the motors disabled, the guard
@@ -81,3 +92,22 @@ facts:
     0.5 s; the hold starts within 2.0 s of the end of the push.
   values: {deg: 3, m_s: 0.05, hold_s: 0.5, within_s: 2.0}
   source: 'REQ-RB1-007 AC-5'
+- id: DRIVE-PROFILE
+  statement: A drive test starts from standstill, commands a target speed as a step or as a ramp of 2 m/s^2, holds it
+    for 6 s, then sends the stop command.
+  values: {ramp_m_s2: 2, hold_s: 6}
+  source: 'REQ-RB1-007 AC-8'
+- id: DRIVE-TILT
+  statement: Throughout a drive test the tilt stays within 15 degrees of the calibrated balance angle.
+  values: {deg: 15}
+  source: 'REQ-RB1-007 AC-8'
+- id: STOP-TRAVEL
+  statement: The largest travel from where the robot was at the stop command of a drive test to the end of the
+    observation stays within the limit. To be confirmed with the twin's measured error.
+  values: {m: 0.70}
+  source: 'REQ-RB1-007 AC-9'
+- id: STOP-STABLE
+  statement: After the stop command of a drive test the robot is stable as STABLE-DEF defines it (tilt, wheel speed,
+    hold), with the hold starting within 3.0 s of the command.
+  values: {within_s: 3.0}
+  source: 'REQ-RB1-007 AC-9'

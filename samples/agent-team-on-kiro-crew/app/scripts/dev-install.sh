@@ -13,6 +13,9 @@
 # owner's consent, normally in the enable dialog; the flag sends that consent as the owner instead.
 # Later disable/update/enable cycles keep it.
 #
+# Team agents: the app ships the team's agents (`agents` in app.json). This writes them to agents/ from the AI-DLC
+# expert definitions in ../vendor (example/agents/make_templates.py); Kiro Crew registers them on enable.
+#
 # Backend hooks are only re-imported on enable, so this always disables before updating, and it NEVER
 # uninstalls (an uninstall drops the app's trust grant).
 set -euo pipefail
@@ -69,6 +72,9 @@ if [ "$BUILD" = 1 ] && [ -f "$ROOT/ui/package.json" ]; then
     exit 1
   fi
 fi
+
+echo "== team agents -> agents/ (from the AI-DLC expert definitions)"
+$PY3 "$ROOT/../example/agents/make_templates.py" "$ROOT/../vendor/aidlc-workflows/agents" "$ROOT/agents"
 
 echo "== install or update"
 installed=$("$KCAPI" GET "/api/apps/${APP}" | $PY3 -c 'import json,sys

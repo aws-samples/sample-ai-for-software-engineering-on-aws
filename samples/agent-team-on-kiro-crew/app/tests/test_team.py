@@ -643,7 +643,7 @@ def test_an_optional_member_not_on_crew_sits_the_run_out_and_its_checks_are_not_
         assert run.leave_out_unhired(None) == []  # Crew not read: everyone stays in
         assert run.leave_out_unhired({"aidlc-product-agent", "aidlc-developer-agent"}) == ["motion"]
         assert run.lane("motion")["status"] == "skipped" and run.lane("motion")["summary"] == "未入职"
-        assert kinds(run, "skipped")[-1]["text"] == ("动效：Crew「代理」里还没有 taoyuan-motion-agent（未入职），这次不参与；"
+        assert kinds(run, "skipped")[-1]["text"] == ("动效：app 里还没有 agent taoyuan-motion-agent（未入职），这次不参与；"
                                                     "归它的检查（tests/ux-motion*）这次不跑")
         await until(run, mgr, behave, lambda: run.lane("pm").get("gate") == "pending")
         assert await run.gate("pm", "approve")
@@ -765,8 +765,8 @@ def test_only_a_run_that_delivered_can_be_signed_off(tmp_path):
 
 
 def test_a_role_whose_crew_member_is_missing_waits_and_starts_once_it_is_added(tmp_path):
-    """A role names a Crew member 「代理」 does not have: it is held with one event instead of silently booting the
-    template of that name; adding the member lets it start on the next tick."""
+    """A role names an agent the app has not registered: it is held with one event instead of silently booting
+    Crew's default agent; adding the member lets it start on the next tick."""
     team = mini_team()
     team["workspace"] = "taoyuan"
     for r in team["roles"]:
@@ -780,7 +780,7 @@ def test_a_role_whose_crew_member_is_missing_waits_and_starts_once_it_is_added(t
         await run.tick()
         assert run.lane("pm")["status"] == "waiting" and run.lane("pm")["awaiting_member"] == "aidlc-product-agent"
         held = kinds(run, "member")
-        assert len(held) == 1 and held[0]["text"] == "产品经理没开工：Crew「代理」里还没有成员 aidlc-product-agent，加上就自动开工"
+        assert len(held) == 1 and held[0]["text"] == "产品经理没开工：app 里还没有 agent aidlc-product-agent，加上就自动开工"
         await run.tick()  # still missing: no second event
         assert len(kinds(run, "member")) == 1 and not mgr.spawned
         members.add("aidlc-product-agent")
