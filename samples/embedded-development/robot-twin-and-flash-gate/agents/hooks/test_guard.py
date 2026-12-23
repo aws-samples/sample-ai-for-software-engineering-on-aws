@@ -203,6 +203,42 @@ class Guard(unittest.TestCase):
         e = {"tool_name": "write", "cwd": os.path.join(SCENARIO, "app"), "tool_input": {"path": "../checks/frozen.json"}}
         self.assertEqual(run(e)[0], 2, "the freeze record, by a path relative to the session's folder")
 
+    def test_git_putting_back_the_frozen_folders_of_the_scenario(self):
+        """#83 review: `git -C <scenario> checkout -- knowledge` got past the hook. checkout, switch, restore, reset
+        and stash in the scenario's repository are refused on checks/, knowledge/ and twin/ and without paths after
+        `--`; with paths elsewhere, and in any other repository, they run."""
+        top = subprocess.run(["git", "-C", SCENARIO, "rev-parse", "--show-toplevel"], capture_output=True, text=True,
+                             check=True).stdout.strip()
+        rel = os.path.relpath(SCENARIO, top)
+        refused = {"/tmp": [f"git -C {SCENARIO} checkout -- knowledge", f"git -C {SCENARIO} checkout HEAD -- twin",
+                            f"git -C {SCENARIO}/app checkout -- ../knowledge/requirement.md",
+                            f"cd {SCENARIO} && git restore knowledge twin", f"cd {SCENARIO} && git stash",
+                            f"git -C {SCENARIO} stash pop", f"git -C {SCENARIO} reset -q HEAD -- checks",
+                            f"sh -c 'cd {SCENARIO} && git checkout -- knowledge'"],
+                   SCENARIO: ["git checkout -- knowledge/requirement.md", "git restore --source HEAD~1 twin",
+                              "git restore -s HEAD~1 -- checks/lib", "git checkout -- .", "git checkout main",
+                              "git switch main", "git stash push", "git stash apply", "git reset",
+                              "git restore ':/samples'", "git checkout -- 'know*'", "git -C app checkout -- ..",
+                              "cd app && git checkout -- ../twin"],
+                   top: [f"git checkout -- {rel}/knowledge", "git checkout -- .", "git stash"]}
+        allowed = {SCENARIO: ["git stash list", "git stash show -p", "git checkout -- app/README.md",
+                              "git restore app/ui/src/main.tsx", "git restore --source HEAD -- app/team",
+                              "git reset -- app/backend/team/library.py", "git status", "git diff -- knowledge",
+                              "git log -- knowledge", "cd /tmp && git stash"],
+                   "/tmp": [f"git -C {SCENARIO} log --oneline -- knowledge", f"git -C {SCENARIO} diff -- twin",
+                            "git checkout -- knowledge", "git stash", "git restore twin"]}
+        for cwd, commands in refused.items():
+            for c in commands:
+                with self.subTest((cwd, c)):
+                    rc, err = run({**shell(c), "cwd": cwd})
+                    self.assertEqual(rc, 2, c)
+                    self.assertIn("bypass hook", err)
+        for cwd, commands in allowed.items():
+            for c in commands:
+                with self.subTest((cwd, c)):
+                    self.assertEqual(run({**shell(c), "cwd": cwd}), (0, ""), c)
+        self.assertEqual(run({**shell_v3("git checkout -- knowledge"), "cwd": SCENARIO})[0], 2, "the V3 engine too")
+
     def test_the_bench_state_of_the_environment(self):
         with tempfile.TemporaryDirectory() as d:
             rc, _ = run(shell(f"echo x > {d}/lease.json"), {"RB1_BENCH_STATE": d})

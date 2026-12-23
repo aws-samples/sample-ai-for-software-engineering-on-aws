@@ -22,6 +22,8 @@ agent, 0 lets it run. Refused:
   `knowledge/` and `twin/`, which nobody in a run changes (D3), and shell commands that name those folders of the
   scenario folder or the files `frozen.json` and `limits.json` anywhere. The knowledge copy the roles read
   (`~/workplace/rb1/`) and a run's own worktree are not under them;
+- `git checkout`, `switch`, `restore`, `reset` and `stash` in this scenario folder's repository (by `-C`, `cd` or the
+  session's folder) on those folders, or with no paths after `--`, which puts back the whole work tree;
 - `git push` (also `send-pack`, `http-push`, `hub push`) and history rewrites: `rebase`, `reset --hard`,
   `filter-branch`, `filter-repo`, `update-ref`, `commit --amend`, `branch -D/-f`, `checkout -B`, `switch -C`,
   `tag -f/-d`, `reflog expire`, `gc --prune`, and aliases, hooks or remote URLs set with `git config` or `git -c`;
@@ -68,6 +70,25 @@ def home():
 SCENARIO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 FROZEN = ("checks", "knowledge", "twin")  # D3: nobody in a run changes them; the checks and the freeze read them
 FROZEN_NAMES = re.compile(r"(^|[^\w.-])(frozen|limits)\.json\b")
+# git subcommands that put files of the work tree back from git (#83 review: `git -C <scenario> checkout -- knowledge`)
+GIT_RESTORING = ("checkout", "switch", "restore", "reset", "stash")
+
+
+def repo_top(path):
+    """The nearest folder at or above *path* with a `.git` (a folder, or a worktree's file); *path* if there is none."""
+    p = path
+    while not os.path.exists(os.path.join(p, ".git")):
+        if os.path.dirname(p) == p:
+            return path
+        p = os.path.dirname(p)
+    return p
+
+
+SCENARIO_REPO = repo_top(SCENARIO)
+
+
+def inside(path, folder):
+    return path == folder or path.startswith(folder.rstrip("/") + "/")
 
 
 def protected_paths():
@@ -223,6 +244,45 @@ def git_refusal(sub, args, config=()):
     return None
 
 
+def git_restore_refusal(ws, sub, args, cwd):
+    """`git checkout`, `switch`, `restore`, `reset` and `stash` in the repository of this scenario folder: refused
+    unless every path is named after `--` (for `restore`, as its arguments) and none is, or holds, the scenario's
+    `checks/`, `knowledge/` or `twin/`. Without paths they act on the whole work tree, those folders included.
+    `stash list` and `stash show` only read. shortcut: the folder is `-C` and `cd` on the command line and the
+    session's folder; `--git-dir`, `--work-tree` and `GIT_DIR` are not followed."""
+    if sub not in GIT_RESTORING or (sub == "stash" and args[:1] in (["list"], ["show"])):
+        return None
+    here, i = cwd, 1
+    while i < len(ws) and ws[i].startswith("-"):  # git's global options, as git_subcommand skips them
+        if ws[i] in GIT_GLOBAL_WITH_VALUE and i + 1 < len(ws):
+            if ws[i] == "-C":
+                here = os.path.join(here, os.path.expanduser(ws[i + 1]))
+            i += 1
+        i += 1
+    here = os.path.realpath(here)
+    if not inside(here, SCENARIO_REPO):
+        return None
+    if "--" in args:
+        paths = args[args.index("--") + 1:]
+    elif sub == "restore":
+        paths = [a for j, a in enumerate(args) if not a.startswith("-")
+                 and not (j and args[j - 1] in ("-s", "--source"))]
+    else:
+        paths = []
+    if not paths:
+        return f"git {sub} in the scenario's repository without paths after --: it can put back checks/, knowledge/ " \
+               "or twin/, which nobody in a run changes (D3)"
+    frozen = [os.path.join(SCENARIO, d) for d in FROZEN]
+    for p in paths:
+        if p.startswith(":") or any(c in p for c in "*?["):
+            return f"git {sub} with a pathspec the hook cannot resolve ({p}) in the scenario's repository"
+        full = os.path.realpath(os.path.join(here, os.path.expanduser(p)))
+        for f in frozen:
+            if inside(full, f) or inside(f, full):
+                return f"git {sub} of the scenario's {os.path.basename(f)}/, which nobody in a run changes (D3)"
+    return None
+
+
 def mentions_protected(text, states, runs):
     norm = text.replace("~", home()).replace("$HOME", home()).replace("${HOME}", home())
     norm = re.sub(r"/{2,}", "/", re.sub(r"/(\./)+", "/", norm))
@@ -240,7 +300,8 @@ def mentions_protected(text, states, runs):
     return None
 
 
-def judge_segment(ws, states, runs, depth=0):
+def judge_segment(ws, states, runs, depth=0, cwd=None):
+    cwd = cwd or home()
     if config_env(ws):
         return "git configuration in the environment (aliases, hooks)"
     if any(os.path.basename(w) == "xargs" for w in ws) and git_subcommand(unwrap(ws)) and \
@@ -248,7 +309,7 @@ def judge_segment(ws, states, runs, depth=0):
         return "git whose subcommand xargs supplies"
     raw, ws = ws, unwrap(ws)
     for script in dict.fromkeys(inner_scripts(raw) + inner_scripts(ws)):
-        why = judge_command(script, states, runs, depth + 1)
+        why = judge_command(script, states, runs, depth + 1, cwd)
         if why:
             return why
     if not ws:
@@ -266,13 +327,13 @@ def judge_segment(ws, states, runs, depth=0):
         return f"{cmd} to the emulated board"
     g = git_subcommand(ws)
     if g:
-        why = git_refusal(*g)
+        why = git_refusal(*g) or git_restore_refusal(ws, g[0], g[1], cwd)
         if why:
             return why
     return None
 
 
-def judge_command(command, states, runs, depth=0):
+def judge_command(command, states, runs, depth=0, cwd=None):
     if depth > MAX_DEPTH:
         return "commands nested too deeply to judge"
     if len(command) > MAX_COMMAND:
@@ -292,10 +353,10 @@ def judge_command(command, states, runs, depth=0):
     if len(inner) > MAX_SUBSTITUTIONS:
         return f"more than {MAX_SUBSTITUTIONS} command substitutions"
     for text in inner:
-        why = judge_command(text, states, runs, depth + 1)
+        why = judge_command(text, states, runs, depth + 1, cwd)
         if why:
             return why
-    return judge_words(command, states, runs, depth)
+    return judge_words(command, states, runs, depth, cwd)
 
 
 def close_paren(s, j):
@@ -354,11 +415,16 @@ def substitutions(command):
     return out
 
 
-def judge_words(command, states, runs, depth):
+def judge_words(command, states, runs, depth, cwd=None):
+    cwd = cwd or home()
     for ws in segments(command):
-        why = judge_segment(ws, states, runs, depth)
+        why = judge_segment(ws, states, runs, depth, cwd)
         if why:
             return why
+        cmd = unwrap(ws)
+        if cmd[:1] in (["cd"], ["pushd"]):  # the folder of the commands after it (shortcut: `cd -` is not followed)
+            to = next((w for w in cmd[1:] if not w.startswith("-")), home())
+            cwd = os.path.join(cwd, os.path.expanduser(to))
     return None
 
 
@@ -374,7 +440,8 @@ def judge(event):
         command = tool_input.get("command")
         if not isinstance(command, str):
             return "a shell call without a command"
-        return judge_command(command, states, runs)
+        cwd = tool_input.get("cwd") if isinstance(tool_input.get("cwd"), str) else event.get("cwd")
+        return judge_command(command, states, runs, cwd=os.path.expanduser(cwd) if isinstance(cwd, str) else None)
     if name in ("write", "fs_write", "fs_append", "str_replace", "delete_file"):
         paths = [tool_input[k] for k in ("path", "file_path", "target", "targetFile")  # targetFile: V3 delete_file
                  if isinstance(tool_input.get(k), str)]
