@@ -64,17 +64,21 @@ TARGETS = ("rb1_fw.elf", "rb1_fil", "all")
 # triage: the robot's checks have none.
 CHECKS = ("build", "static", "unit", "size", "trace", "sbom", "fidelity", "twin")
 # The sandbox of each check (Qiang's answer of 12-16 to the review of #81): which of the configuration's images it runs
-# in, and the folders of the sample it reads, read-only. The checks read checks/ and knowledge/ (checks/lib/common.py);
-# of twin/, the six build checks read only twin/params.yaml (check_trace.py), so they get that file alone: twin/data/
-# holds the recorded pushes, which only the fidelity check reads (Quick's review of a948f2e, point 3). The twin checks
-# get all of twin/ and run the twin harness, which reads reference-project/tools. Never the whole sample: rehearsal/
-# holds the answer keys, and bench/ is not the checks'. checks/ and knowledge/ must be there; twin/params.yaml, twin/
-# and reference-project/ are mounted when the sample has them.
-BUILD_MOUNTS = ("checks", "knowledge", "twin/params.yaml")
-TWIN_MOUNTS = ("checks", "knowledge", "twin", "reference-project")
-CHECK_SANDBOX = {**{c: ("image", BUILD_MOUNTS) for c in CHECKS[:6]},
-                 **{c: ("twin_image", TWIN_MOUNTS) for c in ("fidelity", "twin")}}
-REQUIRED_MOUNTS = ("checks", "knowledge")
+# in, and the parts of the sample it reads, read-only. Every check reads checks/ and knowledge/ (checks/lib/common.py).
+# Of twin/, each check gets what it reads, never twin/data/ (the recorded pushes) but for the fidelity check (Qiang's
+# approval of #81): build, static, unit, size and sbom read none of it; trace reads the twin's text files
+# (check_trace.py: the fall values in every .md, .py, .xml and .yaml of twin/, the facts the model and the harness
+# cite, twin/params.yaml); the twin check runs the push tests with what the twin server's push tests get (PUSH_MOUNTS);
+# the fidelity check all of twin/ and reference-project/. Never the whole sample: rehearsal/ holds the answer keys,
+# and bench/ is not the checks'. checks/ and knowledge/ must be there; the others are mounted when the sample has them.
+SAMPLE_MOUNTS = ("checks", "knowledge")
+TRACE_TWIN = ("twin/README.md", "twin/model", "twin/harness", "twin/tests", "twin/identify", "twin/params.yaml")
+PUSH_TWIN = ("twin/model", "twin/harness", "reference-project/tools")
+CHECK_SANDBOX = {**{c: ("image", SAMPLE_MOUNTS) for c in ("build", "static", "unit", "size", "sbom")},
+                 "trace": ("image", SAMPLE_MOUNTS + TRACE_TWIN),
+                 "fidelity": ("twin_image", SAMPLE_MOUNTS + ("twin", "reference-project")),
+                 "twin": ("twin_image", SAMPLE_MOUNTS + PUSH_TWIN)}
+REQUIRED_MOUNTS = SAMPLE_MOUNTS
 WORK_LIMIT = 256 * 1024 * 1024  # what the build check's work folder may hold, published as a whole for checks/sbom.sh
 LOG_KINDS = ("configure", "build")
 TOOLS = {
@@ -437,11 +441,16 @@ class BuildService:
         missing = [r for r in REQUIRED_MOUNTS if not real_dir(self.sample / r)]
         if missing:
             raise ConfigError(f"the sample (the parent of paths.checks) has no {', '.join(missing)}/")
-        # The sample's folders and file a check mounts, as they are at start (when there, but checks/ and knowledge/).
-        self.check_dirs = {r: self.sample / r for r in {*BUILD_MOUNTS, *TWIN_MOUNTS} if real_dir(self.sample / r)
-                           or real_file(self.sample / r) and real_dir((self.sample / r).parent)}
+        # The sample's folders and files a check mounts, as they are at start: each one there as a folder or a file
+        # with no other name (a hard link could be twin/data/'s), not a link, in a folder that is not a link either
+        # (checks/ and knowledge/ must be there).
+        self.check_dirs = {r: self.sample / r for r in {m for _, ms in CHECK_SANDBOX.values() for m in ms}
+                           if (real_dir(self.sample / r) or real_file(self.sample / r)
+                               and os.lstat(self.sample / r).st_nlink == 1) and real_dir((self.sample / r).parent)}
+        # With the folders they are in (twin/, reference-project/), so that none of those becomes a link either.
         self.mounted = {p: os.stat(p)[1:3] for p in (self.workspace, self.state, self.sample, self.bootloader,
-                                                     *self.check_dirs.values())}
+                                                     *self.check_dirs.values(),
+                                                     *(d.parent for d in self.check_dirs.values()))}
         for d in ("builds", "logs", "results", "signed"):
             (self.state / d).mkdir(exist_ok=True)
         os.chmod(self.state / "signed", 0o750)
@@ -532,8 +541,10 @@ class BuildService:
                 os.close(fd)
 
     def check_mounts(self):
-        """The folders (and twin/params.yaml) mounted into a sandbox are still the ones checked at start, not
-        something swapped in: the same file, and not a link to it."""
+        """The folders and files mounted into a sandbox (twin/'s parts included) are still the ones checked at start,
+        not something swapped in: the same folder or file, and not a link to it. The folders the sample's parts are
+        in (twin/, reference-project/) are among them, so neither can become a link, even to the folder that was
+        there."""
         for path, ident in self.mounted.items():
             try:
                 same = os.stat(path)[1:3] == ident and (real_dir(path) or real_file(path))
@@ -704,6 +715,10 @@ class BuildService:
                              image=self.sandbox.images[CHECK_SANDBOX[check][0]])
         verdict = VERDICTS.get(r["exit_status"], "ERROR")
         data, problem = self.judge(results, check, verdict, call_start, head)
+        try:  # a part swapped between check_mounts() and `docker run` is still swapped now
+            self.check_mounts()
+        except Refused as e:
+            problem = f"the mounts changed during the check: {e}"
         if r["outcome"] == "timeout" and not problem:
             problem = "the check timed out"
         if not problem and check == "build" and real_dir(results / "work" / "build") and \
