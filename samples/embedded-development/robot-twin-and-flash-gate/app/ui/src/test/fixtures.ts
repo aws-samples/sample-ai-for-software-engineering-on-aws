@@ -698,6 +698,7 @@ export function knowledgeOf(): KnowledgeIndex {
       KB_DOC('requirement.md', '变更请求 REQ-RB1-007', 'REQ-RB1-007', '执行器保护里的恢复限制和它的验收条件', [['验收条件', 7]]),
       KB_DOC('hazard-log.md', '危害记录', 'HL', '固件改动的危害，每条的措施和验证它的检查或关卡', [['危害', 10]]),
       KB_DOC('tests/push-tests.yaml', '推测试', null, '冻结的推测试：测试点、种子、通过阈值，每个阈值引一个事实条目', [['测试点', 6]]),
+      KB_DOC('tests/drive-tests.yaml', '行驶测试', null, 'AC-8、AC-9 的行驶测试：测试点、种子、通过阈值，每个阈值引一个事实条目', [['测试点', 20]]),
       KB_DOC('facts/parameters.yaml', '事实条目 · 参数', null, '从说明和需求里摘出的参数，带页和节', [['条目', 25]]),
       KB_DOC('facts/rules.yaml', '事实条目 · 规则和限值', null, '从说明和需求里摘出的规则和限值，带页和节', [['条目', 19]]),
     ],

@@ -35,9 +35,9 @@ def _hazards(text: str) -> list[dict[str, Any]]:
     return [{"label": "危害", "n": len(set(re.findall(r"^\| (HL-\d+) \|", text, re.M)))}]
 
 
-def _push_tests(text: str) -> list[dict[str, Any]]:
-    # the points are written in flow style, ``- {id: PT-01, …}``, as knowledge/tests/push-tests.yaml has them
-    return [{"label": "测试点", "n": len(re.findall(r"^\s*-\s*\{?\s*id:\s*PT-\d+", text, re.M))}]
+def _test_points(text: str) -> list[dict[str, Any]]:
+    # the points are written in flow style, ``- {id: PT-01, …}`` and ``- {id: DT-01, …}``, as knowledge/tests/ has them
+    return [{"label": "测试点", "n": len(re.findall(r"^\s*-\s*\{?\s*id:\s*(?:PT|DT)-\d+", text, re.M))}]
 
 
 # path, title, citation key, what it is, how its figures are counted (None: not a text file)
@@ -47,7 +47,8 @@ DOCS: tuple[tuple[str, str, str | None, str, Callable[[str], list[dict[str, Any]
     ("team-rules.md", "团队规则", "TR", "固件规则、两套构建、资源限额、需求和冻结的测试、有界的修复、物理动作、完成的定义", _sections),
     ("requirement.md", "变更请求 REQ-RB1-007", "REQ-RB1-007", "执行器保护里的恢复限制和它的验收条件", _criteria),
     ("hazard-log.md", "危害记录", "HL", "固件改动的危害，每条的措施和验证它的检查或关卡", _hazards),
-    ("tests/push-tests.yaml", "推测试", None, "冻结的推测试：测试点、种子、通过阈值，每个阈值引一个事实条目", _push_tests),
+    ("tests/push-tests.yaml", "推测试", None, "冻结的推测试：测试点、种子、通过阈值，每个阈值引一个事实条目", _test_points),
+    ("tests/drive-tests.yaml", "行驶测试", None, "AC-8、AC-9 的行驶测试：测试点、种子、通过阈值，每个阈值引一个事实条目", _test_points),
     ("facts/parameters.yaml", "事实条目 · 参数", None, "从说明和需求里摘出的参数，带页和节", _facts),
     ("facts/rules.yaml", "事实条目 · 规则和限值", None, "从说明和需求里摘出的规则和限值，带页和节", _facts),
 )

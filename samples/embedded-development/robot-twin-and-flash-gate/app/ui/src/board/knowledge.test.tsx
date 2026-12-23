@@ -22,7 +22,7 @@ describe('知识库', () => {
     const paths = (g: HTMLElement) => within(g).getAllByTestId('kt-kb-doc').map((d) => d.dataset.path)
     expect(groups.map((g) => [g.dataset.group, paths(g)])).toEqual([
       ['说明和规则', ['rb1-robot-notes.md', 'team-rules.md']],
-      ['需求、危害和推测试', ['requirement.md', 'hazard-log.md', 'tests/push-tests.yaml']],
+      ['需求、危害和测试', ['requirement.md', 'hazard-log.md', 'tests/push-tests.yaml', 'tests/drive-tests.yaml']],
       ['事实条目', ['facts/']],
     ])
     const docs = within(home).getAllByTestId('kt-kb-doc')
@@ -33,6 +33,7 @@ describe('知识库', () => {
     expect(chips('rb1-robot-notes.md')).toEqual(['节 30', '页 8'])
     expect(chips('requirement.md')).toEqual(['验收条件 7'])
     expect(chips('tests/push-tests.yaml')).toEqual(['测试点 6'])
+    expect(chips('tests/drive-tests.yaml')).toEqual(['测试点 20'])
     expect(within(doc('facts/')).getAllByRole('button', { name: /^查看/ })).toHaveLength(2)
     expect(docs.some((d) => d.dataset.path === 'rb1-robot-notes.pdf')).toBe(false) // the PDF is a note, not a card
     expect(within(doc('team-rules.md')).queryByRole('button', { name: '团队规则' })).toBeNull() // the title is not a link

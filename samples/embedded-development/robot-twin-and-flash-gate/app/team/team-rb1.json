@@ -96,7 +96,7 @@
       "gate": "human",
       "gate_label": "需求冻结",
       "gate_label_en": "Requirement freeze",
-      "brief": "在知识库查 REQ-RB1-007（`requirement.md`）、推测试（`tests/push-tests.yaml`）、事实条目（`facts/*.yaml`）、危害记录（`hazard-log.md`）和 TR §4.2。写 `docs/aidlc/change-review.md`，一页以内：1）这次改动碰到的危害（HL 编号和它的措施）；2）每条验收条件和它引的事实条目，标出还*待定*的值（如 PUSH-RATED）；3）需求、推测试、事实条目和固件之间对不上的地方，每条写出处。你只能提议冻结或提议改需求，不能批准，也不能写 `checks/frozen.json`：冻结由人在看板的「需求冻结」关卡上批准，app 写记录。不改需求文件，不改代码。"
+      "brief": "在知识库查 REQ-RB1-007（`requirement.md`）、推测试（`tests/push-tests.yaml`）、行驶测试（`tests/drive-tests.yaml`）、事实条目（`facts/*.yaml`）、危害记录（`hazard-log.md`）和 TR §4.2。写 `docs/aidlc/change-review.md`，一页以内：1）这次改动碰到的危害（HL 编号和它的措施）；2）每条验收条件和它引的事实条目，标出还*待定*的值（如 PUSH-RATED）；3）需求、推测试、行驶测试、事实条目和固件之间对不上的地方，每条写出处。你只能提议冻结或提议改需求，不能批准，也不能写 `checks/frozen.json`：冻结由人在看板的「需求冻结」关卡上批准，app 写记录。不改需求文件，不改代码。"
     },
     {
       "key": "designer",

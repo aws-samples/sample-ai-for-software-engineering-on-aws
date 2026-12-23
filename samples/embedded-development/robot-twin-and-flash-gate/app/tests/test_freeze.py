@@ -68,6 +68,8 @@ def test_a_wrapped_to_be_confirmed_and_a_null_value_are_both_open(tmp_path):
     assert not prop["approvable"]
     assert "fact TRAVEL-LIMIT is still to be set or to be confirmed" in prop["to_be_set"]
     assert "fact PUSH-RATED is still to be set or to be confirmed" in prop["to_be_set"]
+    # #86's drive tests: STOP-TRAVEL (AC-9) is "To be confirmed" too, found from the knowledge with no list of its own
+    assert "fact STOP-TRAVEL is still to be set or to be confirmed" in prop["to_be_set"]
     # set everything, then open only the null again: still not approvable
     set_open_values(sample)
     assert freeze.proposal(*paths(sample))["approvable"]

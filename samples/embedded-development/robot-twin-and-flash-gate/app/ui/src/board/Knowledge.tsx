@@ -73,7 +73,7 @@ export function KnowledgeViewer({ path, onClose }: { path: string; onClose: () =
 /** The home page's card groups: which documents go together (the facts files share one card, the PDF is a note on the spec). */
 const GROUPS: { title: string; paths: string[] }[] = [
   { title: tr('board.Knowledge.15'), paths: ['rb1-robot-notes.md', 'team-rules.md'] },
-  { title: tr('board.Knowledge.16'), paths: ['requirement.md', 'hazard-log.md', 'tests/push-tests.yaml'] },
+  { title: tr('board.Knowledge.16'), paths: ['requirement.md', 'hazard-log.md', 'tests/push-tests.yaml', 'tests/drive-tests.yaml'] },
   { title: tr('board.Knowledge.17'), paths: ['facts/'] },
 ]
 const FACTS = 'facts/'

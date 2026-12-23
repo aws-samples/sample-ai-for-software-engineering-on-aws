@@ -5,9 +5,12 @@ often the roles cite each document."""
 import asyncio
 import json
 import logging
+import re
 import shutil
 import time
 from types import SimpleNamespace
+
+import yaml
 
 from http_fakes import AppRoute, FakeWeb, call, owner_check
 from teamkit import FakeManager, FakeTests, make_deps, mod, ts_types
@@ -15,6 +18,18 @@ from teamkit import FakeManager, FakeTests, make_deps, mod, ts_types
 service, handlers, constants, paths, board, team_mod = (mod("service"), mod("handlers"), mod("constants"), mod("paths"),
                                                         mod("board"), mod("team"))
 KNOWLEDGE = constants.APP_ROOT.parent / "knowledge"
+TEAM_FILE = constants.APP_ROOT / "team" / "team-rb1.json"
+
+
+def knowledge_yaml(rel):
+    """A knowledge file as YAML, so the expected figures follow the scenario's files, not this test."""
+    return yaml.safe_load((KNOWLEDGE / rel).read_text(encoding="utf-8"))
+
+
+def acceptance_criteria():
+    """The requirement's acceptance criteria: the AC IDs of its table rows."""
+    text = (KNOWLEDGE / "requirement.md").read_text(encoding="utf-8")
+    return {line.split("|")[1].strip() for line in text.splitlines() if re.match(r"\| AC-\d+ \|", line)}
 
 
 def scenario(tmp_path, record=True):
@@ -52,13 +67,17 @@ def test_the_documents_with_figures_from_the_files_and_the_source_state(tmp_path
         docs = {d["path"]: d for d in out["docs"]}
         assert set(ts_types()[0]["KnowledgeDoc"]) == set(out["docs"][0])
         assert list(docs) == ["rb1-robot-notes.md", "rb1-robot-notes.pdf", "team-rules.md", "requirement.md",
-                              "hazard-log.md", "tests/push-tests.yaml", "facts/parameters.yaml", "facts/rules.yaml"]
+                              "hazard-log.md", "tests/push-tests.yaml", "tests/drive-tests.yaml",
+                              "facts/parameters.yaml", "facts/rules.yaml"]
         assert not any("rehearsal" in p for p in docs)  # D9
         figures = {p: {c["label"]: c["n"] for c in d["counts"]} for p, d in docs.items()}
         assert figures["rb1-robot-notes.md"] == {"节": 35, "页": 8}
-        assert figures["requirement.md"] == {"验收条件": 7} and figures["hazard-log.md"] == {"危害": 12}
-        assert figures["tests/push-tests.yaml"] == {"测试点": 6}
-        assert [figures[f"facts/{n}.yaml"]["条目"] for n in ("parameters", "rules")] == [28, 19]
+        assert figures["requirement.md"] == {"验收条件": len(acceptance_criteria())}
+        assert figures["hazard-log.md"] == {"危害": 12}
+        for path in ("tests/push-tests.yaml", "tests/drive-tests.yaml"):
+            assert figures[path] == {"测试点": len(knowledge_yaml(path)["points"])}, path
+        for path in ("facts/parameters.yaml", "facts/rules.yaml"):
+            assert figures[path] == {"条目": len(knowledge_yaml(path)["facts"])}, path
         assert {p: d["key"] for p, d in docs.items() if d["key"]} == {
             "rb1-robot-notes.md": "RB1-NOTES", "team-rules.md": "TR", "requirement.md": "REQ-RB1-007", "hazard-log.md": "HL"}
         pdf = docs["rb1-robot-notes.pdf"]
@@ -135,3 +154,12 @@ def test_the_board_counts_each_documents_citations_in_the_roles_replies(tmp_path
         ("HL", "hazard-log.md", 2)]
     run.team.pop("freeze")  # a team without a freeze has no such documents
     assert board.cited_docs(run) == []
+
+
+def test_the_analyst_brief_and_the_library_name_every_test_file_of_the_knowledge():
+    """#83 review S1: the push tests and the drive tests (AC-8, AC-9), whatever knowledge/tests/ holds."""
+    files = sorted(f"tests/{p.name}" for p in (KNOWLEDGE / "tests").glob("*.yaml"))
+    assert "tests/drive-tests.yaml" in files
+    analyst = next(r for r in json.loads(TEAM_FILE.read_text(encoding="utf-8"))["roles"] if r["key"] == "analyst")
+    listed = {path for path, *_ in mod("library").DOCS}
+    assert [f for f in files if f"`{f}`" not in analyst["brief"] or f not in listed] == []
