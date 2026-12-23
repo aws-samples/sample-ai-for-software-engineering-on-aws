@@ -184,3 +184,8 @@ The freeze tests use the scenario's own `checks/lib/` and `checks/limits.json` (
 knowledge; none stands in for `trace.sh`'s verdict, and none skips. The tests of `setup.sh` and `cleanup.sh` are in
 the scenario's `scripts/tests/`, and those of the bypass hook in `agents/hooks/` (`python3 -m pytest -q scripts/tests
 agents/hooks` in the scenario's folder).
+
+`tests/test_servers.py` drives servers mode with stand-in servers; `tests/test_servers_robot.py` drives the flash and
+the test move through the real `robot` server of `../mcp/robot` on a bench made as its own tests make one (no board,
+no QEMU). It needs those tests' inputs, `RB1_KEY` and `RB1_CANDIDATES` (and `IMGTOOL` or `imgtool` on `PATH`), and
+`RB1_MCP_PYTHON`, a Python with the MCP SDK the server pins; without them its two tests are skipped.

@@ -95,6 +95,57 @@ describe('需求冻结 (D4, D5)', () => {
       .toEqual({ role: 'analyst', decision: 'approve', note: '', by: 'alice',
         files: Object.fromEntries(b.run!.freeze!.files.map((f) => [f.name, f.sha256])) }))
   })
+
+  test('the dialog keeps the SHA-256 it showed when it opened: a file changed by a later poll turns approval off (S2)', async () => {
+    const user = userEvent.setup()
+    localStorage.setItem('rb1-team:signer', 'alice')
+    const b = robotBoard('freeze')
+    const opened = Object.fromEntries(b.run!.freeze!.files.map((f) => [f.name, f.sha256]))
+    const changed = clone(b)
+    changed.run!.freeze!.files[1].sha256 = 'e5'.repeat(32) // tests/push-tests.yaml edited while the dialog is open
+    let board = b
+    setApiRoutes({ [`GET ${API}/board*`]: () => clone(board), [`POST ${API}/runs/${b.run!.id}/gate`]: () => ({ ok: true }) })
+    render(<TeamPage pollMs={25} />)
+    await user.click(await screen.findByRole('button', { name: /✓ 批准/ }))
+    const dialog = await screen.findByTestId('kt-gate-dialog')
+    const button = within(dialog).getByRole('button', { name: '批准冻结' })
+    expect(button).toBeEnabled()
+    board = changed
+    expect(await within(dialog).findByTestId('kt-freeze-stale')).toHaveTextContent('关掉对话框重新打开')
+    expect(button).toBeDisabled()
+    expect(within(dialog).getByTestId('kt-freeze-files')).toHaveTextContent('b2b2b2b2b2b2b2b2…') // still what it showed
+    expect(within(dialog).getByTestId('kt-freeze-files')).not.toHaveTextContent('e5e5e5e5')
+    await user.click(button)
+    expect(apiCalls.some((c) => c.path === `${API}/runs/${b.run!.id}/gate`)).toBe(false)
+    board = b // the file put back: the hashes are again the ones shown, and those are what is posted
+    await waitFor(() => expect(within(dialog).queryByTestId('kt-freeze-stale')).toBeNull())
+    await user.click(button)
+    await waitFor(() => expect(apiCalls.find((c) => c.path === `${API}/runs/${b.run!.id}/gate`)?.body)
+      .toEqual({ role: 'analyst', decision: 'approve', note: '', by: 'alice', files: opened }))
+  })
+
+  test('a reopened dialog shows and posts the files as they are then', async () => {
+    const user = userEvent.setup()
+    localStorage.setItem('rb1-team:signer', 'alice')
+    const b = robotBoard('freeze')
+    const changed = clone(b)
+    changed.run!.freeze!.files[1].sha256 = 'e5'.repeat(32)
+    let board = b
+    setApiRoutes({ [`GET ${API}/board*`]: () => clone(board), [`POST ${API}/runs/${b.run!.id}/gate`]: () => ({ ok: true }) })
+    render(<TeamPage pollMs={25} />)
+    await user.click(await screen.findByRole('button', { name: /✓ 批准/ }))
+    let dialog = await screen.findByTestId('kt-gate-dialog')
+    board = changed
+    await within(dialog).findByTestId('kt-freeze-stale')
+    await user.click(within(dialog).getByRole('button', { name: '取消' }))
+    await user.click(await screen.findByRole('button', { name: /✓ 批准/ }))
+    dialog = await screen.findByTestId('kt-gate-dialog')
+    expect(within(dialog).queryByTestId('kt-freeze-stale')).toBeNull()
+    expect(within(dialog).getByTestId('kt-freeze-files')).toHaveTextContent('e5e5e5e5e5e5e5e5…')
+    await user.click(within(dialog).getByRole('button', { name: '批准冻结' }))
+    await waitFor(() => expect((apiCalls.find((c) => c.path === `${API}/runs/${b.run!.id}/gate`)?.body as { files?: unknown })?.files)
+      .toEqual(Object.fromEntries(changed.run!.freeze!.files.map((f) => [f.name, f.sha256]))))
+  })
 })
 
 describe('机器人 (D5): approved at the operator console only', () => {

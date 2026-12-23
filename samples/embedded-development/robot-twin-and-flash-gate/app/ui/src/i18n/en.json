@@ -1372,6 +1372,7 @@
  "board.Freeze.changeTitle": "Change the requirement: end this run",
  "board.Freeze.changeLead": "A run cannot change the frozen requirement (the checks read the scenario's knowledge/). Change it in the scenario folder, then start a new run and freeze it again at its gate. Write down what is to change.",
  "board.Freeze.changeButton": "End the run to change the requirement",
+ "board.Freeze.stale": "The files to freeze changed after this dialog opened (their SHA-256 is not the one shown above): approval is off. Close the dialog and open it again, then check the new SHA-256 before you approve.",
  "scorecard.Robot.candidates": "Candidates passed / tried in the twin",
  "scorecard.Robot.freeze": "To the freeze",
  "scorecard.Robot.firstTwin": "To the first candidate through the twin",

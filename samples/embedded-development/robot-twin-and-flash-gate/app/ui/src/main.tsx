@@ -21,7 +21,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, type AppApi } from '@kirocrew/app-sdk'
 import { useAppApi } from './api'
-import type { GateDecision, RunDetail } from './types'
+import type { FreezeView, GateDecision, RunDetail } from './types'
 import { Conveyor } from './board/Conveyor'
 import type { BoardDiff } from './board/diff'
 import type { Item } from './board/engine'
@@ -132,7 +132,8 @@ export function TeamPage({ pollMs = POLL_MS, entry, onPick, onDetail, returning 
   const projection = inApp ? appProjection : ownProjection
   const [startOpen, setStartOpen] = useState(!!entry?.new)
   const [stopAsk, setStopAsk] = useState(false)
-  const [gateAsk, setGateAsk] = useState<{ role: string; decision: GateDecision } | null>(null)
+  // freeze: the 需求冻结 files as the dialog showed them when it opened; the approval sends these, not a later poll's (S2)
+  const [gateAsk, setGateAsk] = useState<{ role: string; decision: GateDecision; freeze?: FreezeView } | null>(null)
   const [outputs, setOutputs] = useState<OutputsTarget | null>(null)
   const [retryErr, setRetryErr] = useState('')
   const [folderOpen, setFolderOpen] = useState(false)
@@ -426,7 +427,7 @@ export function TeamPage({ pollMs = POLL_MS, entry, onPick, onDetail, returning 
         {!board && loading && <p className="kt-loading">{tr('main.7')}</p>}
         {!projection && !inReplay && startOpen && run && <StartForm onStart={start} onCancel={() => setStartOpen(false)} />}
         {!projection && !inReplay && stopAsk && run && <StopConfirm run={run} onConfirm={stop} onCancel={() => setStopAsk(false)} />}
-        {gateAsk && run && <GateDialog key={`${gateAsk.role}-${gateAsk.decision}-${gateLane?.talk.length ?? 0}`} label={gateLane?.gate_label || gateLane?.title || gateAsk.role} who={gateLane?.title} questions={gateLane?.questions} talk={gateLane?.talk} outputs={gateDocs.length > 1 ? gateDocs : []} decision={gateAsk.decision} preset={gateAsk.decision === 'discuss' ? undefined : gateAsk.decision === 'revise' ? gateLane?.gate_revise_preset : gateLane?.gate_preset} presetRisk={gateAsk.decision === 'revise' ? gateLane?.gate_revise_risk : undefined} askRisk={!!gateLane?.gate_revise_risk} split={gateLane && gateLane.writable.length === 0 ? undefined : run.roles.filter((l) => l.key !== gateAsk.role && l.status !== 'skipped' && !(l.key in run.plan_skip)).map((l) => ({ key: l.key, title: l.title, icon: l.icon, assignment: assignmentText(l) }))} skips={gateLane && gateLane.writable.length > 0 ? Object.entries(run.plan_skip).map(([k, why]) => ({ key: k, title: run.roles.find((l) => l.key === k)?.title ?? k, why })) : undefined} overrule={gateLane?.overrule} delivery={gateLane?.delivery_gate && gateAsk.decision === 'approve' ? run.delivery : undefined} report={gateLane && gateLane.writable.length === 0 ? gateLane.summary || '' : undefined} onReport={gateLane && gateLane.writable.length === 0 ? () => openOutputs(gateLane.key) : undefined} replay={inReplay} freeze={run.freeze?.role === gateAsk.role ? run.freeze : undefined} onConfirm={gate} onCancel={() => setGateAsk(null)} />}
+        {gateAsk && run && <GateDialog key={`${gateAsk.role}-${gateAsk.decision}-${gateLane?.talk.length ?? 0}`} label={gateLane?.gate_label || gateLane?.title || gateAsk.role} who={gateLane?.title} questions={gateLane?.questions} talk={gateLane?.talk} outputs={gateDocs.length > 1 ? gateDocs : []} decision={gateAsk.decision} preset={gateAsk.decision === 'discuss' ? undefined : gateAsk.decision === 'revise' ? gateLane?.gate_revise_preset : gateLane?.gate_preset} presetRisk={gateAsk.decision === 'revise' ? gateLane?.gate_revise_risk : undefined} askRisk={!!gateLane?.gate_revise_risk} split={gateLane && gateLane.writable.length === 0 ? undefined : run.roles.filter((l) => l.key !== gateAsk.role && l.status !== 'skipped' && !(l.key in run.plan_skip)).map((l) => ({ key: l.key, title: l.title, icon: l.icon, assignment: assignmentText(l) }))} skips={gateLane && gateLane.writable.length > 0 ? Object.entries(run.plan_skip).map(([k, why]) => ({ key: k, title: run.roles.find((l) => l.key === k)?.title ?? k, why })) : undefined} overrule={gateLane?.overrule} delivery={gateLane?.delivery_gate && gateAsk.decision === 'approve' ? run.delivery : undefined} report={gateLane && gateLane.writable.length === 0 ? gateLane.summary || '' : undefined} onReport={gateLane && gateLane.writable.length === 0 ? () => openOutputs(gateLane.key) : undefined} replay={inReplay} freeze={gateAsk.freeze} freezeNow={gateAsk.freeze ? run.freeze : undefined} onConfirm={gate} onCancel={() => setGateAsk(null)} />}
         {board && !run && board.runs.length === 0 && <EmptyStart onStart={start} />}
         {run && lay && (
           <>
@@ -439,7 +440,7 @@ export function TeamPage({ pollMs = POLL_MS, entry, onPick, onDetail, returning 
             {!isRunActive(run.status) && run.tests.total > 0 && <SignOff run={run} onSign={sign} />}
             <div className="kt-body">
               <div className="kt-col">
-                <TeamGraph key={`${run.id}${inReplay ? ':replay' : ''}`} run={run} lay={lay} focus={focus} onRole={onRole} flashes={fx.flashes} reducedMotion={reducedMotion} feed={feed} onRetry={projection || inReplay || run.imported ? undefined : (k) => void retry(k)} onGate={inReplay ? undefined : (k, d) => setGateAsk({ role: k, decision: d })} onGateView={inReplay ? (k) => setGateAsk({ role: k, decision: 'approve' }) : undefined} quiet={projection} onOutputs={(k) => openOutputs(k)} phase={phase} onPhase={(p) => { setFocus(null); setPhase((x) => (x === p ? null : p)) }} />
+                <TeamGraph key={`${run.id}${inReplay ? ':replay' : ''}`} run={run} lay={lay} focus={focus} onRole={onRole} flashes={fx.flashes} reducedMotion={reducedMotion} feed={feed} onRetry={projection || inReplay || run.imported ? undefined : (k) => void retry(k)} onGate={inReplay ? undefined : (k, d) => setGateAsk({ role: k, decision: d, freeze: run.freeze?.role === k ? run.freeze : undefined })} onGateView={inReplay ? (k) => setGateAsk({ role: k, decision: 'approve', freeze: run.freeze?.role === k ? run.freeze : undefined }) : undefined} quiet={projection} onOutputs={(k) => openOutputs(k)} phase={phase} onPhase={(p) => { setFocus(null); setPhase((x) => (x === p ? null : p)) }} />
                 {focus && <FocusBar run={run} focus={focus} onClear={() => setFocus(null)} />}
                 {!focus && phase && <PhaseBar run={run} phase={phase} onClear={() => setPhase(null)} />}
                 {/* on a projector the rail of the graph carries the merges; the space goes to the lanes */}

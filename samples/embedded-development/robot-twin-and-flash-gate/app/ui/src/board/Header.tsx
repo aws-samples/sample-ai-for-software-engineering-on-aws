@@ -582,11 +582,14 @@ export type GateRisk = { what: string; amount: number | null }
 
 /** A gate: 批准 (with an answer for each question the role put to the person), 讨论 (it answers; the gate stays open),
  * or 退回. What was said in a 讨论 so far is shown in all three; at a writing role's gate, the stage's documents too. */
-export function GateDialog({ label, who = '', decision, preset, presetRisk, askRisk = false, split, skips, report, onReport, overrule = false, delivery, questions = [], talk = [], outputs = [], replay = false, freeze, onConfirm, onCancel }: {
+export function GateDialog({ label, who = '', decision, preset, presetRisk, askRisk = false, split, skips, report, onReport, overrule = false, delivery, questions = [], talk = [], outputs = [], replay = false, freeze, freezeNow, onConfirm, onCancel }: {
   label: string; who?: string; decision: GateDecision; preset?: string; presetRisk?: GateRisk | null; askRisk?: boolean; split?: { key: string; title: string; icon: string; assignment: string }[]
   /** 需求冻结 (D4, D5): the files and their SHA-256; approving needs the person's name, which the app writes into
    * checks/frozen.json; 退回 here is changing the requirement, which ends the run. */
   freeze?: FreezeView | null
+  /** The freeze as the latest poll has it (null: gone), while *freeze* is what the dialog showed when it opened: if a
+   * file's SHA-256 differs, approval is off until the dialog is opened again (#83 review, S2). */
+  freezeNow?: FreezeView | null
   /** A replay: the gate's questions as they were asked, nothing answered or sent. */
   replay?: boolean
   skips?: { key: string; title: string; why: string }[]; report?: string; onReport?: () => void; overrule?: boolean; delivery?: Delivery
@@ -604,6 +607,8 @@ export function GateDialog({ label, who = '', decision, preset, presetRisk, askR
   const discuss = decision === 'discuss'
   const asking = approve && questions.length > 0
   const back = !approve && !discuss
+  const hashes = (f: FreezeView) => JSON.stringify(f.files.map((x) => [x.name, x.sha256]))
+  const stale = !!freeze && freezeNow !== undefined && (!freezeNow || hashes(freezeNow) !== hashes(freeze))
   const riskOut = (): GateRisk | undefined => {
     const what = risk.what.trim(), wan = Number(risk.wan)
     return back && askRisk && (what || wan > 0) ? { what, amount: wan > 0 ? Math.round(wan * 1e4) : null } : undefined
@@ -618,7 +623,8 @@ export function GateDialog({ label, who = '', decision, preset, presetRisk, askR
       setErr(tr('board.Header.130'))
       return
     }
-    if (freeze && approve && !freeze.approvable) return // the button is off: trace.sh would still block (D4)
+    // the button is off: trace.sh would still block (D4), or a file changed since the dialog opened (S2)
+    if (freeze && approve && (!freeze.approvable || stale)) return
     if (freeze && approve && !by.trim()) {
       setErr(tr('board.Freeze.needName'))
       return
@@ -662,6 +668,7 @@ export function GateDialog({ label, who = '', decision, preset, presetRisk, askR
       <strong id="kt-gate-title">{title}</strong>
       <span>{lead}</span>
       {freeze && !discuss && <FreezeFiles freeze={freeze} />}
+      {stale && approve && !replay && <p className="kt-error" role="alert" data-testid="kt-freeze-stale">{tr('board.Freeze.stale')}</p>}
       {freeze && approve && !replay && (
         <label className="kt-gate-by" data-testid="kt-freeze-by">
           {tr('board.Freeze.by')} <input aria-label={tr('board.Freeze.by')} value={by} maxLength={60} onChange={(e) => setBy(e.target.value)} />
@@ -797,7 +804,7 @@ export function GateDialog({ label, who = '', decision, preset, presetRisk, askR
             {tr('board.Header.191')}
           </button>
         )}
-        <button type="button" className={`kt-btn is-solid${approve || discuss ? ' is-primary' : ' is-danger'}`} onClick={confirm} disabled={busy || (!!freeze && approve && !replay && !freeze.approvable)}>
+        <button type="button" className={`kt-btn is-solid${approve || discuss ? ' is-primary' : ' is-danger'}`} onClick={confirm} disabled={busy || (!!freeze && approve && !replay && (!freeze.approvable || stale))}>
           {busy ? tr('board.Header.192') : discuss ? tr('board.Header.193') : overrule && approve ? tr('board.Header.194') : freeze && approve ? tr('board.Freeze.approveButton') : approve ? tr('board.Header.195') : freeze ? tr('board.Freeze.changeButton') : tr('board.Header.196')}
         </button>
         <button type="button" className="kt-btn" onClick={onCancel}>

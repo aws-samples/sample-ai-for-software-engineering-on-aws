@@ -1372,6 +1372,7 @@
  "board.Freeze.changeTitle": "要改需求：结束这次运行",
  "board.Freeze.changeLead": "运行里改不了冻结的需求（检查读的是场景文件夹的 knowledge/）。在场景文件夹里改好以后再开一次运行，在它的需求冻结关卡上重新冻结。写下要改什么。",
  "board.Freeze.changeButton": "结束运行，去改需求",
+ "board.Freeze.stale": "这个对话框打开以后，要冻结的文件变了（SHA-256 和上面显示的不一样）：现在不能批准。关掉对话框重新打开，核对新的 SHA-256 后再批准。",
  "scorecard.Robot.candidates": "孪生里过了的候选 / 试过的",
  "scorecard.Robot.freeze": "到需求冻结",
  "scorecard.Robot.firstTwin": "到第一个过孪生的候选",
