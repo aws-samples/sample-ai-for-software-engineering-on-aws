@@ -302,11 +302,16 @@ def tool_calls(root: Path) -> dict[str, int] | None:
     out = {**{c: 0 for c in CLASSES}, "refused": 0}
     for s in done:
         for r in _audit_lines(str(s["audit"]), int(s["from"]), int(s["to"])):
-            if (r.get("outcome") == "started" or r.get("class") not in CLASSES
+            # build and twin write "class"; robot writes "tier", for its lease "test-move or persistent-write",
+            # counted as the first (mcp/robot/rb1robot/core.py); its own lines of a session's end have no tier
+            cls = r.get("class") or str(r.get("tier") or "").split(" or ")[0]
+            if (r.get("outcome") == "started" or cls not in CLASSES
                     or str(r.get("detail") or "").startswith("released: ")):
                 continue
-            out[r["class"]] += 1
-            out["refused"] += r.get("outcome") == "refused"
+            out[cls] += 1
+            # robot's read_request answered: its outcome is the request's (a person refused it), not a refusal
+            answered = r.get("tool") == "read_request" and r.get("request_id")
+            out["refused"] += r.get("outcome") == "refused" and not answered
     return out
 
 
