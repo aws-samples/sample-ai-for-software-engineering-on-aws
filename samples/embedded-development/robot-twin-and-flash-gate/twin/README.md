@@ -282,19 +282,24 @@ the unchanged Dockerfiles: twin image `rb1-twin` (`docker build -t rb1-twin twin
 PyYAML 6.0.4) and the build image `rb1-build` (`docker build -t rb1-build reference-project/tools/`, local image ID
 `sha256:722a3f2a21589ecc7e43ebf30fed6a516835c40f3448fd41d039b7a062f80732`, arm64, Ubuntu 24.04.5, arm-none-eabi-gcc
 13.2.1 20231009, GCC 13.3.0, CMake 3.28.3, cppcheck 2.13.0, clang-tidy 18.1.3). Candidates: `main`'s
-`make-candidates.sh`, source commit `57d49e3`. Twin version of this run: `rb1-twin-08f8c3fb4031` (after the merge and
-before the latency `rb1-twin-16c333210951`: the facts of rev 1.1 are part of the version; at `ef6209e`
-`rb1-twin-cc98108e344d`).
+`make-candidates.sh`, source commit `57d49e3`. Twin version of this run: `rb1-twin-08f8c3fb4031`, under the earlier
+definition that hashed the fact files whole (at `ef6209e` `rb1-twin-cc98108e344d`).
+
+2026-12-23, same Mac and images, after the merge of `main` (`a0c3dc2`: #86, RB1-NOTES rev 1.2, which changed no value
+the twin reads) and the version's new definition (values of the facts the twin reads, above): twin version
+**`rb1-twin-a04b57411096`**, the same inputs as `rb1-twin-08f8c3fb4031`. Everything below was run again with the
+same candidates; the verdicts of `push.py --rated 0.45` and the sweep's `runs.csv` equal the 2026-12-21 run's, so
+`rehearsal/seed-checks/sweep/last-run/` keeps its records with the new version written in.
 
 | Step | Result | Time |
 | --- | --- | --- |
-| `test_fil` | 7 tests OK | 11.6 s for the three |
-| `test_model` | 17 tests OK (65.7 ms and 108.7 ms; the IMU reads 1.771 m/s² during a 9 N push) | |
-| `test_push` | 9 tests OK | |
+| `test_fil` | 7 tests OK | 8.6 s for the three |
+| `test_model` | 20 tests OK (65.7 ms and 108.7 ms; the IMU reads 1.771 m/s² during a 9 N push) | |
+| `test_push` | 10 tests OK, the release build only | |
 | `identify/friction.py` | frictionloss 0.0100 N·m | 1 s |
-| `push.py --rated 0.45`, each candidate, 6 points × 20 seeds | per candidate in `rehearsal/seed-checks/sweep/README.md` (facilitators only) | 50 s for the four |
+| `push.py --rated 0.45`, each candidate, 6 points × 20 seeds | per candidate in `rehearsal/seed-checks/sweep/README.md` (facilitators only) | 38 s for the four |
 
-The sweep of `rehearsal/seed-checks/sweep/` (1760 runs, 4 processes) took 60 s.
+The sweep of `rehearsal/seed-checks/sweep/` (1760 runs, 4 processes) took 43 s.
 
 The x86_64 build of the image was not run here. Nothing in it is specific to arm64: `mujoco-core`, NumPy and PyYAML
 publish manylinux wheels for both, and `--only-binary=:all:` makes a missing wheel fail the build rather than compile.

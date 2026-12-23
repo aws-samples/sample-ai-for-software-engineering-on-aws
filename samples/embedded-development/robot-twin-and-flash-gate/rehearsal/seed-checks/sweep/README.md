@@ -46,6 +46,12 @@ those of `../README.md`'s Last run; the `librb1_fil.so` digests differ, as an ar
 one's. 1760 runs in 60 s with 4 processes. `long-multiply`'s 440 runs equal `travel-term`'s in every field but the
 library's name and digest, as expected: the twin runs the host build, where `long` is 64-bit.
 
+Repeated on 2026-12-23 after the merge of `main` (`a0c3dc2`, #86) and the twin version's new definition, which
+covers the values of the facts the twin reads rather than the fact files (`twin/README.md`, "Twin version"): twin
+`rb1-twin-a04b57411096`, the same inputs. `runs.csv`, `table.md` below its first line and the `push-0.45/` verdicts
+below theirs came out identical, so `last-run/` keeps the 2026-12-21 records with this version written in; only
+`summary.json`'s timings differ (43 s for the 1760 runs).
+
 This twin is the one of RB1-NOTES rev 1.2 (#86 added the drive envelope and changed nothing the twin reads; rev 1.1,
 #79, added IMU-LATENCY): the IMU's output is the motion 2 ms before, on top of the fix round after item 3B's first
 fidelity run (the accelerometer reads the push while it acts, the deadband of the
