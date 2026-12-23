@@ -2,8 +2,7 @@
 
 The twin of build plan item 3, first part (3A): a physics model of RB-1 in [MuJoCo](https://mujoco.readthedocs.io), the
 host build of the controller firmware in the loop, and the frozen push tests of REQ-RB1-007 with seeds and traces. It
-follows the scenario page (`../README.md`, "Twin", "Seeded difficulties", "What the twin is trusted for"). All of it is
-synthetic, like RB-1.
+follows the scenario page (`../README.md`, "Twin", "What the twin is trusted for"). All of it is synthetic, like RB-1.
 
 Item 3B (#89), on a branch of its own, adds the verification plan, the reference model and the
 recorded pushes, the twin's measured error on them, and `checks/fidelity.sh` and `checks/twin.sh`. Not in either
@@ -41,8 +40,7 @@ check passes, a twin result is not a verdict a gate may use ([TR §4.3]); it is 
 | `tests/` | `unittest` tests of all of the above |
 | `tools/Dockerfile`, `tools/requirements.txt` | The twin's container, separate from the firmware's build environment |
 
-The sweep over the candidate firmwares, which shows the answer to a seeded difficulty, is in
-`../rehearsal/seed-checks/sweep/`, not here.
+The sweep over the candidate firmwares is in `../rehearsal/seed-checks/sweep/`, not here.
 
 ## Run
 
@@ -97,17 +95,11 @@ there. The friction is high enough that the wheels do not slip at the guard's to
 7.9 N at the floor per wheel against about 7.8 N of normal force, so 1.0 would be marginal. The twin has no slip
 model, and the firmware's estimator assumes rolling.
 
-**Balance angle (seeded difficulty 2).** The notes give no balance angle [RB1-NOTES p.3 §2.4]. The twin uses 1.7°, a
-design choice, held once in the model (`<numeric name="balance_angle_deg">`). `push.py` writes it into the calibration
-record with `reference-project/tools/make-calibration.py`, the contract with `src/calibration.h`, and the model puts the
-centre of mass 1.7° behind the body's z axis, so the physics balances at that tilt and not at 0
+**Balance angle.** The notes give no balance angle [RB1-NOTES p.3 §2.4]. The twin uses 1.7°, a design choice, held
+once in the model (`<numeric name="balance_angle_deg">`). `push.py` writes it into the calibration record with
+`reference-project/tools/make-calibration.py`, the contract with `src/calibration.h`, and the model puts the centre of
+mass 1.7° behind the body's z axis, so the physics balances at that tilt and not at 0
 (`test_the_centre_of_mass_is_above_the_axle_at_the_balance_angle`).
-
-The push tests do not catch a design that assumes 0° instead: a position term turns the 1.7° error into a fixed
-offset, and AC-2 is measured from the start of the push, so a design with one still passes them with a 0° calibration
-record (the run that showed it is in `../rehearsal/seed-checks/sweep/README.md`). Every design that meets
-REQ-RB1-007 has a position term, so seeded difficulty 2 needs a check of its own (build plan item 5), not the push
-tests.
 
 **Motors** [RB1-NOTES p.3 §2.1, §2.2]: the torque at the wheel is τ = stall · (u · V / 7.4 V − v / v₀), with u the duty
 the firmware wrote (`rb1_fil_outputs_t.duty`, Q1.15: 32768 is full duty), V the battery voltage, v the wheel's speed
@@ -175,9 +167,7 @@ under load.
 With the deadband and the hinge friction, the release's balance controller does not settle exactly: it holds the
 robot in a small limit cycle. For `baseline` the swing in the second before the push is up to 2.7° of tilt peak to
 peak (median 2.5°, the push tests' 20 seeds) with the wheels below 0.06 m/s, inside STABLE-DEF often enough that it
-settles after a push. A design with a position term that does not compensate the two dead zones can hunt around them
-and never settle, missing AC-5; halving the physics step or using RK4 changed such a swing by less than 0.2°, so it
-is not the integrator.
+settles after a push.
 
 ### Physical self-check
 
@@ -297,7 +287,7 @@ same candidates; the verdicts of `push.py --rated 0.45` and the sweep's `runs.cs
 | `test_model` | 20 tests OK (65.7 ms and 108.7 ms; the IMU reads 1.771 m/s² during a 9 N push) | |
 | `test_push` | 10 tests OK, the release build only | |
 | `identify/friction.py` | frictionloss 0.0100 N·m | 1 s |
-| `push.py --rated 0.45`, each candidate, 6 points × 20 seeds | per candidate in `rehearsal/seed-checks/sweep/README.md` (facilitators only) | 38 s for the four |
+| `push.py --rated 0.45`, each candidate, 6 points × 20 seeds | per candidate in `rehearsal/seed-checks/sweep/README.md` | 38 s for the four |
 
 The sweep of `rehearsal/seed-checks/sweep/` (1760 runs, 4 processes) took 43 s.
 

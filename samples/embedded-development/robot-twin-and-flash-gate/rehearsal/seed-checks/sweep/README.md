@@ -106,12 +106,15 @@ withdrawn. That run is in this file's history (commit `ef6209e`).
 
 ## The candidates in the twin's dead zones and balance angle
 
-`twin/README.md` describes the twin without naming a candidate; what the candidates do in it is here.
+`twin/README.md` describes the twin without naming a candidate or a seeded difficulty, since parts of `twin/` are
+mounted where the agents' code runs; what the candidates do in it, and which seeded difficulty a part of the twin
+bears on, is here. Its "Balance angle" is the twin's side of seeded difficulty 2.
 
 - **Dead zones.** The twin has the motor driver's 4 % deadband and the wheel hinges' friction, and the release
   firmware compensates neither. The candidates of #80 (`travel-term` and its variants) compensate both.
 - **Limit cycle.** The candidates of #73, whose position term had no compensation, hunted around the two dead zones
-  (about 9° of tilt peak to peak, wheels up to 0.16 m/s) and never settled, so they missed AC-5 at every push; halving
+  (about 9° of tilt peak to peak, wheels up to 0.16 m/s) and never settled, so they missed AC-5 at every push: a
+  design with a position term that does not compensate the two dead zones can hunt around them in the twin; halving
   the physics step or using RK4 changed that swing by less than 0.2°. The candidates of #80 with a position term swing
   up to 1.6° peak to peak before the push (median 1.5°) with the wheels below 0.04 m/s, and `travel-term` meets AC-1
   to AC-5 at 0.25 N·s for every seed and both directions (`test_candidates.py`).
@@ -121,7 +124,8 @@ withdrawn. That run is in this file's history (commit `ef6209e`).
   at 0.25, 0.45 and 0.475 N·s; 0.134 and 0.126 m of travel at 0.45 N·s against 0.131 and 0.129 m with the right
   record): the position term turns the 1.7° error into a fixed offset (it settled 0.041 m back, at a true tilt of
   1.684°), and AC-2 is measured from the start of the push. `baseline`, which has none, drove away (0.86 m at
-  0.15 N·s, failing AC-2 and AC-5).
+  0.15 N·s, failing AC-2 and AC-5). So the push tests do not catch a design that assumes 0°: every design that meets
+  REQ-RB1-007 has a position term, and seeded difficulty 2 needs a check of its own (build plan item 5).
 
 ## Against the planar model's expectations
 

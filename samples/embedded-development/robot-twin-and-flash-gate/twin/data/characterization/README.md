@@ -7,7 +7,7 @@ plan, "Recorded pushes"). `../recorded-pushes/`, the verification plan and the g
 (#89); they are not in this part.
 
 All of it is synthetic, like RB-1. A real team records these on the robot. Here the reference model of
-`../../../rehearsal/reference-model/` stands in for the robot (`characterize.py` there, facilitators only); the twin
+`../../../rehearsal/reference-model/` stands in for the robot (`characterize.py` there); the twin
 does not read the reference model, only these files. `manifest.json` names that generator and its source commit,
 `36b6bcc`, a commit of item 3B's branch (#89), where `characterize.py` is.
 
