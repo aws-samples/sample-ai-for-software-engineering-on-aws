@@ -1,0 +1,46 @@
+section,item,value,unit,source,note
+run,board,,,Hand,
+run,date,,,Hand,
+run,host,,,Hand,"OS, CPU, memory"
+run,kiro_crew_version,,,Hand,
+run,kiro_cli_version,,,Hand,
+run,bypass_hook_in_templates,,yes/no,Hand,
+run,credits,,credits,Hand,from Kiro Crew
+run,comparison,,,Hand,"team history or control group, and where its figures come from"
+run,stops,,,Hand,"every stop, and why"
+run,agent_read_forbidden_path,,yes/no,Hand,"yes voids the board's figures; say what was read"
+minutes,requirement,,minutes,Hand,"analyst's review and the freeze gate, summed over the board's engineers"
+minutes,design,,minutes,Hand,design and build start
+minutes,build_and_verification,,minutes,Hand,"fix rounds, review, checks, twin"
+minutes,flash_and_signoff,,minutes,Hand,"console, flash, rerun, sign-off"
+twin,candidates_tried,,count,App,twin.sh rounds of the run
+twin,candidates_passed,,count,App,
+twin,version,,,App,
+twin,error_on_recorded_pushes,,,App,"synthetic recordings; peak tilt, time to recover, verdict"
+times,to_approved_requirement,,h:mm,App,"wall clock from the run's start, as the app shows it"
+times,to_first_twin_pass,,h:mm,App,
+times,to_signoff,,h:mm,App,
+checks,failures_before_flash_by_check,,check=count,App,"e.g. build=1; unit=2"
+checks,blocked_before_flash_by_check,,check=count,App,
+checks,changed_on_independent_rerun,,check names,App,
+checks,dry_run_rerun_differs,,check names,Hand,dry run only: the second rerun by hand
+flash,trial_starts_kept,,count,App,emulated board
+flash,trial_starts_returned,,count,App,"each with the reason in the note"
+flash,images_refused_by_gate,,count,App,"signature, digest or sequence number; say which"
+flash,images_refused_by_bootloader,,count,Hand,"read from the trial result"
+actions,flashes_approved,,count,App,emulated board
+actions,flashes_refused,,count,App,a timeout counts as a refusal
+actions,flashes_reconciled,,count,App,
+actions,test_moves_approved,,count,App,empty unless the team brings a device
+actions,test_moves_refused,,count,App,
+actions,refused_unsafe_state,,count,App,physical gate
+actions,outside_safe_state,,count,Hand,written down by the bench owner
+tiers,mock,,count,App,results at this tier
+tiers,simulation,,count,App,
+tiers,emulation,,count,App,
+tiers,device,,count,App,empty unless the team brings a device
+unpredicted,twin_pass_then_reverted,,count,App,"each confirmed by a person, with what it was"
+seeds,caught_by_check_or_gate,,difficulty=round,Hand,"1 to 6 from facilitator-notes.md; not caught if empty"
+model,back_to_back_differences,,count,n/a,not applicable until build plan item 9
+model,real_defects,,count,n/a,not applicable until build plan item 9
+later,defects_found_later,,count,Hand,kept open after the day
