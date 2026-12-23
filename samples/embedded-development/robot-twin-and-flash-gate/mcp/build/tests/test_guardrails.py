@@ -11,6 +11,7 @@ with a key made for the test. Needs Python 3.11+, git, imgtool 2.5.0 (with crypt
 tests, the MCP SDK (skipped without it).
 """
 
+import importlib.util
 import json
 import os
 import pathlib
@@ -153,6 +154,11 @@ class Env(unittest.TestCase):
         (self.sample / "twin" / "params.yaml").write_text("mass: 1.0  # fact: RB1-MASS\n")
         (self.sample / "twin" / "data").mkdir()
         (self.sample / "twin" / "data" / "pushes.csv").write_text("# the recorded pushes\n")
+        (self.sample / "twin" / "README.md").write_text("# the twin\n")
+        for rel in ("twin/model/rb1.xml", "twin/harness/push.py", "twin/tests/test_push.py",
+                    "twin/identify/friction.py", "reference-project/tools/make-sbom.py"):
+            (self.sample / rel).parent.mkdir(exist_ok=True)
+            (self.sample / rel).write_text(f"# {rel}\n")
         for c in core.CHECKS:
             (self.checks / f"{c}.sh").write_text(FAKE_CHECK.format(python=sys.executable, fake=self.fake))
             (self.checks / f"{c}.sh").chmod(0o755)
@@ -562,9 +568,10 @@ class Mounts(Env):
         sandbox = core.Sandbox({"runner": "docker"}, "/usr/bin", "label")
         argv = sandbox.argv(["true"], "n", ro=[self.sample], rw=[self.st])
         for opt in (["--network", "none"], ["--cap-drop", "ALL"], ["--security-opt", "no-new-privileges"],
-                    ["--read-only"], ["--label", "rb1build.state=label"]):
+                    ["--read-only"], ["--label", "rb1build.state=label"], ["--pull", "never"]):
             self.assertTrue(any(argv[i:i + len(opt)] == opt for i in range(len(argv))), opt)
         self.assertIn("rb1-build", argv)
+        self.assertLess(argv.index("--pull"), argv.index("rb1-build"))  # an option of `docker run`, not of the command
         calls = []
 
         def run(cmd, log, timeout, ro=(), rw=(), **kw):
@@ -617,28 +624,52 @@ class Mounts(Env):
         self.assertEqual({c: core.CHECK_SANDBOX[c][0] for c in ("fidelity", "twin")},
                          {"fidelity": "twin_image", "twin": "twin_image"})
 
-    def test_a_check_mounts_only_its_folders_of_the_sample_never_rehearsal(self):
-        """M3 of Qiang's review of #81: checks/ and knowledge/, read-only; of twin/, the six build checks get only
-        twin/params.yaml (point 3 of Quick's review of a948f2e: the recorded pushes are the fidelity check's), the twin
-        checks all of twin/ and reference-project/; not the sample's root, so not rehearsal/ and not bench/."""
+    def test_a_check_mounts_only_the_parts_of_the_sample_it_reads_never_rehearsal(self):
+        """M3 of Qiang's review of #81: checks/ and knowledge/, read-only, and of twin/ what each check reads (Qiang's
+        approval of #81 and his note on #87): none for the five build checks; the twin's text files but twin/data/ for
+        trace (#87's check_trace.py reads twin/model/ and twin/harness/); for the twin check what the twin server's
+        push tests get (PUSH_MOUNTS); all of twin/ and reference-project/ for the fidelity check alone. Not the
+        sample's root, so not rehearsal/ and not bench/."""
         s = self.service()
         seen = self.record_checks(s)
-        for c in core.CHECKS[:6] + ("twin",):
+        for c in core.CHECKS:
             s.call("run_check", check=c)
-        for c in core.CHECKS[:6]:
-            self.assertEqual(seen[c]["ro"], [str(self.sample / r) for r in ("checks", "knowledge", "twin/params.yaml")],
-                             c)
-        self.assertEqual(seen["twin"]["ro"], [str(self.sample / r) for r in
-                                              ("checks", "knowledge", "twin", "reference-project")])
-        for v in seen.values():
+        trace = ("twin/README.md", "twin/model", "twin/harness", "twin/tests", "twin/identify", "twin/params.yaml")
+        want = {**{c: () for c in ("build", "static", "unit", "size", "sbom")}, "trace": trace,
+                "twin": ("twin/model", "twin/harness", "reference-project/tools"),
+                "fidelity": ("twin", "reference-project")}
+        self.assertEqual({c: v["ro"] for c, v in seen.items()},
+                         {c: [str(self.sample / r) for r in ("checks", "knowledge", *m)] for c, m in want.items()})
+        # The twin check's parts are the twin server's push tests' (mcp/twin, PUSH_MOUNTS), which mount knowledge/ too.
+        spec = importlib.util.spec_from_file_location("rb1twin_core", SAMPLE / "mcp" / "twin" / "rb1twin" / "core.py")
+        twin_core = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(twin_core)
+        self.assertEqual(set(core.PUSH_TWIN) | {"knowledge"}, set(twin_core.PUSH_MOUNTS))
+        for c, v in seen.items():
             self.assertNotIn(str(self.sample), v["ro"])
             self.assertFalse(any("rehearsal" in m or m.endswith("/bench") for m in v["ro"]), v["ro"])
+            self.assertEqual(c == "fidelity", any(m.endswith("/twin") or "/twin/data" in m for m in v["ro"]), c)
             self.assertTrue(all(b.endswith(",readonly") for b in v["binds"] if "/sample/" in b), v["binds"])
-        (self.sample / "twin" / "params.yaml").unlink()  # mounted only when the sample has it, as twin/
+        # A part the sample does not have, or has as a link, with a second name or in a linked folder, is not mounted.
+        (self.sample / "twin" / "params.yaml").unlink()
+        os.link(self.sample / "twin" / "data" / "pushes.csv", self.sample / "twin" / "params.yaml")
+        s = self.service()
+        self.assertNotIn(str(self.sample / "twin" / "params.yaml"), [str(p) for p in s.check_mounts_of("trace")])
+        (self.sample / "twin" / "params.yaml").unlink()
+        shutil.rmtree(self.sample / "twin" / "identify")
+        (self.sample / "twin" / "tests").rename(self.tmp / "twin-tests")
+        (self.sample / "twin" / "tests").symlink_to(self.tmp / "twin-tests")
+        (self.sample / "reference-project").rename(self.tmp / "reference-project")
+        (self.sample / "reference-project").symlink_to(self.tmp / "reference-project")
         s = self.service()
         seen = self.record_checks(s)
-        s.call("run_check", check="unit")
-        self.assertEqual(seen["unit"]["ro"], [str(self.sample / r) for r in ("checks", "knowledge")])
+        for c in ("trace", "twin", "fidelity"):
+            s.call("run_check", check=c)
+        self.assertEqual(seen["trace"]["ro"], [str(self.sample / r) for r in
+                                               ("checks", "knowledge", "twin/README.md", "twin/model", "twin/harness")])
+        self.assertEqual(seen["twin"]["ro"], [str(self.sample / r) for r in
+                                              ("checks", "knowledge", "twin/model", "twin/harness")])
+        self.assertEqual(seen["fidelity"]["ro"], [str(self.sample / r) for r in ("checks", "knowledge", "twin")])
         shutil.rmtree(self.sample / "knowledge")
         with self.assertRaisesRegex(ConfigError, "has no knowledge/"):
             self.service()
@@ -663,7 +694,8 @@ class Mounts(Env):
     def test_a_mounted_folder_swapped_after_start_refuses_every_call(self):
         """S6 of the review: check_mounts compares each mounted folder's identity with the one checked at start."""
         s = self.service()
-        for rel in ("knowledge", "checks", "twin/params.yaml"):
+        for rel in ("knowledge", "checks", "twin/params.yaml", "twin/README.md", "twin/model", "twin/harness",
+                    "twin/tests", "twin/identify", "twin", "reference-project", "reference-project/tools"):
             with self.subTest(rel):
                 moved = self.tmp / f"moved-{rel.replace('/', '-')}"
                 (self.sample / rel).rename(moved)
@@ -678,34 +710,103 @@ class Mounts(Env):
             s.call("run_check", check="unit")
         (self.sample / "twin" / "params.yaml").unlink()
         (self.tmp / "params.yaml").rename(self.sample / "twin" / "params.yaml")
+        (self.sample / "twin").rename(self.tmp / "twin")  # twin/ a link to the same folder: the same parts
+        (self.sample / "twin").symlink_to(self.tmp / "twin")
+        with self.assertRaisesRegex(Refused, "changed since the server started"):
+            s.call("run_check", check="unit")
+        (self.sample / "twin").unlink()
+        (self.tmp / "twin").rename(self.sample / "twin")
+        (self.sample / "reference-project").rename(self.tmp / "reference-project")  # the same for reference-project/
+        (self.sample / "reference-project").symlink_to(self.tmp / "reference-project")
+        with self.assertRaisesRegex(Refused, "changed since the server started"):
+            s.call("run_check", check="unit")
+        (self.sample / "reference-project").unlink()
+        (self.tmp / "reference-project").rename(self.sample / "reference-project")
         self.assertEqual(s.call("run_check", check="unit")["verdict"], "PASS")
+
+    def test_a_part_swapped_while_a_check_runs_makes_it_an_error(self):
+        """Self-review of the per-check mounts: a part swapped after check_mounts() and before `docker run` is
+        caught when the check ends, and its result is not published."""
+        s = self.service()
+        real = s.sandbox.run
+
+        def run(cmd, log, timeout, **kw):
+            if pathlib.Path(str(cmd[0])).parent == self.checks:  # the check itself, after the snapshot of HEAD
+                (self.sample / "twin" / "harness").rename(self.tmp / "harness")
+                shutil.copytree(self.tmp / "harness", self.sample / "twin" / "harness")
+            return real(cmd, log, timeout, **kw)
+        s.sandbox.run = run
+        r = s.call("run_check", check="trace")
+        self.assertEqual(r["verdict"], "ERROR")
+        self.assertIn("the mounts changed during the check", r["problem"])
+        self.assertEqual(json.loads((self.st / "results" / "trace.json").read_text())["verdict"], "ERROR")
+
+    @staticmethod
+    def image_here(image):
+        # `docker run`, not `docker image inspect`: Docker 29's inspect did not find images by name here that run does.
+        return not subprocess.run(["docker", "run", "--rm", "--pull", "never", image, "true"], capture_output=True,
+                                  timeout=120).returncode
 
     @unittest.skipUnless(shutil.which("docker"), "needs Docker")
     def test_in_the_container_a_check_cannot_read_rehearsal(self):
         """M3, as Qiang measured it: with the server's own Sandbox.run and a check's mounts, a program in the
         container lists rehearsal/seed-checks/. Now it cannot; it can read checks/. Of twin/, a build check reads
-        params.yaml and not data/ (point 3 of Quick's review of a948f2e)."""
+        nothing, trace and the twin check read twin/harness/ and not twin/data/, the fidelity check all of twin/
+        (Qiang's approval of #81). The twin checks' mounts are probed in the twin's image when this host has it, else
+        in the build image: what is probed is the mounts, not the checks."""
         image = os.environ.get("RB1_BUILD_IMAGE", "rb1-build")
-        # `docker run`, not `docker image inspect`: Docker 29's inspect did not find images by name here that run does.
-        if subprocess.run(["docker", "run", "--rm", "--pull", "never", image, "true"], capture_output=True,
-                          timeout=120).returncode:
+        if not self.image_here(image):
             self.skipTest(f"needs the {image} image")
+        twin_image = os.environ.get("RB1_TWIN_IMAGE", "rb1-twin-fidelity")
+        twin_image = twin_image if self.image_here(twin_image) else image
+        print(f"\n[probe] build checks in {image}, twin checks in {twin_image}", file=sys.stderr)
         self.config = self.write_config(runner="docker")
         s = self.service()
-        log = self.tmp / "probe.log"
         probe = ("import os, sys\nfor p in sys.argv[1:]:\n    try:\n        print(p, sorted(os.listdir(p)) "
                  "if os.path.isdir(p) else open(p).read().strip())\n"
                  "    except OSError as e:\n        print(p, 'ERROR', type(e).__name__)\n")
         twin = self.sample / "twin"
         paths = [self.sample / "rehearsal" / "seed-checks", self.sample / "rehearsal", self.sample / "bench",
-                 self.checks, twin / "data", twin / "data" / "pushes.csv", twin / "params.yaml", twin]
-        r = s.sandbox.run(["python3", "-c", probe, *paths], log, 120, ro=s.check_mounts_of("unit"),
-                          image=s.sandbox.images["image"])
-        lines = log.read_text().splitlines()[-len(paths):]  # after the command line the log starts with
-        self.assertEqual(r["outcome"], "ok", lines)
-        self.assertEqual([ln.split(" ", 1)[1].startswith("ERROR") for ln in lines],
-                         [True, True, True, False, True, True, False, False], lines)
-        self.assertEqual(lines[-1], f"{twin} ['params.yaml']", lines)
+                 self.checks, twin / "data", twin / "data" / "pushes.csv", twin / "params.yaml",
+                 twin / "harness" / "push.py", self.sample / "reference-project" / "tools", twin / "harness" / "leak",
+                 twin]
+        (twin / "harness" / "leak").symlink_to("../data/pushes.csv")  # a link in a mounted folder reaches nothing
+        # Which paths each check can read, then what it sees of twin/.
+        want = {"unit": ("00010000000", None),
+                "trace": ("00010011001", ["README.md", "harness", "identify", "model", "params.yaml", "tests"]),
+                "twin": ("00010001101", ["harness", "model"]),
+                "fidelity": ("00011111111", ["README.md", "data", "harness", "identify", "model", "params.yaml",
+                                            "tests"])}
+        for check, (readable, listing) in want.items():
+            with self.subTest(check):
+                log = self.tmp / f"probe-{check}.log"
+                r = s.sandbox.run(["python3", "-c", probe, *paths], log, 120, ro=s.check_mounts_of(check),
+                                  image=twin_image if core.CHECK_SANDBOX[check][0] == "twin_image" else image)
+                lines = log.read_text().splitlines()[-len(paths):]  # after the command line the log starts with
+                self.assertEqual(r["outcome"], "ok", lines)
+                self.assertEqual("".join("0" if ln.split(" ", 1)[1].startswith("ERROR") else "1" for ln in lines),
+                                 readable, lines)
+                self.assertEqual(lines[-1], f"{twin} {listing}" if listing else f"{twin} ERROR FileNotFoundError",
+                                 lines)
+
+    @unittest.skipUnless(shutil.which("docker"), "needs Docker")
+    def test_an_image_not_on_this_host_is_an_error_never_pulled(self):
+        """Qiang's approval of #81: `--pull never` had no test. A twin image this host has not built (as before #89's
+        rb1-twin-fidelity is built) makes the twin checks an ERROR, and Docker does not try to fetch it: a name on a
+        registry nobody serves (localhost:1) would be tried, and the log would say so, without `--pull never`."""
+        if not self.image_here(os.environ.get("RB1_BUILD_IMAGE", "rb1-build")):
+            self.skipTest("needs the rb1-build image")
+        self.config = self.write_config(runner="docker")
+        text = self.config.read_text().replace('[sandbox]\nrunner = "docker"\n',
+                                               '[sandbox]\nrunner = "docker"\ntwin_image = "localhost:1/rb1-absent"\n')
+        self.config.write_text(text)
+        s = self.service()
+        for check in ("fidelity", "twin"):
+            with self.subTest(check):
+                self.assertEqual(s.call("run_check", check=check)["verdict"], "ERROR")
+                log = (self.st / "logs" / f"check-{check}.out").read_text()
+                self.assertIn("No such image: localhost:1/rb1-absent", log)
+                self.assertNotIn("Unable to find image", log)
 
     def test_running_without_a_sandbox_needs_the_test_switch(self):
         os.environ.pop("RB1_BUILDSERVER_UNSANDBOXED_FOR_TESTS")
