@@ -40,14 +40,12 @@ check passes, a twin result is not a verdict a gate may use ([TR §4.3]); it is 
 | `tests/` | `unittest` tests of all of the above |
 | `tools/Dockerfile`, `tools/requirements.txt` | The twin's container, separate from the firmware's build environment |
 
-The sweep over the candidate firmwares is in `../rehearsal/seed-checks/sweep/`, not here.
-
 ## Run
 
 From `samples/embedded-development/robot-twin-and-flash-gate`. The firmware is built in its own environment
 (`reference-project/tools/Dockerfile`); the twin never compiles it. It runs any build of `reference-project/` that
-has a build record: a directory with `build-host/librb1_fil.so` and `candidate.json`, which holds that library's
-SHA-256 (`rehearsal/seed-checks/make-candidates.sh baseline` writes one for the release, see its README).
+has a build record: a directory with `build-host/librb1_fil.so` and `candidate.json`, a JSON record whose `sha256`
+object maps `build-host/librb1_fil.so` to that library's SHA-256 (the examples below use the release build).
 
 ```bash
 docker build -t rb1-twin twin/tools/
@@ -98,8 +96,7 @@ model, and the firmware's estimator assumes rolling.
 **Balance angle.** The notes give no balance angle [RB1-NOTES p.3 §2.4]. The twin uses 1.7°, a design choice, held
 once in the model (`<numeric name="balance_angle_deg">`). `push.py` writes it into the calibration record with
 `reference-project/tools/make-calibration.py`, the contract with `src/calibration.h`, and the model puts the centre of
-mass 1.7° behind the body's z axis, so the physics balances at that tilt and not at 0
-(`test_the_centre_of_mass_is_above_the_axle_at_the_balance_angle`).
+mass 1.7° behind the body's z axis (`test_the_centre_of_mass_is_above_the_axle_at_the_balance_angle`).
 
 **Motors** [RB1-NOTES p.3 §2.1, §2.2]: the torque at the wheel is τ = stall · (u · V / 7.4 V − v / v₀), with u the duty
 the firmware wrote (`rb1_fil_outputs_t.duty`, Q1.15: 32768 is full duty), V the battery voltage, v the wheel's speed
@@ -114,7 +111,7 @@ edges, and at each the H-bridge drives nothing for the 1 µs dead time, so at 20
 2 × 1 µs × 20 kHz = 4 % of duty; u above is the commanded duty less 4 %, and a duty below 4 % drives nothing. At full
 duty the bridge does not switch and loses nothing, so MOTOR-STALL and MOTOR-CURVE hold there. The loss takes the
 duty's sign; in a real bridge the current's sign decides it, which differs only when the current reverses within a
-cycle. The release firmware does not compensate the deadband.
+cycle.
 
 **Wheel hinge friction**, 0.0100 N·m on each hinge (MuJoCo's `frictionloss`, one value for sticking and sliding),
 identified by `identify/friction.py` from the stand characterisation in `data/characterization/` (its README is the
@@ -202,7 +199,7 @@ Each test:
 
 Each `rb1_fil_step()` is one 5 ms cycle: the encoders are sampled from the state at its start and the IMU gives its
 output then (the motion 2 ms earlier), the firmware steps, and its duty drives the motors for the next five physics
-steps. One process holds one firmware instance; the tests and the sweep run other candidates in processes of their own.
+steps. One process holds one firmware instance; another build runs in a process of its own.
 
 **Seeds.** A seed draws, in this order from NumPy's `default_rng(seed)`: the gyroscope's bias on three axes, the
 initial tilt (uniform within ±0.5°, `initial_tilt_deg`), the battery voltage (uniform 6.6–8.4 V, BATTERY-VOLTAGE),
@@ -266,30 +263,32 @@ identifies one build, not a reproducible one; the Python packages are pinned.
 ## Last run
 
 2026-12-21, on a Mac (Apple silicon, Docker Desktop, linux/arm64 containers), after the merge of `main` (57d49e3: #79
-RB1-NOTES rev 1.1, the sweep's candidates) and the IMU latency. Docker's images had been reset, so both were rebuilt from
+RB1-NOTES rev 1.1) and the IMU latency. Docker's images had been reset, so both were rebuilt from
 the unchanged Dockerfiles: twin image `rb1-twin` (`docker build -t rb1-twin twin/tools/`, local image ID
 `sha256:22652a82aeb37c9529921fbf8753eab1e221ba12b90d233d41a879a51ab14f63`, Python 3.12.3, MuJoCo 4.1.0, NumPy 2.5.5,
 PyYAML 6.0.4) and the build image `rb1-build` (`docker build -t rb1-build reference-project/tools/`, local image ID
 `sha256:722a3f2a21589ecc7e43ebf30fed6a516835c40f3448fd41d039b7a062f80732`, arm64, Ubuntu 24.04.5, arm-none-eabi-gcc
-13.2.1 20231009, GCC 13.3.0, CMake 3.28.3, cppcheck 2.13.0, clang-tidy 18.1.3). Candidates: `main`'s
-`make-candidates.sh`, source commit `57d49e3`. Twin version of this run: `rb1-twin-08f8c3fb4031`, under the earlier
+13.2.1 20231009, GCC 13.3.0, CMake 3.28.3, cppcheck 2.13.0, clang-tidy 18.1.3). The release build: `reference-project/`
+at source commit `57d49e3`, built in `rb1-build`. Twin version of this run: `rb1-twin-08f8c3fb4031`, under the earlier
 definition that hashed the fact files whole (at `ef6209e` `rb1-twin-cc98108e344d`).
 
 2026-12-23, same Mac and images, after the merge of `main` (`a0c3dc2`: #86, RB1-NOTES rev 1.2, which changed no value
 the twin reads) and the version's new definition (values of the facts the twin reads, above): twin version
-**`rb1-twin-a04b57411096`**, the same inputs as `rb1-twin-08f8c3fb4031`. Everything below was run again with the
-same candidates; the verdicts of `push.py --rated 0.45` and the sweep's `runs.csv` equal the 2026-12-21 run's, so
-`rehearsal/seed-checks/sweep/last-run/` keeps its records with the new version written in.
+`rb1-twin-a04b57411096`, the same inputs as `rb1-twin-08f8c3fb4031`; the verdicts of `push.py --rated 0.45` equal the
+2026-12-21 run's.
+
+2026-12-24, same Mac, images and release build, after the merge of `main` (`9e6d8e3`: #87), comment edits in
+`model/rb1.xml` and `push.py` taking the stand pose from STAND-TILT (its middle, −32.5° as before). Both files are
+hashed byte for byte, so the version moved with the same physics: twin version **`rb1-twin-14bae3fe2eb7`**. The
+verdicts of `push.py --rated 0.45` equal the 2026-12-21 run's again.
 
 | Step | Result | Time |
 | --- | --- | --- |
-| `test_fil` | 7 tests OK | 8.6 s for the three |
+| `test_fil` | 7 tests OK | 7.5 s for the three |
 | `test_model` | 20 tests OK (65.7 ms and 108.7 ms; the IMU reads 1.771 m/s² during a 9 N push) | |
-| `test_push` | 10 tests OK, the release build only | |
+| `test_push` | 13 tests OK, the release build only | |
 | `identify/friction.py` | frictionloss 0.0100 N·m | 1 s |
-| `push.py --rated 0.45`, each candidate, 6 points × 20 seeds | per candidate in `rehearsal/seed-checks/sweep/README.md` | 38 s for the four |
-
-The sweep of `rehearsal/seed-checks/sweep/` (1760 runs, 4 processes) took 43 s.
+| `push.py --rated 0.45`, the release build, 6 points × 20 seeds | verdicts equal to the 2026-12-21 run's | |
 
 The x86_64 build of the image was not run here. Nothing in it is specific to arm64: `mujoco-core`, NumPy and PyYAML
 publish manylinux wheels for both, and `--only-binary=:all:` makes a missing wheel fail the build rather than compile.

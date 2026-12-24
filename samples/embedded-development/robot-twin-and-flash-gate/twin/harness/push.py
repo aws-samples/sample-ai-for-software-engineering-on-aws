@@ -6,7 +6,7 @@
 Reads ../../knowledge/tests/push-tests.yaml and the fact entries it points to (read only; no number of theirs is
 copied here). The rated push impulse is still to be set (PUSH-RATED), so it is a parameter. Each test:
 
-1. On the stand: the robot rests at STAND_TILT_DEG for STAND_S while the firmware runs its self-test.
+1. On the stand: the robot rests at stand_tilt_deg (STAND-TILT) for STAND_S while the firmware runs its self-test.
 2. A person stands it up (a smooth turn to the balance angle plus the seed's initial tilt over STANDUP_S) and holds
    it still until the firmware's mode is BALANCING. Steps 1 and 2 are kinematic: the hand sets the pose, and the IMU
    reads what a body turning about its fixed axle reads, IMU-LATENCY late as in the physics; the encoders do not
@@ -43,6 +43,8 @@ SAMPLE = plant_mod.SAMPLE
 TESTS_REL = "knowledge/tests/push-tests.yaml"
 TESTS = SAMPLE / TESTS_REL
 MAKE_CAL = SAMPLE / "reference-project" / "tools" / "make-calibration.py"
+# shortcut: TWIN_FILES and INPUT_FILES are hashed byte for byte, so a comment edit in one of them moves the version
+# too; strip comments before hashing if comment edits there become frequent.
 TWIN_FILES = ["twin/model/rb1.xml", "twin/harness/fil.py", "twin/harness/plant.py", "twin/harness/push.py",
               "twin/identify/friction.py"]
 # What else sets the physics and the verdict, read at run time: the push tests and the tool that writes the
@@ -62,7 +64,6 @@ HARNESS_FACTS = [  # read by harness/ and identify/ at run time (facts["..."]), 
     "IMU-GYRO", "IMU-ACCEL", "IMU-RATE", "IMU-MOUNT", "STAND-TILT",
 ]
 
-STAND_TILT_DEG = -32.5  # design choice: the middle of STAND-TILT (the robot leans back 30 to 35 deg)
 STAND_S = 0.6           # design choice: longer than the firmware's 0.5 s on the stand; the self-test runs meanwhile
 STANDUP_S = 0.5         # design choice: a person stands the robot up in half a second
 HOLD_MAX_S = 2.0        # design choice: a firmware that does not start balancing by then fails the test
@@ -174,6 +175,12 @@ def draw(seed, facts, tests):
     return imu, tilt0, battery_v
 
 
+def stand_tilt_deg(facts):
+    """The tilt on the stand, deg: design choice, the middle of STAND-TILT, leaning back (negative)."""
+    s = facts["STAND-TILT"]
+    return -(s["deg_min"] + s["deg_max"]) / 2
+
+
 def _held_imu(theta, rate, acc, h):
     """Specific force and rate at the IMU of a body turning about a fixed axle: tilt theta (rad), its rate and
     acceleration, IMU h above the axle."""
@@ -225,7 +232,7 @@ class Twin:
                              out.travel_mm])
 
         # 1 and 2: on the stand, stood up and held; kinematic.
-        theta_s, theta_e = math.radians(STAND_TILT_DEG), math.radians(beta + tilt0)
+        theta_s, theta_e = math.radians(stand_tilt_deg(facts)), math.radians(beta + tilt0)
         n_stand, n_up, n_hold = round(STAND_S / dt), round(STANDUP_S / dt), round(HOLD_MAX_S / dt)
         per = p.substeps  # IMU samples (physics steps) per loop cycle
 

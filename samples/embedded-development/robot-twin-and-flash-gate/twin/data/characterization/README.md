@@ -6,10 +6,9 @@ item 3B's validation set) measure the twin's error and are never used to set a t
 plan, "Recorded pushes"). `../recorded-pushes/`, the verification plan and the generator below arrive with item 3B
 (#89); they are not in this part.
 
-All of it is synthetic, like RB-1. A real team records these on the robot. Here the reference model of
-`../../../rehearsal/reference-model/` stands in for the robot (`characterize.py` there); the twin
-does not read the reference model, only these files. `manifest.json` names that generator and its source commit,
-`36b6bcc`, a commit of item 3B's branch (#89), where `characterize.py` is.
+All of it is synthetic, like RB-1. A real team records these on the robot. Here a reference model stands in for the
+robot; the twin does not read the reference model, only these files. `manifest.json` names the generator and its
+source commit, `36b6bcc`, a commit of item 3B's branch (#89), where the generator is.
 
 **The fit is not blind.** Before `friction.py` ran on these files, the person and the agent doing it had read item
 3B's first report, which states the reference model's settings (0.010 N·m of hinge friction, a 4 % deadband). The

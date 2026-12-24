@@ -62,6 +62,27 @@ class Reads(dict):
         self.read.add(key)
         return super().get(key, default)
 
+    def __contains__(self, key):
+        self.read.add(key)
+        return super().__contains__(key)
+
+    # A read of all entries (iteration, dict(facts), items, keys, values) counts as reading every id.
+    def __iter__(self):
+        self.read.update(super().keys())
+        return super().__iter__()
+
+    def keys(self):
+        self.read.update(super().keys())
+        return super().keys()
+
+    def items(self):
+        self.read.update(super().keys())
+        return super().items()
+
+    def values(self):
+        self.read.update(super().keys())
+        return super().values()
+
 
 class Version(unittest.TestCase):
     def test_every_fact_a_push_test_reads_is_in_the_version(self):
@@ -71,6 +92,21 @@ class Version(unittest.TestCase):
         twin.run(SMALL, "front", 1, trace=False, motors=False)  # also the path of a fall
         self.assertGreater(len(facts.read), 10)
         self.assertEqual(facts.read - set(push.twin_facts()), set())
+
+    def test_a_read_of_all_the_facts_is_recorded(self):
+        facts = push.plant_mod.load_facts()
+        reads = {
+            "iteration": lambda f: list(f), "dict": dict, "items": lambda f: list(f.items()),
+            "keys": lambda f: list(f.keys()), "values": lambda f: list(f.values()),
+        }
+        for name, read in reads.items():
+            with self.subTest(read=name):
+                r = Reads(facts)
+                read(r)
+                self.assertEqual(r.read, set(facts))
+        r = Reads(facts)
+        self.assertTrue("PWM" in r)
+        self.assertEqual(r.read, {"PWM"})
 
     def test_the_facts_a_twin_runs_on_are_its_version(self):
         facts = push.plant_mod.load_facts()
@@ -119,6 +155,16 @@ class Judge(unittest.TestCase):
         self.assertEqual(modes[0], 0)  # self-test first
         self.assertEqual(modes[-1], 1)  # then idle, motors off, on the stand
         self.assertEqual({int(x[10]) for x in rows if x[1] == "free"}, {2})
+
+    def test_the_stand_pose_is_the_middle_of_stand_tilt(self):
+        facts = push.plant_mod.load_facts()
+        for deg_min, deg_max in ((facts["STAND-TILT"]["deg_min"], facts["STAND-TILT"]["deg_max"]), (31, 36)):
+            with self.subTest(stand_tilt=(deg_min, deg_max)):
+                stand = dict(facts["STAND-TILT"], deg_min=deg_min, deg_max=deg_max)
+                twin = push.Twin(*support.build(), facts=dict(facts, **{"STAND-TILT": stand}))
+                _, rows = twin.run(SMALL, "front", 1)
+                tilts = {float(x[2]) for x in rows if x[1] == "stand"}
+                self.assertEqual(tilts, {-(deg_min + deg_max) / 2})
 
 
 class SmallPushes(unittest.TestCase):

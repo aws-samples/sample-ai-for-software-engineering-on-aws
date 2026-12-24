@@ -10,12 +10,10 @@
   axis from the vertical, positive when the top leans forward. The wheel hinges turn about +y, so a positive wheel
   angle relative to the body drives that wheel forward, as the encoders count [RB1-NOTES p.3 §2.3].
 
-  Balance angle (seeded difficulty 2): the body balances at a tilt of 1.7 degrees, not 0. The notes give no value
-  [RB1-NOTES p.3 §2.4]; 1.7 is a design choice of this twin, written into the twin's calibration record by
-  reference-project/tools/make-calibration.py (harness/plant.py reads it from the custom numeric below). So that the
-  physics really balances there, the body's centre of mass sits COM-HEIGHT from the axle at 1.7 degrees behind the
-  body's z axis: x = -0.090 sin(1.7 deg) = -0.0026699 m, z = 0.090 cos(1.7 deg) = 0.0899604 m. At a tilt of 1.7
-  degrees it is then straight above the axle.
+  Balance angle: 1.7 degrees. The notes give no value [RB1-NOTES p.3 §2.4]; 1.7 is a design choice of this twin,
+  written into the twin's calibration record by reference-project/tools/make-calibration.py (harness/plant.py reads
+  it from the custom numeric below). The body's centre of mass sits COM-HEIGHT from the axle at 1.7 degrees behind
+  the body's z axis: x = -0.090 sin(1.7 deg) = -0.0026699 m, z = 0.090 cos(1.7 deg) = 0.0899604 m.
 -->
 <mujoco model="rb1-twin">
   <!-- Every mass and inertia is given explicitly, none inferred from a geom. -->

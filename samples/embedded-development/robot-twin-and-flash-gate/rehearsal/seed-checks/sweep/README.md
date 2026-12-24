@@ -52,6 +52,12 @@ covers the values of the facts the twin reads rather than the fact files (`twin/
 below theirs came out identical, so `last-run/` keeps the 2026-12-21 records with this version written in; only
 `summary.json`'s timings differ (43 s for the 1760 runs).
 
+Repeated on 2026-12-24 after the merge of `main` (`9e6d8e3`, #87), comment edits in `twin/model/rb1.xml` (the mounted
+files name no seeded difficulty) and `push.py` taking the stand pose from STAND-TILT (its middle, −32.5° as before).
+`rb1.xml` and `push.py` are hashed byte for byte, so the version moved with the same physics: twin
+**`rb1-twin-14bae3fe2eb7`**. The same three comparisons came out identical again, so `last-run/` keeps its records
+with this version written in (27 s for the 1760 runs; `push.py --rated 0.45` 32 s for the four candidates).
+
 This twin is the one of RB1-NOTES rev 1.2 (#86 added the drive envelope and changed nothing the twin reads; rev 1.1,
 #79, added IMU-LATENCY): the IMU's output is the motion 2 ms before, on top of the fix round after item 3B's first
 fidelity run (the accelerometer reads the push while it acts, the deadband of the
