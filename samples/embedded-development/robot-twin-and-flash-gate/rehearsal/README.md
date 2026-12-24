@@ -66,11 +66,11 @@ you do.
 ## Preparation, one to two weeks before
 
 1. **Machines.** One per board. The scenario runs on one Linux host, or a Mac with a container runtime. Each machine
-   needs Docker (or a compatible runtime), git, and no production credentials or customer data.
+   needs Docker (or a compatible runtime), git, Python 3, and no production credentials or customer data.
    The agents' sandbox must not reach GitHub or this checkout, or the answer keys are one fetch away
    ([seed-checks/](seed-checks/README.md)). Probe it from the agents' user (`ls rehearsal` must fail). The check
-   containers must not mount `rehearsal/` either: the `build` server of #81 and the in-vehicle build server of #92
-   (open pull requests) do that; do not start before they are merged.
+   containers must not mount `rehearsal/` either. #81 (the `build` server) and #92 (the in-vehicle build server) are
+   the open pull requests that stop that; do not start before the one for your setup is merged.
 2. **Install and build once**, following the scenario's setup (`setup.sh`, build plan item 7): the build container,
    the bootloader and the emulated board ([bench/README.md](../bench/README.md#the-bootloader)), the twin's image.
 3. **Run the checks' examples** ([checks/examples/](../checks/examples/run-examples.sh)): every verdict as expected.
