@@ -35,7 +35,7 @@ one that left its session; a container that a crashed server left behind is remo
 | `workspace_status` | the work tree | none |
 | `configure`, `build` | the work tree; the sysroot for `cross` only | `builds/<profile>` of the state |
 | `run_check`, taking HEAD | the work tree, then the bundle | a scratch folder that receives `git bundle` of HEAD, then `run/` for the clone |
-| `run_check` | the sample (`checks/` and its parent), the folder of the approved triage; the sysroot for `build` and `static`; for `release`, the bench's run folder and baseline that its published results name | `run/` of the state: the clean clone and a copy of the published results, the bench's included for `release` |
+| `run_check` | the sample's `checks/` (`paths.checks`) and the `knowledge/` beside it, never the sample's root or `rehearsal/`; the folder of the approved triage; the sysroot for `build` and `static`; for `release`, the bench's run folder and baseline that its published results name | `run/` of the state: the clean clone and a copy of the published results, the bench's included for `release` |
 
 The server's state folder holds `builds/`, `logs/`, `results/` (what `read_result` returns), `run/`, `repair.json` and
 `audit.jsonl`; its logs, published results, repair count and audit log are never mounted. Git runs on the agents'
@@ -105,7 +105,8 @@ release, not from an agent. A release that does not pass publishes no page and r
 belongs to the latest release result. If the script fails, times out (`timeouts.evidence`, 120 s) or writes no page,
 the release result stands and the call's `evidence_page` says why. The page's SHA-256 is in the call's result, its
 audit line and `read_result release`, so the page a person signs can be matched to the call that published it. The
-script runs with the sample and the triage folder read-only and only the call's results folder writable.
+script runs with the sample's `checks/` and `knowledge/` and the triage folder read-only and only the call's results
+folder writable.
 
 ### The bench's results
 
@@ -139,8 +140,14 @@ python3 -m venv /opt/buildserver && /opt/buildserver/bin/pip install /srv/sample
 The server is installed into its virtual environment ([`pyproject.toml`](pyproject.toml), which pins the MCP SDK)
 and always started with `python -I`, so nothing is imported from the caller's working directory or environment.
 `buildsrv` owns the state folder; root or `buildsrv` owns the virtual environment, the configuration, the sample, the
-triage folder and the sysroot; the agents' user owns only the work tree. The agents' user may start the server as
-`buildsrv` with one fixed command line, which also fixes the role (`/etc/sudoers.d/buildserver`, one line per role):
+triage folder and the sysroot; the agents' user owns only the work tree. The sample's `rehearsal/` holds the answer
+keys: the agents' user must not be able to read it. No check sandbox mounts it (a check runs the project's code, and
+what that code reads can come back in the log tail of `run_check`), but the agents' own processes run outside the
+server, so the file modes have to keep them out: for example `rehearsal/` owned by root, group `buildsrv`, mode `0750`
+(the server reads every folder of the sample at start, so `buildsrv` must be able to read it). `paths.triage` and the
+bench paths must not lie in `rehearsal/`: their folders are mounted into the checks. The agents' user may start the
+server as `buildsrv` with one fixed command line, which also fixes the role (`/etc/sudoers.d/buildserver`, one line per
+role):
 
 ```text
 agent ALL=(buildsrv) NOPASSWD: /opt/buildserver/bin/python -I -m buildserver --config /srv/build/config.toml --role developer
