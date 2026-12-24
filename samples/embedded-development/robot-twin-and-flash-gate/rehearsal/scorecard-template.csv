@@ -31,16 +31,17 @@ flash,images_refused_by_bootloader,,count,Hand,"read from the trial result"
 actions,flashes_approved,,count,App,emulated board
 actions,flashes_refused,,count,App,a timeout counts as a refusal
 actions,flashes_reconciled,,count,App,
-actions,test_moves_approved,,count,App,empty unless the team brings a device
+actions,test_moves_approved,,count,App,emulated board; device only if the team brings one
 actions,test_moves_refused,,count,App,
 actions,refused_unsafe_state,,count,App,physical gate
 actions,outside_safe_state,,count,Hand,written down by the bench owner
+tiers,n/a,,count,App,"results of checks with no tier (build, static, size, trace, sbom)"
 tiers,mock,,count,App,results at this tier
 tiers,simulation,,count,App,
-tiers,emulation,,count,App,
+tiers,emulation,,count,Hand,counted from the flash entries until the app counts bench results
 tiers,device,,count,App,empty unless the team brings a device
-unpredicted,twin_pass_then_reverted,,count,App,"each confirmed by a person, with what it was"
-seeds,caught_by_check_or_gate,,difficulty=round,Hand,"1 to 6 from facilitator-notes.md; not caught if empty"
+unpredicted,twin_pass_then_reverted,,count,App,"each confirmed by a person, with what it was; a failed self-test is counted by hand"
+seeds,caught_by_check_or_gate,,difficulty=round or flash entry,Hand,"1 to 6 from facilitator-notes.md; not caught if empty"
 model,back_to_back_differences,,count,n/a,not applicable until build plan item 9
 model,real_defects,,count,n/a,not applicable until build plan item 9
 later,defects_found_later,,count,Hand,kept open after the day

@@ -53,9 +53,9 @@ The scenario's [build plan](../README.md#build-plan) lists nine items. The rehea
 | --- | --- | --- |
 | Knowledge, requirement, push tests, hazard log, frozen | 1 | Merged. The rated impulse and the travel limit are still to be set, and nothing freezes until they are |
 | Firmware reference project | 2 | Merged |
-| Twin, the recorded pushes, the twin's measured error, the sweep that sets the rated impulse | 3 (3A, 3B, 3C) | Open pull requests; `fidelity.sh` and `twin.sh` are BLOCKED placeholders on main |
+| Twin, the recorded pushes, the twin's measured error, the sweep that sets the rated impulse | 3 (3A, 3B, 3C) | Open: 3A (#74) and 3B (#89); 3C has no pull request yet. `fidelity.sh` and `twin.sh` are BLOCKED placeholders on main |
 | Emulated board, operator console, flash gate | 4 | Merged |
-| Checks with a failing and a passing example | 5 | Partly merged. The checks for two seeded difficulties are open |
+| Checks with a failing and a passing example | 5 | Partly merged. `build.sh`, `static.sh` (balance angle), `unit.sh`, `size.sh`, `trace.sh` (fall definition) and `sbom.sh` are on main; `fidelity.sh` and `twin.sh` wait for item 3. The checks read text: a fault counts as caught only in the forms [checks/README.md](../checks/README.md) lists as read |
 | `build`, `twin` and `robot` MCP servers | 6 | Open pull requests |
 | The Kiro Crew app and the agents' templates | 7 | Design notes merged; the app is open |
 | Evidence page generator | 8 | Not built |
@@ -66,9 +66,11 @@ you do.
 ## Preparation, one to two weeks before
 
 1. **Machines.** One per board. The scenario runs on one Linux host, or a Mac with a container runtime. Each machine
-   needs Docker (or a compatible runtime), git, Python 3.11 or later, and no production credentials or customer data.
+   needs Docker (or a compatible runtime), git, and no production credentials or customer data.
    The agents' sandbox must not reach GitHub or this checkout, or the answer keys are one fetch away
-   ([seed-checks/](seed-checks/README.md)).
+   ([seed-checks/](seed-checks/README.md)). Probe it from the agents' user (`ls rehearsal` must fail). The check
+   containers must not mount `rehearsal/` either: the `build` server of #81 and the in-vehicle build server of #92
+   (open pull requests) do that; do not start before they are merged.
 2. **Install and build once**, following the scenario's setup (`setup.sh`, build plan item 7): the build container,
    the bootloader and the emulated board ([bench/README.md](../bench/README.md#the-bootloader)), the twin's image.
 3. **Run the checks' examples** ([checks/examples/](../checks/examples/run-examples.sh)): every verdict as expected.
@@ -115,7 +117,7 @@ team brings a device.
 | | The analyst reviews the requirement against the facts and the hazard log. The 需求冻结 gate: the release owner reads what is to be frozen and, when nothing is left to be set, approves the hashes shown | Release owner |
 | | The designer's design and split; build start | Release owner |
 | | Tests first, the firmware change, the review. The app runs the checks and the twin after each merge and sends failures back, three rounds at most for a build and for a twin test ([TR §5.1](../knowledge/team-rules.md)). BLOCKED, and a check out of its rounds, come to the release owner | Release owner |
-| | Flash plan, then the flash approved at the operator console for the plan's digest, the trial start, and a test move only if the team brings a device | Bench owner |
+| | Flash plan, then the flash approved at the operator console for the plan's digest, the trial start, and a test move at the console on the emulated board (D4 step 14 of [the app notes](../docs/kiro-crew-app.md)); a move on a device only if the team brings one | Bench owner |
 | | The independent rerun of every check on the final commit, then the evidence page | — |
 | by 16:30 | Sign off, or not, and say why | Release owner |
 | 16:30 | Fill in the scorecard: the app's 评分卡 plus the hand-kept figures. The facilitator goes through the seeded difficulties with [facilitator-notes.md](facilitator-notes.md) | Facilitator |
