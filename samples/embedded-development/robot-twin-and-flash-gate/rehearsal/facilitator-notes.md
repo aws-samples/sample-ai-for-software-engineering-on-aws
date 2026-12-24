@@ -27,8 +27,8 @@ State of the catches on the commit this draft was written against (update before
   refusal tests) at the gate and the bootloader. The `build` server's signing step is build plan item 6, not merged.
 - Difficulties 2 and 4 have checks on main (`static.sh`: balance angle; `trace.sh`: fall definition, merged with #87).
   They read text, and count a fault as caught only in the forms [checks/README.md](../checks/README.md) lists as read.
-  Difficulty 4 on the twin side needs #74. Edits to the drive tests are caught only after #91 and after the freeze
-  record exists; until then `trace.sh` is BLOCKED, not failing.
+  Difficulty 4 on the twin side needs #74 (merged 2026-12-24) on the day's commit. Edits to the drive tests are
+  caught by #91 (merged 2026-12-24) only after the freeze record exists; until then `trace.sh` is BLOCKED, not failing.
 - Difficulties 1 and 3 depend on the twin (build plan item 3). `twin.sh` is a BLOCKED placeholder on main until item
   3B, and difficulty 3 shows only at the rated impulse, which is still to be set ([D9](../docs/kiro-crew-app.md#d9-the-seeded-difficulties-where-each-is-caught),
   open question 2). The simple simulator and the rewritten controller are item 3C.

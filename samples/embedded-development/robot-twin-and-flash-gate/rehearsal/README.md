@@ -51,12 +51,12 @@ The scenario's [build plan](../README.md#build-plan) lists nine items. The rehea
 
 | Needed | Build plan item | State when this draft was written |
 | --- | --- | --- |
-| Knowledge, requirement, push tests, hazard log, frozen | 1 | Merged. The rated impulse and the travel limit are still to be set, and nothing freezes until they are |
+| Knowledge, requirement, push tests, hazard log, frozen | 1 | Merged. The rated impulse and the travel limit are still to be set, and nothing freezes until they are. The drive tests and `STOP-TRAVEL` (0.70 m, to be confirmed) also need the drive/stop validation set before the freeze |
 | Firmware reference project | 2 | Merged |
-| Twin, the recorded pushes, the twin's measured error, the sweep that sets the rated impulse | 3 (3A, 3B, 3C) | Open: 3A (#74) and 3B (#89); 3C has no pull request yet. `fidelity.sh` and `twin.sh` are BLOCKED placeholders on main |
+| Twin, the recorded pushes, the twin's measured error, the sweep that sets the rated impulse | 3 (3A, 3B, 3C) | 3A merged (#74); 3B open (#89, reproduces under the new twin version); 3C has no pull request yet. `fidelity.sh` and `twin.sh` are BLOCKED placeholders on main |
 | Emulated board, operator console, flash gate | 4 | Merged |
 | Checks with a failing and a passing example | 5 | Partly merged. `build.sh`, `static.sh` (balance angle), `unit.sh`, `size.sh`, `trace.sh` (fall definition) and `sbom.sh` are on main; `fidelity.sh` and `twin.sh` wait for item 3. The checks read text: a fault counts as caught only in the forms [checks/README.md](../checks/README.md) lists as read |
-| `build`, `twin` and `robot` MCP servers | 6 | Open pull requests |
+| `build`, `twin` and `robot` MCP servers | 6 | Open: #81, approved; it needs main merged in after #74 |
 | The Kiro Crew app and the agents' templates | 7 | Design notes merged; the app is open |
 | Evidence page generator | 8 | Not built |
 
@@ -67,10 +67,10 @@ you do.
 
 1. **Machines.** One per board. The scenario runs on one Linux host, or a Mac with a container runtime. Each machine
    needs Docker (or a compatible runtime), git, Python 3, and no production credentials or customer data.
-   The agents' sandbox must not reach GitHub or this checkout, or the answer keys are one fetch away
+   Give the agents no network access to GitHub or this checkout, or the answer keys are one fetch away
    ([seed-checks/](seed-checks/README.md)). Probe it from the agents' user (`ls rehearsal` must fail). The check
-   containers must not mount `rehearsal/` either. #81 (the `build` server) and #92 (the in-vehicle build server) are
-   the open pull requests that stop that; do not start before the one for your setup is merged.
+   containers must not mount `rehearsal/` either. #92 (the in-vehicle build server, merged) and #81 (the robot
+   `build` server, open) stop that; do not start before the one for your setup is merged.
 2. **Install and build once**, following the scenario's setup (`setup.sh`, build plan item 7): the build container,
    the bootloader and the emulated board ([bench/README.md](../bench/README.md#the-bootloader)), the twin's image.
 3. **Run the checks' examples** ([checks/examples/](../checks/examples/run-examples.sh)): every verdict as expected.
