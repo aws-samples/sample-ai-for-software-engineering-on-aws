@@ -34,6 +34,6 @@ otherwise have to work out on its own how to fit AI-DLC to its work.
    (Markdown, MCP servers, scripts) so the sample runs in Kiro and in Kiro Crew, and say how. Packaging the
    parts as an AI-DLC plugin as well is welcome: scaffold it with the official `aidlc-plugin-create.ts` and
    check it with `aidlc-plugin-validate.ts`.
-3. Add the sample to the table in the [repository README](../README.md#samples).
+3. Add the sample to the Samples table in the [repository README](../README.md#samples).
 4. Open a pull request from a branch. Keep each pull request focused on one sample or one part of a
    sample.

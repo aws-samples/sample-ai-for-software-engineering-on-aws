@@ -6,6 +6,7 @@
     python3 bench/tests/test_gate.py
 """
 import importlib
+import importlib.util
 import json
 import os
 import pathlib
@@ -14,6 +15,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 BENCH = HERE.parent
@@ -198,6 +200,132 @@ class Gate(unittest.TestCase):
         r = self.run_tool(CONSOLE, "reconcile", "--yes")
         self.assertEqual(r.returncode, 1)
         self.assertIn("still running", r.stderr)
+
+    # ---- reconcile: only from unknown, written under the lock (review of #76, M1 and S6) ----
+    def fake_probe(self, out):
+        pathlib.Path(os.environ["CC1_BENCH_SCRIPT"]).write_text(f"#!/bin/sh\n{out}\n")
+
+    def reconcile_records(self):
+        return [e for e in self.bs.records() if e["event"] == "reconcile"]
+
+    def console(self):
+        spec = importlib.util.spec_from_file_location("console_under_test", CONSOLE)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_reconcile_only_from_unknown(self):
+        for state in ("off", "known"):
+            self.bs.set_target(state, "test")
+            r = self.run_tool(CONSOLE, "reconcile", "--yes")
+            self.assertEqual(r.returncode, 1, state)
+            self.assertIn("only for an unknown target", r.stderr)
+            self.assertEqual(self.bs.target()["state"], state)
+        self.assertEqual(self.reconcile_records(), [])
+
+    def test_reconcile_refuses_qemu_running_without_a_link(self):
+        self.bs.set_target("unknown", "test")
+        self.fake_probe("""echo '{"qemu_running":true,"reachable":false}'""")
+        r = self.run_tool(CONSOLE, "reconcile", "--yes")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("does not answer", r.stderr)
+        self.assertEqual(self.bs.target()["state"], "unknown")
+        self.assertEqual(self.reconcile_records(), [])
+
+    def test_reconcile_refuses_a_failed_probe(self):
+        self.bs.set_target("unknown", "test")
+        self.fake_probe("echo 'docker: not running' >&2; exit 1")
+        r = self.run_tool(CONSOLE, "reconcile", "--yes")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("probe", r.stderr)
+        self.assertEqual(self.bs.target()["state"], "unknown")
+        self.assertEqual(self.reconcile_records(), [])
+
+    def test_reconcile_records_off_when_no_qemu_runs(self):
+        self.bs.set_target("unknown", "test")
+        self.fake_probe("""echo '{"qemu_running":false,"reachable":false}'""")
+        r = self.run_tool(CONSOLE, "reconcile", "--yes")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.bs.target()["state"], "off")
+
+    def test_reconcile_keeps_the_busy_of_an_action_begun_during_the_probe(self):
+        self.bs.set_target("unknown", "test")
+        self.bs.set_supply(13.5, "on", by="test")
+        rid = self.approved()
+        console = self.console()
+
+        def probe():  # another console reconciled, and an action began, while this probe ran
+            self.bs.set_target("known", "reconciled at the operator console by alice")
+            self.bs.begin(rid, "deploy", D, os.getpid())
+            return {"qemu_running": True, "reachable": True}
+
+        with mock.patch.object(console, "probe", probe), self.assertRaises(self.bs.GateError) as e:
+            console.reconcile(yes=True, by="alice")
+        self.assertIn("changed during the check", str(e.exception))
+        t = self.bs.target()
+        self.assertEqual((t["state"], t.get("request")), ("busy", rid))
+        self.assertEqual(self.reconcile_records(), [])
+
+    def test_reconcile_refuses_when_the_unknown_changed_during_the_probe(self):
+        self.bs.set_target("unknown", "test")
+        console = self.console()
+
+        def probe():
+            time.sleep(0.01)
+            self.bs.set_target("unknown", "another failure")
+            return {"qemu_running": True, "reachable": True}
+
+        with mock.patch.object(console, "probe", probe), self.assertRaises(self.bs.GateError):
+            console.reconcile(yes=True, by="alice")
+        self.assertEqual(self.bs.target()["why"], "another failure")
+        self.assertEqual(self.reconcile_records(), [])
+
+    # ---- target(): an interrupted busy becomes unknown under the lock (review of #76, M1) ----
+    def dead_pid(self):
+        p = subprocess.Popen(["true"])
+        p.wait()
+        return p.pid
+
+    def replaced_during_the_check(self, newer):
+        """target() on a busy target whose pid is dead, with `newer` written to target.json between its read and its
+        write (as an action that begins or ends in another process would)."""
+        self.ready()
+        rid = self.approved()
+        dead = self.dead_pid()
+        self.bs.begin(rid, "deploy", D, dead)
+        real, swapped = self.bs._alive, []
+
+        def alive(pid):
+            if pid == dead and not swapped:
+                swapped.append(1)
+                self.bs.write_json(pathlib.Path(self.tmp.name) / "target.json", newer)
+            return real(pid)
+
+        with mock.patch.object(self.bs, "_alive", alive):
+            t = self.bs.target()
+        self.assertTrue(swapped)
+        return rid, t
+
+    def test_target_keeps_a_newer_actions_busy(self):
+        newer = {"state": "busy", "why": "replay in progress", "action": "replay", "digest": D2, "request": "r2",
+                 "pid": os.getpid(), "since": self.bs.utc()}
+        rid, t = self.replaced_during_the_check(newer)
+        self.assertEqual((t["state"], t.get("request")), ("busy", "r2"))
+        self.assertEqual(self.bs.target()["state"], "busy")
+        self.assertFalse([e for e in self.bs.records() if e["event"] == "target" and "interrupted" in e.get("why", "")])
+
+    def test_target_keeps_a_state_set_after_the_read(self):
+        rid, t = self.replaced_during_the_check({"state": "known", "why": "done: test", "since": self.bs.utc()})
+        self.assertEqual(t["state"], "known")
+        self.assertEqual(self.bs.target()["state"], "known")
+
+    def test_target_under_the_lock_does_not_wait_for_itself(self):
+        code = ("import os, subprocess, sys; sys.path.insert(0, sys.argv[1]); import benchstate as bs\n"
+                "p = subprocess.Popen(['true']); p.wait()\n"
+                "bs.set_target('busy', 'deploy', action='deploy', digest='a' * 64, request='r1', pid=p.pid)\n"
+                "with bs.locked():\n    print(bs.target()['state'])\n")
+        r = subprocess.run([sys.executable, "-c", code, str(BENCH / "lib")], capture_output=True, text=True, timeout=20)
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "unknown"), r.stderr)
 
     # ---- the action record ----
     def test_the_action_record_only_grows(self):

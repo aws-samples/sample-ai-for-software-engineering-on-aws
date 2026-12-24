@@ -6,10 +6,11 @@
 Reads ../../knowledge/tests/push-tests.yaml and the fact entries it points to (read only; no number of theirs is
 copied here). The rated push impulse is still to be set (PUSH-RATED), so it is a parameter. Each test:
 
-1. On the stand: the robot rests at STAND_TILT_DEG for STAND_S while the firmware runs its self-test.
+1. On the stand: the robot rests at stand_tilt_deg (STAND-TILT) for STAND_S while the firmware runs its self-test.
 2. A person stands it up (a smooth turn to the balance angle plus the seed's initial tilt over STANDUP_S) and holds
    it still until the firmware's mode is BALANCING. Steps 1 and 2 are kinematic: the hand sets the pose, and the IMU
-   reads what a body turning about its fixed axle reads; the encoders do not move.
+   reads what a body turning about its fixed axle reads, IMU-LATENCY late as in the physics; the encoders do not
+   move.
 3. Released at rest in that pose, the physics runs: SETTLE_S of balancing, the push (PUSH-POINT: a constant
    horizontal force for its duration, at the push point of the model), then observe_s of the push tests.
 
@@ -39,15 +40,30 @@ import fil  # noqa: E402
 import plant as plant_mod  # noqa: E402
 
 SAMPLE = plant_mod.SAMPLE
-TESTS = SAMPLE / "knowledge" / "tests" / "push-tests.yaml"
+TESTS_REL = "knowledge/tests/push-tests.yaml"
+TESTS = SAMPLE / TESTS_REL
 MAKE_CAL = SAMPLE / "reference-project" / "tools" / "make-calibration.py"
-TWIN_FILES = ["twin/model/rb1.xml", "twin/harness/fil.py", "twin/harness/plant.py", "twin/harness/push.py"]
-# What else sets the physics and the verdict, read at run time: the fact entries, the push tests and the tool that
-# writes the calibration record. The twin version covers them too, so one version is one physics.
-INPUT_FILES = ["knowledge/tests/push-tests.yaml", "reference-project/tools/make-calibration.py"]
-FACT_GLOB = "knowledge/facts/*.yaml"
+# shortcut: TWIN_FILES and INPUT_FILES are hashed byte for byte, so a comment edit in one of them moves the version
+# too; strip comments before hashing if comment edits there become frequent.
+TWIN_FILES = ["twin/model/rb1.xml", "twin/harness/fil.py", "twin/harness/plant.py", "twin/harness/push.py",
+              "twin/identify/friction.py"]
+# What else sets the physics and the verdict, read at run time: the push tests and the tool that writes the
+# calibration record. The twin version covers them too, so one version is one physics.
+INPUT_FILES = [TESTS_REL, "reference-project/tools/make-calibration.py"]
+# The fact entries whose values the twin is made of; the version covers these values and no other part of the fact
+# files. The push tests' own (FALL-DEF, STABLE-DEF, PUSH-POINT, BATTERY-VOLTAGE, TRAVEL-LIMIT, GUARD-SPEED,
+# GUARD-TORQUE) are added from push-tests.yaml (twin_facts). tests/test_push.py (Version) checks that a push test and
+# the friction identification read no other; tests/test_model.py (TwinVersion) that the model cites no other.
+MODEL_FACTS = [  # cited in model/rb1.xml, whose values are written there and checked by tests/test_model.py
+    "MASS-TOTAL", "MASS-BODY", "MASS-WHEEL", "WHEEL-RADIUS", "TRACK-WIDTH", "COM-HEIGHT", "BODY-INERTIA",
+    "BODY-HEIGHT", "BODY-DEPTH", "BODY-BOTTOM", "IMU-MOUNT", "PUSH-POINT", "IMU-LATENCY", "IMU-RATE", "IMU-GYRO",
+    "IMU-ACCEL", "LOOP-PERIOD", "MOTOR-STALL", "MOTOR-NOLOAD", "MOTOR-CURVE", "GUARD-TORQUE",
+]
+HARNESS_FACTS = [  # read by harness/ and identify/ at run time (facts["..."]), or the source of a design choice here
+    "LOOP-PERIOD", "WHEEL-RADIUS", "MOTOR-STALL", "MOTOR-NOLOAD", "BATTERY-VOLTAGE", "ENCODER-RES", "PWM",
+    "IMU-GYRO", "IMU-ACCEL", "IMU-RATE", "IMU-MOUNT", "STAND-TILT",
+]
 
-STAND_TILT_DEG = -32.5  # design choice: the middle of STAND-TILT (the robot leans back 30 to 35 deg)
 STAND_S = 0.6           # design choice: longer than the firmware's 0.5 s on the stand; the self-test runs meanwhile
 STANDUP_S = 0.5         # design choice: a person stands the robot up in half a second
 HOLD_MAX_S = 2.0        # design choice: a firmware that does not start balancing by then fails the test
@@ -70,19 +86,51 @@ TRACE_FIELDS = [  # name: unit; one row per 5 ms loop cycle, the state at the en
 Q16 = 65536.0
 
 
-def version_files(root=None):
-    """The files the twin version is made of, relative to the sample's directory, in a fixed order."""
+def cited_facts(tests_path):
+    """The fact ids a push-tests file cites ({fact: ID} anywhere in it)."""
+    cited = set()
+
+    def walk(node):
+        if isinstance(node, dict):
+            if "fact" in node:
+                cited.add(node["fact"])
+            for v in node.values():
+                walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v)
+
+    walk(yaml.safe_load(pathlib.Path(tests_path).read_text(encoding="utf-8")))
+    return cited
+
+
+def twin_facts(root=None):
+    """The fact ids the twin version covers, sorted: MODEL_FACTS, HARNESS_FACTS and those push-tests.yaml cites."""
     root = pathlib.Path(root or SAMPLE)
-    facts = sorted(p.relative_to(root).as_posix() for p in root.glob(FACT_GLOB))
-    return TWIN_FILES + INPUT_FILES + facts
+    return sorted(set(MODEL_FACTS) | set(HARNESS_FACTS) | cited_facts(root / TESTS_REL))
 
 
-def twin_version():
-    """rb1-twin- and the first 12 hex digits of the SHA-256 over the model, the harness and the inputs that set the
-    physics (version_files)."""
+def fact_values(root=None, ids=None, facts=None):
+    """One line per fact id (twin_facts unless ids is given): the id and its values as sorted JSON, so the version
+    follows the values and not the files' comments, order or formatting. The values are the fact files' unless facts
+    (id -> values) is given."""
+    root = pathlib.Path(root or SAMPLE)
+    ids = twin_facts(root) if ids is None else sorted(ids)
+    facts = plant_mod.load_facts(root / "knowledge" / "facts") if facts is None else facts
+    missing = [i for i in ids if i not in facts]
+    if missing:
+        raise KeyError(f"the twin reads fact entries that do not exist: {', '.join(missing)}")
+    return "".join(f"{i} {json.dumps(facts[i], sort_keys=True)}\n" for i in ids)
+
+
+def twin_version(facts=None):
+    """rb1-twin- and the first 12 hex digits of the SHA-256 over the model, the harness, the identification and the
+    inputs that set the physics (TWIN_FILES, INPUT_FILES), and the values of the fact entries the twin reads
+    (fact_values; of facts when given, as Twin does with the facts it runs on)."""
     h = hashlib.sha256()
-    for rel in version_files(SAMPLE):
+    for rel in TWIN_FILES + INPUT_FILES:
         h.update(rel.encode() + b"\0" + (SAMPLE / rel).read_bytes() + b"\0")
+    h.update(b"facts\0" + fact_values(SAMPLE, facts=facts).encode() + b"\0")
     return "rb1-twin-" + h.hexdigest()[:12]
 
 
@@ -127,6 +175,12 @@ def draw(seed, facts, tests):
     return imu, tilt0, battery_v
 
 
+def stand_tilt_deg(facts):
+    """The tilt on the stand, deg: design choice, the middle of STAND-TILT, leaning back (negative)."""
+    s = facts["STAND-TILT"]
+    return -(s["deg_min"] + s["deg_max"]) / 2
+
+
 def _held_imu(theta, rate, acc, h):
     """Specific force and rate at the IMU of a body turning about a fixed axle: tilt theta (rad), its rate and
     acceleration, IMU h above the axle."""
@@ -143,10 +197,12 @@ class Twin:
         self.fw = fil.Firmware(lib, record)
         self.plant = plant_mod.Plant(self.facts)
         self.cal = calibration(self.plant.balance_angle_deg)
-        self.version = twin_version()
+        self.version = twin_version(self.facts)
         if pathlib.Path(tests_path).resolve() != TESTS.resolve():
-            # Other push tests than the frozen ones: the version says so.
-            self.version += "+tests-" + hashlib.sha256(pathlib.Path(tests_path).read_bytes()).hexdigest()[:12]
+            # Other push tests than the frozen ones: the version says so, and covers the values of the facts they cite.
+            h = hashlib.sha256(pathlib.Path(tests_path).read_bytes())
+            h.update(fact_values(SAMPLE, cited_facts(tests_path), self.facts).encode())
+            self.version += "+tests-" + h.hexdigest()[:12]
         self.candidate = self.fw.record.get("name", "")
 
     def run(self, impulse, direction, seed, trace=True, motors=True, test_id=""):
@@ -176,21 +232,26 @@ class Twin:
                              out.travel_mm])
 
         # 1 and 2: on the stand, stood up and held; kinematic.
-        theta_s, theta_e = math.radians(STAND_TILT_DEG), math.radians(beta + tilt0)
+        theta_s, theta_e = math.radians(stand_tilt_deg(facts)), math.radians(beta + tilt0)
         n_stand, n_up, n_hold = round(STAND_S / dt), round(STANDUP_S / dt), round(HOLD_MAX_S / dt)
+        per = p.substeps  # IMU samples (physics steps) per loop cycle
+
+        def hand(n):
+            """Tilt, rate and acceleration n IMU samples from the start of the test."""
+            if n <= n_stand * per:
+                return theta_s, 0.0, 0.0
+            if n > (n_stand + n_up) * per:
+                return theta_e, 0.0, 0.0
+            s, span = (n - n_stand * per) / (n_up * per), theta_e - theta_s
+            return (theta_s + span * (1 - math.cos(math.pi * s)) / 2,
+                    span * math.pi / (2 * STANDUP_S) * math.sin(math.pi * s),
+                    span * math.pi ** 2 / (2 * STANDUP_S ** 2) * math.cos(math.pi * s))
+
         for i in range(n_stand + n_up + n_hold):
             tick += 1
-            if i < n_stand:
-                phase, th, rate, acc = "stand", theta_s, 0.0, 0.0
-            elif i < n_stand + n_up:
-                s, span = (i + 1 - n_stand) / n_up, theta_e - theta_s
-                phase = "standup"
-                th = theta_s + span * (1 - math.cos(math.pi * s)) / 2
-                rate = span * math.pi / (2 * STANDUP_S) * math.sin(math.pi * s)
-                acc = span * math.pi ** 2 / (2 * STANDUP_S ** 2) * math.cos(math.pi * s)
-            else:
-                phase, th, rate, acc = "hold", theta_e, 0.0, 0.0
-            accel, gyro = imu.read(*_held_imu(th, rate, acc, h))
+            phase = "stand" if i < n_stand else "standup" if i < n_stand + n_up else "hold"
+            th, rate, _ = hand(tick * per)
+            accel, gyro = imu.read(*_held_imu(*hand(tick * per - p.imu_delay), h))
             out = fw.step(accel, gyro, (0, 0), mv)
             row(phase, math.degrees(th), math.degrees(rate), 0.0, 0.0, 0.0, 0.0, (0.0, 0.0), out)
             if out.mode in (fil.MODE_HALTED, fil.MODE_FALLEN):
@@ -316,7 +377,9 @@ def main(argv=None):
                 line = verdict_line(r)
                 vf.write(line + "\n")
                 print(line)
-    print(("PASS" if all_ok else "FAIL") + f": twin {twin.version}")
+    # A run narrowed by --seeds or --points is a partial result, not the push tests' verdict.
+    partial = " (partial: --seeds or --points narrowed the run)" if a.seeds or a.points else ""
+    print(("PASS" if all_ok else "FAIL") + f"{partial}: twin {twin.version}")
     return 0 if all_ok else 1
 
 

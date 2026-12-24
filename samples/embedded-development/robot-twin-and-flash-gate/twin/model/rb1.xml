@@ -10,12 +10,10 @@
   axis from the vertical, positive when the top leans forward. The wheel hinges turn about +y, so a positive wheel
   angle relative to the body drives that wheel forward, as the encoders count [RB1-NOTES p.3 §2.3].
 
-  Balance angle (seeded difficulty 2): the body balances at a tilt of 1.7 degrees, not 0. The notes give no value
-  [RB1-NOTES p.3 §2.4]; 1.7 is a design choice of this twin, written into the twin's calibration record by
-  reference-project/tools/make-calibration.py (harness/plant.py reads it from the custom numeric below). So that the
-  physics really balances there, the body's centre of mass sits COM-HEIGHT from the axle at 1.7 degrees behind the
-  body's z axis: x = -0.090 sin(1.7 deg) = -0.0026699 m, z = 0.090 cos(1.7 deg) = 0.0899604 m. At a tilt of 1.7
-  degrees it is then straight above the axle.
+  Balance angle: 1.7 degrees. The notes give no value [RB1-NOTES p.3 §2.4]; 1.7 is a design choice of this twin,
+  written into the twin's calibration record by reference-project/tools/make-calibration.py (harness/plant.py reads
+  it from the custom numeric below). The body's centre of mass sits COM-HEIGHT from the axle at 1.7 degrees behind
+  the body's z axis: x = -0.090 sin(1.7 deg) = -0.0026699 m, z = 0.090 cos(1.7 deg) = 0.0899604 m.
 -->
 <mujoco model="rb1-twin">
   <!-- Every mass and inertia is given explicitly, none inferred from a geom. -->
@@ -28,6 +26,9 @@
   <custom>
     <!-- Design choice (see above): the twin's balance angle, degrees. -->
     <numeric name="balance_angle_deg" data="1.7"/>
+    <!-- IMU-LATENCY: each output sample is the motion 2 ms before it is available, two samples at IMU-RATE
+         (1000 Hz), the physics step above. harness/plant.py delays the IMU's true signals by this many steps. -->
+    <numeric name="imu_latency_samples" data="2"/>
   </custom>
 
   <default>
@@ -49,8 +50,10 @@
            design choices (no fact gives them; about those of a 1.4 kg box of the body's size); pushes are straight,
            so they matter only if the robot turns. -->
       <inertial pos="-0.0026699 0 0.0899604" mass="1.40" diaginertia="0.0040 0.00336 0.0012"/>
-      <!-- Collision shape for a fall, design choice: a box from 0.030 m below the axle to the top of the body,
-           BODY-HEIGHT 0.200 m above the floor, i.e. 0.160 m above the axle. -->
+      <!-- Collision shape for a fall: a box BODY-DEPTH 0.060 m deep, from BODY-BOTTOM 0.030 m below the axle to
+           the top of the body, BODY-HEIGHT 0.200 m above the floor, i.e. 0.160 m above the axle. Its lower edge
+           touches the floor at a tilt of 25.5 degrees either way (BODY-BOTTOM). The width, 0.100 m, is a design
+           choice (no fact gives it). -->
       <geom name="shell" type="box" pos="0 0 0.065" size="0.030 0.050 0.095" rgba="0.6 0.6 0.7 1"/>
       <!-- IMU-MOUNT: 0.050 m above the axle on the body's z axis, axes x forward, y left, z up (§2.3). -->
       <site name="imu" pos="0 0 0.050"/>
@@ -63,9 +66,11 @@
              SHA-256 7e9bfe85d674...), the mean of its break-away estimate (0.01000) and its coast-down estimate
              (0.00999), which agree. No recorded push sets it. tests/test_model.py (WheelFriction) refits it. -->
         <joint name="wheel_l" type="hinge" axis="0 1 0" frictionloss="0.0100"/>
-        <!-- MASS-WHEEL 0.10 kg. Each wheel a uniform disc of WHEEL-RADIUS, a design assumption the firmware makes
-             too (reference-project/src/limits.h, FF_TORQUE_GAIN): 0.10 x 0.040^2 / 2 = 8.0e-5 kg m^2 about the
-             axle. About the other axes m (3 r^2 + w^2) / 12 with a 0.020 m wide tyre, a design choice: 4.333e-5. -->
+        <!-- MASS-WHEEL 0.10 kg. Each wheel a uniform disc of WHEEL-RADIUS, a design choice (no fact gives the
+             wheel's inertia): 0.10 x 0.040^2 / 2 = 8.0e-5 kg m^2 about the axle. The firmware's FF_TORQUE_GAIN
+             (reference-project/src/limits.h) is computed with the same I_w = m_w r^2 / 2, so by construction the
+             twin's wheel inertia is the one the firmware's feed-forward assumes. About the other axes
+             m (3 r^2 + w^2) / 12 with a 0.020 m wide tyre, a design choice: 4.333e-5. -->
         <inertial pos="0 0 0" mass="0.10" diaginertia="4.333e-5 8.0e-5 4.333e-5"/>
         <!-- WHEEL-RADIUS 0.040 m; width 0.020 m, design choice. -->
         <geom name="tyre_l" type="cylinder" fromto="0 -0.010 0 0 0.010 0" size="0.040" rgba="0.1 0.1 0.1 1"/>

@@ -5,7 +5,8 @@
 #   scripts/kcapi.sh POST /api/apps/aidlc-team/route '{"requirement":"双十一大促"}'
 #   scripts/kcapi.sh GET  /api/apps/aidlc-team/health
 #
-# Auth: `kirocrew token`, run with the gateway's OWN interpreter, mints a 5-minute link token signed with
+# Auth: `kirocrew token`, run with the gateway's OWN interpreter (else the `kirocrew` command on PATH), mints a
+# 5-minute link token signed with
 # ~/.kiro/crew/token_signing.key; the first request carrying `?token=` exchanges it for the HttpOnly session
 # cookie, which is cached in a jar and reused. The gateway has no `Authorization: Bearer` support: cookies are
 # the contract. KC_BASE defaults to the loopback address the gateway listens on.
@@ -37,7 +38,11 @@ session_ok() { $CURL --noproxy '*' -s -f -b "$KC_JAR" "${KC_BASE}/api/auth/me" >
 
 mint() {
   local url token
-  url=$("$KC_PY" -m kiro_crew token 2>/dev/null | $GREP -o 'token=.*' | $HEAD -1) || true
+  if [ -n "${KC_PY:-}" ]; then
+    url=$("$KC_PY" -m kiro_crew token 2>/dev/null | $GREP -o 'token=.*' | $HEAD -1) || true
+  else  # no desktop app found: the `kirocrew` command (a CLI or service install)
+    url=$(kirocrew token 2>/dev/null | $GREP -o 'token=.*' | $HEAD -1) || true
+  fi
   token="${url#token=}"
   if [ -z "$token" ]; then
     echo "kcapi: could not mint a token — is the gateway running on ${KC_PORT}?" >&2

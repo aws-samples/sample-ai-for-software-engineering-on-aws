@@ -72,9 +72,17 @@
     "value": [
       "requirement.md",
       "tests/push-tests.yaml",
+      "tests/drive-tests.yaml",
       "facts/parameters.yaml",
       "facts/rules.yaml"
     ],
     "source": "[REQ-RB1-007] The rated push impulse and the travel limit are frozen, with the push tests, before any code of this change is written"
+  },
+  "frozen_folders": {
+    "value": [
+      "facts/",
+      "tests/"
+    ],
+    "source": "[TR §4.2] The push tests and the drive tests, their seeds and their pass thresholds are frozen and versioned"
   }
 }

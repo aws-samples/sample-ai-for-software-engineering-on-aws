@@ -99,6 +99,8 @@ class Env(unittest.TestCase):
             (self.bin / name).chmod(0o755)
         self.checks = self.tmp / "sample" / "checks"
         self.checks.mkdir(parents=True)
+        (self.tmp / "sample" / "knowledge").mkdir()
+        (self.tmp / "sample" / "rehearsal" / "check-examples").mkdir(parents=True)  # the answer keys, never mounted
         (self.checks / "limits.json").write_text(json.dumps(LIMITS))
         for c in core.CHECKS:
             (self.checks / f"{c}.sh").write_text(FAKE_CHECK.replace("$FAKE_STATE", str(self.fake)))
@@ -623,6 +625,63 @@ class Mounts(Env):
         with self.assertRaisesRegex(RuntimeError, "cannot mount"):
             sandbox.argv(["true"], "n", ro=[self.tmp / "a,b"])
 
+    def test_a_check_reads_only_the_checks_and_the_knowledge_of_the_sample(self):
+        """Never the sample's root: rehearsal/ holds the answer keys, and a check runs the project's code."""
+        knowledge = self.checks.parent / "knowledge"
+
+        def checks_mounts():
+            s = self.service()
+            seen, real = [], s.sandbox.run
+
+            def run(cmd, log, timeout, ro=(), **k):  # git on the work tree runs; the check is only recorded
+                if str(cmd[0]).startswith(str(self.checks)):
+                    seen.append([x for x in ro if not isinstance(x, tuple)])
+                    return {"outcome": "failed", "exit_status": 1}
+                return real(cmd, log, timeout, ro=ro, **k)
+            s.sandbox.run = run
+            return s, seen
+
+        s, seen = checks_mounts()
+        for check in core.CHECKS:
+            s.call("run_check", check=check)
+            self.assertEqual(seen[-1], [self.checks, knowledge, s.triage.parent], check)  # the sysroot is a tuple
+        shutil.rmtree(knowledge)  # a sample without knowledge/: its checks alone
+        s, seen = checks_mounts()
+        s.call("run_check", check="trace")
+        self.assertEqual(seen, [[self.checks, s.triage.parent]])
+
+    @unittest.skipUnless(shutil.which("docker"), "needs Docker")
+    def test_in_the_container_a_check_cannot_read_rehearsal(self):
+        """What run_check mounts for a check, used by a program in the container in the check's place: it reads
+        checks/ and knowledge/, and not rehearsal/ (the answer keys) or the rest of the sample."""
+        image = os.environ.get("VSTATD_BUILD_IMAGE", "vstatd-build")
+        if subprocess.run(["docker", "run", "--rm", "--pull", "never", image, "true"], capture_output=True,
+                          timeout=120).returncode:
+            self.skipTest(f"needs the {image} image")
+        sample = self.checks.parent
+        for rel, text in (("rehearsal/check-examples/answers.md", "the answer\n"), ("README.md", "the sample\n"),
+                          ("knowledge/facts.md", "a fact\n")):
+            (sample / rel).write_text(text)
+        self.config = self.write_config(runner="docker")
+        s = self.service()
+        s.sandbox.image = image
+        probe = ("import os, sys\nfor p in sys.argv[1:]:\n    try:\n        print(p, sorted(os.listdir(p)) "
+                 "if os.path.isdir(p) else open(p).read().strip())\n"
+                 "    except OSError as e:\n        print(p, 'ERROR', type(e).__name__)\n")
+        paths = [sample / "rehearsal" / "check-examples" / "answers.md", sample / "rehearsal", sample / "README.md",
+                 self.checks / "limits.json", sample / "knowledge" / "facts.md"]
+        real = s.sandbox.run
+
+        def run(cmd, log, timeout, ro=(), rw=(), workdir=None, extra=()):
+            if str(cmd[0]).startswith(str(self.checks)):  # the check: the probe runs in its place, with its mounts
+                cmd = ["python3", "-c", probe, *paths]
+            return real(cmd, log, timeout, ro=ro, rw=rw, workdir=workdir, extra=extra)
+        s.sandbox.run = run
+        s.call("run_check", check="unit")
+        lines = (self.st / "logs" / "check-unit.out").read_text().splitlines()[-len(paths):]
+        self.assertEqual([ln.split(" ", 2)[1] == "ERROR" for ln in lines], [True, True, True, False, False], lines)
+        self.assertEqual(lines[-1], f"{paths[-1]} a fact", lines)
+
     def test_docker_client_gets_its_settings_and_the_container_does_not(self):
         os.environ["DOCKER_HOST"] = "unix:///run/user/1000/docker.sock"
         try:
@@ -963,7 +1022,7 @@ class EvidencePage(Env):
             return real(cmd, log, timeout, ro=ro, rw=rw, workdir=workdir, extra=extra)
         s.sandbox.run = run
         s.call("run_check", check="release")
-        self.assertEqual(calls[0]["ro"], [s.sample, s.triage.parent])
+        self.assertEqual(calls[0]["ro"], [s.checks, s.sample / "knowledge", s.triage.parent])
         self.assertEqual(calls[0]["rw"], [s.state / "run" / "results"])
 
     def test_other_checks_make_no_page(self):

@@ -55,6 +55,11 @@ SYSROOT_CHECKS = ("build", "static")  # the checks that configure the cross prof
 # The after-deploy checks the bench server publishes; `run_check release` reads them when paths.bench_results is set.
 BENCH_CHECKS = ("runtime-limits", "logdiff")
 BENCH_PATHS = ("bench_results", "bench_runs", "bench_baseline")
+# The folders of the sample a check sandbox reads, read-only: the checks read only paths.checks and the knowledge/
+# beside it (checks/lib/common.py). Never the whole sample: rehearsal/ holds the answer keys, and a check runs the
+# project's code, which could read them and return them in the log tail. knowledge/ is mounted when the sample has it
+# at start.
+CHECK_KNOWLEDGE = "knowledge"
 LOG_KINDS = ("configure", "build")
 TOOLS = {
     "workspace_status": (READ_ONLY, ()),
@@ -381,8 +386,10 @@ class BuildService:
             check_trusted(path, name, extra=self.readers)
         check_tree(self.sample, "checks")
         check_tree(self.triage.parent, "triage")
+        self.check_dirs = [self.checks, *[d for d in (self.sample / CHECK_KNOWLEDGE,) if real_dir(d)]]
         self.mounted = {p: os.stat(p)[1:3] for p in (self.workspace, self.state, self.triage.parent, self.sample,
-                                                      self.sysroot, *self.bench.values()) if p.exists()}
+                                                      *self.check_dirs, self.sysroot, *self.bench.values())
+                        if p.exists()}
         for d in ("builds", "logs", "results"):
             (self.state / d).mkdir(exist_ok=True)
         self.audit_log = self.state / "audit.jsonl"
@@ -726,7 +733,7 @@ class BuildService:
         charged = self.charge_cross_attempt() if check == "build" else None
         log = self.state / "logs" / f"check-{check}.out"
         call_start = now()
-        ro = [self.sample, self.triage.parent, *([self.sysroot_mount] if check in SYSROOT_CHECKS else [])]
+        ro = [*self.check_dirs, self.triage.parent, *([self.sysroot_mount] if check in SYSROOT_CHECKS else [])]
         if check == "release" and self.bench:
             try:
                 ro += [d for d in self.bench_results_into(results) if d not in ro]
@@ -771,7 +778,8 @@ class BuildService:
         cmd = [self.checks / "evidence-page.sh", "--results", results, "--triage", self.triage]
         try:
             timeout = int(self.timeouts.get("evidence", 120))
-            r = self.sandbox.run(cmd, log, timeout, ro=[self.sample, self.triage.parent], rw=[results], workdir=results)
+            r = self.sandbox.run(cmd, log, timeout, ro=[*self.check_dirs, self.triage.parent], rw=[results],
+                                 workdir=results)
             if r["outcome"] == "timeout":
                 return f"checks/evidence-page.sh timed out after {timeout} s", None
             if r["exit_status"] != 0:

@@ -9,8 +9,8 @@ conflict, sent back) → the app runs the tests; failing cases go back to their 
 (fixing), until green or out of fix rounds → the read-only reviewer → the run is done (failed if it still says 要改 when
 its rounds are used up; a reviewer behind a person's gate hands that to the person instead).
 
-A role marked ``"optional": true`` may sit a run out: its Crew member is not on the team's 「代理」 page when the run is
-handed over (未入职), or the planner's 分工提案 leaves it out and the person approves (这次用不到).
+A role marked ``"optional": true`` may sit a run out: its member is not one of the agents the app
+registered in Kiro Crew when the run is handed over (未入职), or the planner's 分工提案 leaves it out and the person approves (这次用不到).
 """
 
 from __future__ import annotations
@@ -71,7 +71,7 @@ class Deps:
     scrub: Callable[[str], str] = lambda s: s
     # 部署执行: (run id, run worktree, the role's "deploy" spec) → {"ok", "url" | "error"}; None: no deployment here
     deploy: Callable[[str, Path, dict[str, Any]], Awaitable[dict[str, Any]]] | None = None
-    # the members on Crew's 「代理」 page of a workspace (None: not read yet, or not readable: nothing is held then)
+    # the team's members: the app's agents Kiro Crew registered (None: not read yet, or not readable: nothing is held then)
     members: Callable[[str | None], set[str] | None] | None = None
     now: Callable[[], float] = time.time
     log: Any = field(default_factory=lambda: logging.getLogger(APP_NAME))
@@ -431,7 +431,7 @@ class TeamRun:
                 if missing:  # held until a person adds the member: once, not every tick
                     if lane.get("awaiting_member") != missing:
                         lane["awaiting_member"] = missing
-                        self.emit("member", f"{self.title(key)}没开工：Crew「代理」里还没有成员 {missing}，加上就自动开工", role=key)
+                        self.emit("member", f"{self.title(key)}没开工：app 里还没有 agent {missing}，加上就自动开工", role=key)
                     return
                 if lane.get("awaiting_member"):
                     self.emit("member", f"成员 {lane['awaiting_member']} 加上了，{self.title(key)}开工", role=key)
@@ -1309,20 +1309,20 @@ class TeamRun:
         return str(lane["attempts"][-1].get("reply") or "") if lane.get("overrule") and lane["attempts"] else ""
 
     def leave_out_unhired(self, members: set[str] | None) -> list[str]:
-        """在职: an optional role whose Crew member is not on the team's 「代理」 page (*members*) when the run is handed
-        over sits it out, like a post the company has not filled. *members* None (Crew not read) leaves everyone in;
-        the other roles boot the template of their member's name when the member is not there (sessions.py)."""
+        """在职: an optional role whose member is not among the app's registered agents (*members*) when the run is
+        handed over sits it out, like a post the company has not filled. *members* None (Crew not read) leaves everyone in;
+        the other roles are held until their agent is there (``_member_missing``)."""
         if members is None:
             return []
         out = [k for k in self.order if self.roles[k].get("optional") and self.roles[k].get("member")
                and self.roles[k]["member"] not in members and self.lane(k)["status"] == "waiting"]
         for k in out:
-            self._sit_out(k, "未入职", f"Crew「代理」里还没有 {self.roles[k]['member']}（未入职），这次不参与")
+            self._sit_out(k, "未入职", f"app 里还没有 agent {self.roles[k]['member']}（未入职），这次不参与")
         return out
 
     def _member_missing(self, key: str) -> str | None:
-        """The Crew member a required role runs as, when the team's 「代理」 page does not have it: the role holds (its
-        session would boot the template of that name instead, and nobody would know). None while the members are not
+        """The agent a required role runs as, when the app's registered agents do not include it: the role holds (its
+        session would boot Crew's default agent instead, and nobody would know). None while the members are not
         read; an optional role is ``leave_out_unhired``'s, decided when the run is handed over."""
         role = self.roles[key]
         member = role.get("member")
