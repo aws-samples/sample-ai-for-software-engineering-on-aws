@@ -1,0 +1,108 @@
+{
+  "name": "cn-stores",
+  "rules": [
+    {
+      "id": "package-and-signing",
+      "title": "The artifact has a real package name and a release signature.",
+      "kind": "auto",
+      "source": "https://support.google.com/googleplay/android-developer/answer/9842756",
+      "check": {
+        "type": "package-and-signing",
+        "forbiddenPrefix": "com.example",
+        "forbiddenSigner": "Android Debug"
+      },
+      "fix": "Set your own package name and sign with your release key."
+    },
+    {
+      "id": "account-deletion",
+      "title": "A user can delete the account in the app and find the instructions on the web.",
+      "kind": "auto",
+      "source": "https://www.cac.gov.cn/2019-12/27/c_1578986455686625.htm",
+      "check": {
+        "type": "account-deletion",
+        "project": "accountDeletion"
+      },
+      "fix": "Add a screen that calls the account deletion route, and serve a web page that explains how to delete the account."
+    },
+    {
+      "id": "privacy-policy",
+      "title": "The privacy policy is in the app and on the web.",
+      "kind": "auto",
+      "source": "https://www.cac.gov.cn/2019-12/27/c_1578986455686625.htm",
+      "check": {
+        "type": "privacy-policy",
+        "project": "privacyPolicy"
+      },
+      "fix": "Add a privacy policy screen, link to it from the home screen, and serve the same policy as a web page."
+    },
+    {
+      "id": "apk-format",
+      "title": "The artifact is an APK.",
+      "kind": "auto",
+      "source": "https://developer.android.com/guide/app-bundle/faq",
+      "check": {
+        "type": "artifact-format",
+        "format": "apk"
+      },
+      "fix": "Build with assembleRelease."
+    },
+    {
+      "id": "privacy-consent",
+      "title": "The app asks for consent to the privacy policy the first time it starts.",
+      "kind": "auto",
+      "source": "https://www.cac.gov.cn/2019-12/27/c_1578986455686625.htm",
+      "check": {
+        "type": "privacy-consent",
+        "project": "privacyConsent"
+      },
+      "fix": "Show a consent dialog before anything else, and collect nothing until the user agrees."
+    },
+    {
+      "id": "real-name",
+      "title": "A game player signs in with a verified real name; there is no guest mode.",
+      "kind": "auto",
+      "source": "https://www.gov.cn/zhengce/zhengceku/2021-09/01/content_5634661.htm",
+      "check": {
+        "type": "real-name",
+        "project": "realName"
+      },
+      "fix": "Add real-name verification and remove the guest sign-in route."
+    },
+    {
+      "id": "license-number",
+      "title": "A game has a publication license number.",
+      "kind": "material",
+      "source": "https://www.nppa.gov.cn",
+      "check": {
+        "type": "material",
+        "file": "release/materials.json",
+        "key": "license-number"
+      },
+      "fix": "Apply to the National Press and Publication Administration, then record the number in release/materials.json."
+    },
+    {
+      "id": "software-copyright",
+      "title": "The software copyright is registered.",
+      "kind": "material",
+      "source": "https://www.ccopyright.com.cn",
+      "check": {
+        "type": "material",
+        "file": "release/materials.json",
+        "key": "software-copyright"
+      },
+      "fix": "Register with the Copyright Protection Center of China, then record the number in release/materials.json."
+    },
+    {
+      "id": "app-filing",
+      "title": "The app is filed with the authorities.",
+      "kind": "material",
+      "source": "https://www.gov.cn/zhengce/zhengceku/202308/content_6897341.htm",
+      "check": {
+        "type": "material",
+        "file": "release/materials.json",
+        "key": "app-filing"
+      },
+      "fix": "File the app through your network access provider or the store, then record the number in release/materials.json."
+    }
+  ]
+}

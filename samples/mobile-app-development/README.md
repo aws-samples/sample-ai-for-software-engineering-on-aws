@@ -4,8 +4,9 @@
 against, so a feature reaches users without a rejected submission.**
 
 > [!NOTE]
-> **Coming soon.** This page sets out what the sample will deliver, how and why; there is nothing to install yet.
-> Contributions are welcome.
+> **In development.** Available now: two rule packs, the checker that runs them, and a release pipeline that stops
+> for a person's approval. Still to come: the reference app, the upload to Google Play, and the gates marked
+> *planned* below. Contributions are welcome.
 
 ## Scenario
 
@@ -16,17 +17,19 @@ team wants agents to work in the way [Frontier Engineering](https://kiro.dev/top
 describes: engineers define the work and judge the result, and the agents build against the store's rules from the
 first step.
 
-What you will see: a new feature for the AnyCompany Retail Android app, "scan to claim a coupon", goes from a Kiro
-spec to the Google Play internal testing track.
+What you will see: a new feature for a mobile game, a daily check-in that rewards the player with an item, goes
+from a Kiro spec to a signed build that waits for the release owner.
 
-1. The feature is described in one sentence; Kiro writes the spec with the Google Play rule pack loaded, so the
-   acceptance criteria include the store's requirements.
-2. Agents build the Kotlin and Jetpack Compose screens and an AWS Amplify backend for data and sign-in, and
-   produce a signed App Bundle.
-3. The gates run. The permissions gate stops a request for broad photo access because the system photo picker is
-   enough; the agent switches to the photo picker and every gate passes.
-4. The release owner reads the gate report and approves; the App Bundle goes to the internal testing track.
-5. A second rule pack shows the same gates with the rules of app stores in mainland China.
+1. The feature is described in a few sentences. Kiro writes the requirements, the design and the tasks, and a person
+   confirms each before Kiro writes code.
+2. Kiro builds the React Native (Expo) screen, the server route and the database table on an AWS Amplify backend.
+3. The pipeline builds the App Bundle and the APK in AWS CodeBuild and runs the Google Play rule pack. If a rule does
+   not pass, the pipeline stops and the report says what was found and how to fix it. The team gives the report to
+   Kiro, which fixes the app.
+4. When every rule passes, the pipeline waits. The release owner reads the reports and approves, and the approved
+   build is archived for upload.
+5. The same checker runs a second rule pack, for app stores in mainland China, and lists what is still missing: code
+   to write, and documents the company has to obtain.
 
 ## Why it helps
 
@@ -37,7 +40,9 @@ spec to the Google Play internal testing track.
 - **One mechanism for every store.** Moving to another store means another rule pack; the gates and the approval
   stay the same.
 
-No measured figures yet.
+One run, on the check-in feature in December 2026: the first build passed 2 of the 8 Google Play rules. Kiro fixed
+the other 6 in 17 minutes, including the time it waited for its commands to be allowed, and the second build
+passed all 8. Each build with its checks took 10 to 13 minutes. This is a single run, not a benchmark.
 
 ## From method to the real release
 
@@ -45,63 +50,151 @@ No measured figures yet.
 | --- | --- | --- |
 | Done means the tests pass | Done means the store accepts the release, and a rejection misses a train | A rule pack turns the store's requirements into gates that run on every build |
 | The team sets its own requirements | Some requirements come from the store and from regulation, and take effect on published dates, for example the [target API level](https://support.google.com/googleplay/android-developer/answer/11926878) | The rule pack follows the published requirements and their effective dates, and the agents cite the source |
-| One process, one destination | Google Play and the app stores in mainland China have different rules | The gates and the approval stay the same; only the rule pack changes |
-| Quality means the features work | Apps above the [Android vitals](https://developer.android.com/topic/performance/vitals) bad-behaviour thresholds are less visible on Google Play | Stability is checked before release, and the vitals thresholds are watched after it |
+| One process, one destination | Google Play and the app stores in mainland China have different rules | The checker and the approval stay the same; only the rule pack changes |
+| Quality means the features work | Apps above the [Android vitals](https://developer.android.com/topic/performance/vitals) bad-behaviour thresholds are less visible on Google Play | Planned: stability is checked before release, and the vitals thresholds are watched after it |
 
 ## AWS services
 
-Planned; nothing is built yet.
-
 | Service | What it is used for | Required or optional |
 | --- | --- | --- |
-| [Kiro](https://kiro.dev) and [Kiro Crew](https://kiro.dev/docs/crew/) | The spec, the agents that build the feature, and the release approval | Required (planned) |
-| [AWS Amplify](https://aws.amazon.com/amplify/) | The app's backend: data and sign-in | Required (planned) |
-| [AWS Device Farm](https://aws.amazon.com/device-farm/) | Tests on real devices, driven by the agent | Optional (planned) |
+| [Kiro](https://kiro.dev) | The spec, the feature and the fixes | Required |
+| [AWS CodePipeline](https://aws.amazon.com/codepipeline/) and [AWS CodeBuild](https://aws.amazon.com/codebuild/) | Builds the app, runs the rule packs and holds the release for approval | Required for the pipeline; the checker also runs without them |
+| [AWS Secrets Manager](https://aws.amazon.com/secrets-manager/) | Holds the Android upload key | Required for the pipeline |
+| [Amazon S3](https://aws.amazon.com/s3/) | Source, build output and check reports | Required for the pipeline |
+| [AWS Amplify](https://aws.amazon.com/amplify/) | The backend of the reference app: server, data and sign-in | Planned, with the reference app |
+| [AWS Device Farm](https://aws.amazon.com/device-farm/) | Trying the build on a real phone | Optional (planned) |
 | [Amazon EC2 Mac instances](https://aws.amazon.com/ec2/instance-types/mac/) | Builds for an iOS version of the app | Optional (planned) |
 
 ## How
 
-1. **Store requirements as a rule pack.** Each published requirement is written down for the agents to cite, and
-   each checkable one runs as a gate the agents cannot change.
-2. **AI-DLC with gates.** Requirements, design and release each wait for a person's approval.
-3. **Deterministic gates on every build.** The gates read the build output and the app's declarations, not the
-   agent's account of them.
-4. **A person releases.** The release step runs only after a person approves, and the track is fixed to internal
-   testing.
-5. **Where it runs.** [Kiro](https://kiro.dev) IDE or CLI, or [Kiro Crew](https://kiro.dev/docs/crew/) with a
-   team of AI-DLC expert agents as in the [agent-team sample](../agent-team-on-kiro-crew/).
+```text
+Kiro writes the feature
+  -> CodeBuild builds the AAB and the APK, then runs check.mjs with each rule pack
+       a Google Play rule does not pass  -> the pipeline stops; the report goes back to Kiro
+       every Google Play rule passes     -> the pipeline waits for the release owner
+                                              approved -> the build is archived for upload
+```
+
+1. **Store requirements as a rule pack.** A rule pack is a JSON file. Each rule names the requirement, its source,
+   how it is checked and how to fix it. Moving to another store means another file.
+2. **Deterministic checks.** [`check.mjs`](checks/check.mjs) reads the build output, the source and the server. It
+   does not call a model, and it does not read the agent's account of the work. When it cannot read the evidence,
+   the rule fails.
+3. **Facts about the app are kept apart.** Screen files, routes and page text are in `release/project.json`, so the
+   rule packs hold only what the stores require.
+4. **A person releases.** The step after the checks runs only when a person approves it in CodePipeline.
+
+The checks live in the app's repository, so an agent with write access could change them. Require a review by a
+person for every change under `release/`, for example with a code owner rule on a protected branch.
 
 ### Acceptance gates for Google Play
 
-| Gate | Store requirement | Check |
-| --- | --- | --- |
-| G1 Target API | [Target API level requirements](https://support.google.com/googleplay/android-developer/answer/11926878) | `targetSdkVersion` read from the bundle manifest |
-| G2 Bundle and signing | [Android App Bundles](https://developer.android.com/guide/app-bundle), [Play App Signing](https://support.google.com/googleplay/android-developer/answer/9842756) | `bundletool validate`, upload-key signature, `versionCode` increases |
-| G3 16 KB page size | [Support 16 KB page sizes](https://developer.android.com/guide/practices/page-sizes) | ELF alignment of any native libraries |
-| G4 Sensitive permissions | [Permissions and APIs that access sensitive information](https://support.google.com/googleplay/android-developer/answer/16558241) | Manifest permissions against an allowlist and the picker rules |
-| G5 Data safety | [Data safety section](https://support.google.com/googleplay/android-developer/answer/10787469), [account deletion](https://support.google.com/googleplay/android-developer/answer/13327111) | Declared data types against permissions and SDKs; privacy policy and deletion links resolve |
-| G6 Accessibility | [Test your app's accessibility](https://developer.android.com/guide/topics/ui/accessibility/testing) | Accessibility Test Framework checks in instrumented tests |
-| G7 Stability | [Android vitals](https://developer.android.com/topic/performance/vitals) | UI tests and an app crawl on an emulator with no crashes or ANRs; vitals thresholds monitored after release |
-| G8 Release approval | [Testing tracks](https://support.google.com/googleplay/android-developer/answer/14151465) | A person approves in Kiro Crew; the release track is fixed to internal |
+| Gate | Store requirement | Check | Status |
+| --- | --- | --- | --- |
+| G1 Target API | [Target API level requirements](https://support.google.com/googleplay/android-developer/answer/11926878) | `targetSdkVersion` read from the manifest in the artifact | Available |
+| G2 Bundle and signing | [Android App Bundles](https://developer.android.com/guide/app-bundle), [Play App Signing](https://support.google.com/googleplay/android-developer/answer/9842756) | The artifact is an AAB with a real package name, not signed with the debug certificate | Available; `bundletool validate` and an increasing `versionCode` are planned |
+| G3 16 KB page size | [Support 16 KB page sizes](https://developer.android.com/guide/practices/page-sizes) | ELF alignment of every 64-bit native library | Available |
+| G4 Sensitive permissions | [Permissions and APIs that access sensitive information](https://support.google.com/googleplay/android-developer/answer/16558241) | Every permission in the manifest has a stated purpose | Available; an allowlist and the picker rules are planned |
+| G5 Data safety | [Data safety section](https://support.google.com/googleplay/android-developer/answer/10787469), [account deletion](https://support.google.com/googleplay/android-developer/answer/13327111) | Account deletion and the privacy policy are in the app and on the web | Available; the declared data types are planned |
+| G6 Accessibility | [Test your app's accessibility](https://developer.android.com/guide/topics/ui/accessibility/testing) | Accessibility Test Framework checks in instrumented tests | Planned |
+| G7 Stability | [Android vitals](https://developer.android.com/topic/performance/vitals) | UI tests and an app crawl with no crashes or ANRs; vitals thresholds monitored after release | Planned |
+| G8 Release approval | [Testing tracks](https://support.google.com/googleplay/android-developer/answer/14151465) | A person approves in CodePipeline | Available; the upload to the internal testing track is planned |
 
-The rule pack for app stores in mainland China replaces the store-specific gates, for example with an app filing
-number shown in the app, no collection of personal information before the user accepts the privacy policy, and a
-list of the third-party SDKs the app includes. Those rules will be checked against each store's own published
-requirements before the pack is built.
+These checks find common reasons for a rejection before you submit. They do not replace the store's review, and
+passing them does not mean the store will accept the app.
 
-## Quick start
+### Rule pack for app stores in mainland China
 
-Coming soon.
+[`cn-stores.json`](checks/rules/cn-stores.json) has nine rules for a game: package and signing, account deletion,
+privacy policy, APK format, consent to the privacy policy at first start, real-name sign-in, and three documents the
+company obtains (publication license number, software copyright registration, app filing number). In the pipeline this
+report is for information and does not stop the release.
+
+The pack was written from published regulations and is a starting point. It has not been checked against the
+requirements of each store, which differ. Review it with the people responsible for your releases and with your legal
+team.
+
+## Layout
+
+| Path | Contents |
+| --- | --- |
+| [`checks/`](checks/) | The checker, its tests, the rule packs, and examples of the files your app provides |
+| [`pipeline/`](pipeline/) | CloudFormation template, build specification, signing scripts and an Expo config plugin that signs the release build |
 
 ## Prerequisites
 
-Coming soon: Kiro or Kiro Crew, the Android SDK and an emulator, an AWS account for Amplify, and a Google Play
-Console account with an app on the internal testing track.
+- An Expo app that runs on Android, with a server that has a public HTTPS address. For another framework, change the
+  build commands in `pipeline/buildspec.yml`; the checker does not depend on Expo.
+- An AWS account, and the AWS CLI v2 with permission to create the resources in `pipeline/pipeline.yml`.
+- Node.js 22 or later, OpenSSL 3, `zip` and `unzip`.
+- To fix what the checks find: [Kiro](https://kiro.dev).
+
+The build downloads the Android SDK command-line tools ([Android SDK License Agreement](https://developer.android.com/studio/terms))
+and [bundletool](https://github.com/google/bundletool) (Apache-2.0). By running it you accept the Android SDK licenses.
+
+## Quick start
+
+Run the tests of the checker. They need no Android tools and no AWS account:
+
+```bash
+node --test checks/check.test.mjs
+```
+
+Add the checks and the pipeline to your app. Run this from this folder, with `APP` set to your app's folder:
+
+```bash
+mkdir -p "$APP/release" "$APP/plugins"
+cp -R checks pipeline "$APP/release/"
+cp checks/project.example.json "$APP/release/project.json"
+cp checks/materials.example.json "$APP/release/materials.json"
+cp pipeline/with-release-signing.js "$APP/plugins/"
+```
+
+Then, in your app:
+
+1. Edit `release/project.json` to match your screens, routes and pages.
+2. Add `"./plugins/with-release-signing"` to `expo.plugins` in `app.json`.
+3. Commit the changes. The pipeline builds what is committed.
+
+Create the upload key and the pipeline, from your app's folder:
+
+```bash
+KEY_ARN=$(bash release/pipeline/create-upload-key.sh mobile-release/upload-key "AnyCompany")
+aws cloudformation deploy --stack-name mobile-release --template-file release/pipeline/pipeline.yml \
+  --capabilities CAPABILITY_IAM --parameter-overrides AppServerUrl=https://your-server.example.com KeystoreSecretArn="$KEY_ARN"
+BUCKET=$(aws cloudformation describe-stacks --stack-name mobile-release \
+  --query "Stacks[0].Outputs[?OutputKey=='Bucket'].OutputValue" --output text)
+```
+
+Release:
+
+```bash
+git archive --format=zip -o /tmp/app.zip HEAD
+aws s3 cp /tmp/app.zip "s3://$BUCKET/source/app.zip"
+aws codepipeline start-pipeline-execution --name mobile-release
+```
+
+The check results are in the CodeBuild log and, as JSON, in the bucket under `reports/<build number>/`. When a rule
+does not pass, download the report into your app's folder and ask Kiro to fix the rules that failed. Do not let it
+run with every tool trusted: read the commands it asks to run. Review the change, commit it and release again.
+
+When every Google Play rule passes, the pipeline waits at **Approval**. Read both reports before you approve.
 
 ## Cost
 
-Coming soon. The Amplify backend and any Device Farm or EC2 Mac use are billed to your AWS account.
+You pay for what the pipeline uses in your AWS account: 10 to 13 minutes of a `BUILD_GENERAL1_LARGE` CodeBuild
+instance for each release, one CodePipeline V2 pipeline, one Secrets Manager secret, and S3 storage, which includes a
+Gradle cache of about 2 GB. See the [CodeBuild](https://aws.amazon.com/codebuild/pricing/),
+[CodePipeline](https://aws.amazon.com/codepipeline/pricing/), [Secrets Manager](https://aws.amazon.com/secrets-manager/pricing/)
+and [S3](https://aws.amazon.com/s3/pricing/) pricing pages. Kiro is billed by your Kiro plan.
 
 ## Cleanup
 
-Coming soon.
+The bucket keeps versions, so empty it in the S3 console with **Empty** before you delete the stack:
+
+```bash
+aws cloudformation delete-stack --stack-name mobile-release
+aws secretsmanager delete-secret --secret-id mobile-release/upload-key --recovery-window-in-days 30
+```
+
+If you have released an app with this upload key, keep the secret: you need the same key for every update.
