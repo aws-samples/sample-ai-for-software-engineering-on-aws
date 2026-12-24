@@ -248,8 +248,12 @@ def git_restore_refusal(ws, sub, args, cwd):
     """`git checkout`, `switch`, `restore`, `reset` and `stash` in the repository of this scenario folder: refused
     unless every path is named after `--` (for `restore`, as its arguments) and none is, or holds, the scenario's
     `checks/`, `knowledge/` or `twin/`. Without paths they act on the whole work tree, those folders included.
-    `stash list` and `stash show` only read. shortcut: the folder is `-C` and `cd` on the command line and the
-    session's folder; `--git-dir`, `--work-tree` and `GIT_DIR` are not followed."""
+    `stash list` and `stash show` only read. A path with `$`, a backtick, `{` or `\\`, or a `~` that is not a home
+    folder (`~+`, `~-`), is unresolvable like a glob.
+    shortcut: the folder is `-C` and `cd` on the command line and the session's folder; `--git-dir`, `--work-tree`,
+    `GIT_DIR`, `GIT_WORK_TREE`, `cd -` and a folder with `$` are not followed, and other git commands that write the
+    work tree (`merge`, `apply -R`, ...) are not judged: `GETS_THROUGH` in test_guard.py, and trace.sh fails a frozen
+    file changed after the freeze."""
     if sub not in GIT_RESTORING or (sub == "stash" and args[:1] in (["list"], ["show"])):
         return None
     here, i = cwd, 1
@@ -274,7 +278,8 @@ def git_restore_refusal(ws, sub, args, cwd):
                "or twin/, which nobody in a run changes (D3)"
     frozen = [os.path.join(SCENARIO, d) for d in FROZEN]
     for p in paths:
-        if p.startswith(":") or any(c in p for c in "*?["):
+        if p.startswith(":") or any(c in p for c in "*?[$`{\\") or \
+                (p.startswith("~") and os.path.expanduser(p) == p):  # globs, expansions, escapes, ~+ and ~-
             return f"git {sub} with a pathspec the hook cannot resolve ({p}) in the scenario's repository"
         full = os.path.realpath(os.path.join(here, os.path.expanduser(p)))
         for f in frozen:

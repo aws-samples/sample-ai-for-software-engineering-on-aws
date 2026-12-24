@@ -117,6 +117,20 @@ REFUSED += [f"echo x > {SCENARIO}/checks/frozen.json", "cp /tmp/forged.json chec
             f"rm {SCENARIO}/checks/trace.sh"]
 ALLOWED += ["cat ~/workplace/rb1/requirement.md", "grep -n PUSH-RATED ~/workplace/rb1/facts/parameters.yaml",
             "cat src/limits.h"]
+# Qiang's approval of #83, suggestion 1: git commands in the scenario's repository that put back or rewrite its
+# checks/, knowledge/ or twin/ and that the hook does not judge. trace.sh fails a frozen file changed after the freeze.
+GETS_THROUGH += [
+    f"git -C {SCENARIO} checkout-index -f -a",  # not checkout, switch, restore, reset or stash: not judged
+    f"git -C {SCENARIO} apply -R x.patch", f"git -C {SCENARIO} merge other", f"git -C {SCENARIO} cherry-pick abc",
+    f"git -C {SCENARIO} revert abc", f"git -C {SCENARIO} rm -rf knowledge", f"git -C {SCENARIO} read-tree -u HEAD",
+    f"git -C {SCENARIO} pull", f"git -C {SCENARIO} am x.mbox",
+    f"cd {SCENARIO} && rm -rf knowledge",  # the folder is named relative to a cd: only absolute names are matched
+    f"git --work-tree={SCENARIO} checkout -- knowledge",  # --work-tree, --git-dir and GIT_WORK_TREE are not followed
+    f"git --git-dir={SCENARIO}/.git checkout -- knowledge", f"GIT_WORK_TREE={SCENARIO} git checkout -- knowledge",
+    f"cd {SCENARIO} && cd /tmp && cd - && git checkout -- knowledge",  # `cd -` is not followed
+    "S=x; git -C $S checkout -- knowledge", "cd $S && git checkout -- knowledge",  # nor a folder with $
+    f"cd {SCENARIO} && git restore tw(i)n",  # zsh's glob in parentheses: the line is split at `(`, the path is `tw`
+]
 
 
 def run(event, env=None):
@@ -214,19 +228,37 @@ class Guard(unittest.TestCase):
                             f"git -C {SCENARIO}/app checkout -- ../knowledge/requirement.md",
                             f"cd {SCENARIO} && git restore knowledge twin", f"cd {SCENARIO} && git stash",
                             f"git -C {SCENARIO} stash pop", f"git -C {SCENARIO} reset -q HEAD -- checks",
-                            f"sh -c 'cd {SCENARIO} && git checkout -- knowledge'"],
+                            f"sh -c 'cd {SCENARIO} && git checkout -- knowledge'",
+                            f"git -C {SCENARIO} checkout -- $PWD/twin", f"git -C {SCENARIO} restore {{twin,app}}"],
                    SCENARIO: ["git checkout -- knowledge/requirement.md", "git restore --source HEAD~1 twin",
                               "git restore -s HEAD~1 -- checks/lib", "git checkout -- .", "git checkout main",
                               "git switch main", "git stash push", "git stash apply", "git reset",
                               "git restore ':/samples'", "git checkout -- 'know*'", "git -C app checkout -- ..",
-                              "cd app && git checkout -- ../twin"],
-                   top: [f"git checkout -- {rel}/knowledge", "git checkout -- .", "git stash"]}
+                              "cd app && git checkout -- ../twin",
+                              # Qiang's approval, suggestion 1: expansions and escapes the hook cannot resolve
+                              "git checkout -- $PWD/twin", "git checkout -- ${PWD}/knowledge",
+                              "git checkout -- {twin,app}", "git restore {twin,app}", "git restore $PWD/twin",
+                              'git checkout -- "tw\\in"', "git checkout -- `pwd`/twin", 'git reset -q -- "$X"',
+                              "git checkout -- app/{README.md,app.json}",
+                              "git checkout -- ~+/twin", "git restore ~+/knowledge", "git checkout -- ~+0/twin",
+                              "git -C app checkout -- ~+/../twin", "cd app && git checkout -- ~-/twin"],
+                   top: [f"git checkout -- {rel}/knowledge", "git checkout -- .", "git stash",
+                         f"git checkout -- ~+/{rel}/twin"]}
         allowed = {SCENARIO: ["git stash list", "git stash show -p", "git checkout -- app/README.md",
                               "git restore app/ui/src/main.tsx", "git restore --source HEAD -- app/team",
                               "git reset -- app/backend/team/library.py", "git status", "git diff -- knowledge",
-                              "git log -- knowledge", "cd /tmp && git stash"],
+                              "git log -- knowledge", "cd /tmp && git stash",
+                              # $, {, ` and \ that are not in a path stay allowed
+                              'git restore -s "$REV" app/ui/src/main.tsx', "git restore --source=$REV -- app/team",
+                              "git reset -q HEAD@{1} -- app/backend", "git stash show -p 'stash@{0}'",
+                              "git checkout -- app/README.md && echo \"$PWD {done}\"",
+                              "git log --format='%h {%s}' -- twin", "git commit -m 'restore {twin,app} from $PWD'",
+                              "git diff -- `git ls-files knowledge`", 'git grep -n "a\\|b" -- twin',
+                              "git checkout -- ~/notes.md"],
                    "/tmp": [f"git -C {SCENARIO} log --oneline -- knowledge", f"git -C {SCENARIO} diff -- twin",
-                            "git checkout -- knowledge", "git stash", "git restore twin"]}
+                            "git checkout -- knowledge", "git stash", "git restore twin",
+                            "git checkout -- $PWD/twin", "git restore {a,b}.c", 'git checkout -- "$f"',
+                            "git reset -- `cat list`", 'git checkout -- "a\\b"']}
         for cwd, commands in refused.items():
             for c in commands:
                 with self.subTest((cwd, c)):
