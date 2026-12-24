@@ -504,6 +504,8 @@ user as Kiro Crew and so can:
   robot state, turn the motion switch on, and run QEMU without the gate (#76);
 - write the run's results folder `~/workplace/rb1-team/runs/<run>/results/` and the app's `settings.json` (IV-D12,
   IV-D17);
+- read the bench lease's token in direct mode: the app keeps it in plain text in the run's state file
+  (`bench.lease`), readable by the same user; the board's API does not return it, and it is off every command line;
 - write `checks/frozen.json` directly, and so freeze a requirement nobody approved on the board (D4);
 - read `rehearsal/` and every answer key in it from the checkout, and fetch them from the public repository if it can
   reach GitHub (#80's seed-checks README).
