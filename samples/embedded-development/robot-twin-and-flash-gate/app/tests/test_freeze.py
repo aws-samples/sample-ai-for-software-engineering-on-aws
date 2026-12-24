@@ -9,6 +9,8 @@ TRAVEL-LIMIT's statement wraps "To be / confirmed" over two lines: both are open
 import asyncio
 import json
 import logging
+import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -186,10 +188,10 @@ def test_the_gate_reads_the_checks_own_paths(tmp_path):
         freeze.proposal(*paths(sample))
 
 
-def analyst_at_gate(tmp_path, tests=None, settle=True):
+def analyst_at_gate(tmp_path, tests=None, settle=True, sample=None):
     """A run of the rb1 team whose analyst has merged its review: the 需求冻结 gate is pending. *settle*: the person
-    has set every open value in the scenario folder already."""
-    sample = scenario(tmp_path)
+    has set every open value in the scenario folder already. *sample*: a scenario folder made already."""
+    sample = sample or scenario(tmp_path)
     if settle:
         set_open_values(sample)
     mgr = FakeManager()
@@ -452,3 +454,95 @@ def test_a_malformed_record_shows_why_and_offers_no_approval(tmp_path):
     run._freeze_proposal("analyst")
     v = view(run)
     assert v["approvable"] is False and v["error"]
+
+
+# #91's checks freeze every file under limits.json's frozen_folders too. They are not on this branch: point
+# RB1_FOLDER_CHECKS at a checks/ folder that has them (e.g. `git archive` of #91's checks/, outside the repo).
+FOLDER_CHECKS = os.environ.get("RB1_FOLDER_CHECKS", "")
+
+
+def folder_scenario(tmp_path):
+    """The scenario with checks whose limits.json has frozen_folders, every value set, and a README.md added under
+    knowledge/tests/: a file trace.sh freezes that limits.json does not list."""
+    checks = Path(FOLDER_CHECKS)
+    if not FOLDER_CHECKS or not (checks / "lib" / "check_trace.py").is_file():
+        pytest.skip("RB1_FOLDER_CHECKS: no checks/ with frozen_folders (#91)")
+    sample = scenario(tmp_path)
+    shutil.rmtree(sample / "checks" / "lib")
+    shutil.copytree(checks / "lib", sample / "checks" / "lib", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copy2(checks / "limits.json", sample / "checks" / "limits.json")
+    assert "frozen_folders" in json.loads((sample / "checks" / "limits.json").read_text(encoding="utf-8"))
+    set_open_values(sample)
+    (sample / "knowledge" / "tests" / "README.md").write_text("# The push and drive tests\n", encoding="utf-8")
+    return sample
+
+
+def every_frozen_file(sample):
+    """What #91's limits.json freezes, listed here from the files on disk: frozen_files and every file under the
+    frozen folders, at any depth, but .DS_Store."""
+    knowledge = sample / "knowledge"
+    lim = json.loads((sample / "checks" / "limits.json").read_text(encoding="utf-8"))
+    names = set(lim["frozen_files"]["value"])
+    for folder in lim["frozen_folders"]["value"]:
+        names |= {p.relative_to(knowledge).as_posix() for p in (knowledge / folder).rglob("*")
+                  if (p.is_file() or p.is_symlink()) and p.name != ".DS_Store"}
+    return sorted(names)
+
+
+def test_with_frozen_folders_the_gate_shows_binds_and_records_every_file_trace_sh_freezes(tmp_path):
+    """#91: a file under knowledge/tests/ that limits.json does not list is frozen by trace.sh; the gate shows it,
+    can be approved, writes it into the record, and trace.sh passes on that record."""
+    sample = folder_scenario(tmp_path)
+    knowledge, record, limits = paths(sample)
+    want = every_frozen_file(sample)
+    assert "tests/README.md" in want and "tests/drive-tests.yaml" in want
+    prop = freeze.proposal(*paths(sample))
+    assert prop["approvable"], prop["to_be_set"]
+    assert sorted(f["name"] for f in prop["files"]) == want
+    files = shown(sample)
+    short = {n: v for n, v in files.items() if n != "tests/README.md"}
+    with pytest.raises(freeze.FreezeError):  # an approval without one of them binds less than trace.sh freezes
+        freeze.write(knowledge, record, limits, "alice", short)
+    assert not record.exists()
+    out = freeze.write(knowledge, record, limits, "alice", files)
+    assert sorted(out["record"]["files"]) == want
+    trace, _ = real_trace(sample)
+    lim = trace.c.limits()
+    assert trace.frozen_problems(knowledge, record, lim["frozen_files"], trace.c.facts()) == ([], [])  # its default
+    got = trace_sh(sample, tmp_path)
+    assert not [r for r in got["reasons"] if any(w in r for w in FREEZE_WORDS)], got["reasons"]
+    assert freeze.check(knowledge, record, limits, out["sha256"]) == {"verdict": "PASS", "reasons": []}
+
+
+@pytest.mark.parametrize("how", ["added", "added_deep", "removed", "changed"])
+def test_with_frozen_folders_a_file_added_removed_or_changed_after_the_freeze_is_a_fail(tmp_path, how):
+    sample = folder_scenario(tmp_path)
+    knowledge, record, limits = paths(sample)
+    out = freeze.write(knowledge, record, limits, "alice", shown(sample))
+    name = {"added": "tests/extra.yaml", "added_deep": "facts/more/later.yaml"}.get(how, "tests/README.md")
+    path = knowledge / name
+    if how.startswith("added"):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("later: 1\n", encoding="utf-8")
+    elif how == "removed":
+        path.unlink()
+    else:
+        path.write_text(path.read_text(encoding="utf-8") + "later\n", encoding="utf-8")
+    _, (_, failed) = real_trace(sample)
+    assert any(r.startswith(name + " ") for r in failed), failed
+    got = trace_sh(sample, tmp_path)
+    assert got["verdict"] == "FAIL" and any(r.startswith(name + " ") for r in got["reasons"]), got["reasons"]
+    mine = freeze.check(knowledge, record, limits, out["sha256"])
+    assert mine["verdict"] == "FAIL" and any(r.startswith(name + " ") for r in mine["reasons"]), mine
+
+
+def test_with_frozen_folders_the_board_offers_the_whole_list_and_the_run_goes_on(tmp_path):
+    """The run's gate: the board shows tests/README.md, the approval with what it shows is written, and the record
+    holds at the next tick."""
+    sample = folder_scenario(tmp_path / "s")
+    run, mgr, sample = analyst_at_gate(tmp_path, sample=sample)
+    v = view(run)
+    assert v["approvable"] and sorted(f["name"] for f in v["files"]) == every_frozen_file(sample)
+    assert asyncio.run(run.gate("analyst", "approve", by="alice", files={f["name"]: f["sha256"] for f in v["files"]}))
+    rec = json.loads((sample / "checks" / "frozen.json").read_text(encoding="utf-8"))
+    assert "tests/README.md" in rec["files"]

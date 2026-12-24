@@ -1,7 +1,9 @@
 """The 需求冻结 gate (D4, D5): what a person approves on the board, and the record the app writes then.
 
-The files frozen are those ``checks/limits.json`` lists in ``frozen_files``, under the scenario's ``knowledge/`` (today
-``requirement.md``, ``tests/push-tests.yaml``, ``facts/parameters.yaml`` and ``facts/rules.yaml``). The record is
+The files frozen are those ``trace.sh`` freezes, under the scenario's ``knowledge/``: with checks that have
+``frozen_names`` (#91), check_trace's own list, the files ``checks/limits.json`` lists in ``frozen_files`` and every
+file under its ``frozen_folders`` (``facts/``, ``tests/``) at any depth; with checks that do not, the ``frozen_files``
+alone. The gate shows that whole list, the approval binds it, and ``write`` and ``check`` judge it. The record is
 ``checks/frozen.json`` in the format of #72's "The freeze record", with two fields ``trace.sh`` does not read:
 
     {"status": "frozen", "approved": {"by": <name>, "at": <ISO 8601>, "owner": <dashboard user>},
@@ -69,10 +71,19 @@ class Rule:
         if Path(knowledge).resolve() != c.KNOWLEDGE_DIR.resolve() or Path(record).resolve() != (c.CHECKS_DIR / RECORD).resolve():
             raise FreezeError("团队文件 freeze 的 knowledge、record 不是 trace.sh 自己读的 knowledge/ 和 checks/frozen.json")
         self.knowledge, self.record = c.KNOWLEDGE_DIR, c.CHECKS_DIR / RECORD
-        names = c.limits().get("frozen_files")
-        if not isinstance(names, list) or not names or not all(isinstance(n, str) and n for n in names):
+        lim = c.limits()
+        files = lim.get("frozen_files")
+        if not isinstance(files, list) or not files or not all(isinstance(n, str) and n for n in files):
             raise FreezeError(f"{c.CHECKS_DIR / 'limits.json'} 里没有 frozen_files")
-        self.names: list[str] = names
+        self.files: list[str] = files  # what limits.json lists, as frozen_problems takes it
+        # trace.sh's frozen folders, given to frozen_problems as they are given to frozen_names, so both judge one list
+        self.folders: list[str] | None = None
+        if hasattr(self.trace, "frozen_names"):
+            self.folders = lim.get("frozen_folders") or []
+            self.names: list[str] = list(self.trace.frozen_names(self.knowledge, files, self.folders))
+        else:  # checks from before #91: the listed files are all it freezes
+            self.names = list(files)
+        self.under = tuple(f.rstrip("/") + "/" for f in self.folders or [])
         self.facts = c.facts()
 
     def hashes(self) -> dict[str, str | None]:
@@ -82,7 +93,9 @@ class Rule:
     def problems(self, record: Any) -> tuple[list[str], list[str]]:
         """(blocked, failed) of ``frozen_problems`` for *record* (a path, or a record as data)."""
         path = record if isinstance(record, Path) else _Shown(record)
-        return self.trace.frozen_problems(self.knowledge, path, self.names, self.facts)
+        if self.folders is None:
+            return self.trace.frozen_problems(self.knowledge, path, self.files, self.facts)
+        return self.trace.frozen_problems(self.knowledge, path, self.files, self.facts, folders=self.folders)
 
     def open_values(self, files: dict[str, str | None]) -> list[str]:
         """What ``trace.sh`` would still be BLOCKED on (or FAIL) were *files* frozen now: ``frozen_problems`` on an
@@ -183,7 +196,7 @@ def write(knowledge: Path, record: Path, limits: Path, by: str, shown: Any, owne
     rule = Rule(knowledge, record, limits)
     current = rule.hashes()
     if set(shown) != set(current):
-        raise FreezeError("看板显示的文件不是 checks/limits.json 的 frozen_files："
+        raise FreezeError("看板显示的文件不是 trace.sh 现在冻结的文件（limits.json 的 frozen_files 和 frozen_folders 下的文件）："
                           f"少了 {sorted(set(current) - set(shown))}，多了 {sorted(set(shown) - set(current))}")
     missing = [n for n, v in current.items() if v is None]
     if missing:
@@ -239,9 +252,12 @@ def check(knowledge: Path, record: Path, limits: Path, expect: str | None = None
         frozen = (read_record(rule.record) or {}).get("files")
         frozen = frozen if isinstance(frozen, dict) else {}
         if frozen and set(frozen) != set(rule.names):
-            failed = [f"checks/limits.json 的 frozen_files 和冻结时不一样了：{sorted(set(frozen) ^ set(rule.names))}"] + failed
+            failed = ["trace.sh 现在冻结的文件（limits.json 的 frozen_files 和 frozen_folders 下的文件）和冻结时不一样了："
+                      f"{sorted(set(frozen) ^ set(rule.names))}"] + failed
+        # a file under a frozen folder that is no longer there is frozen_problems' own FAIL already
         failed += [f"{n} changed after it was frozen" for n, v in frozen.items()
-                   if n not in rule.names and (not (rule.knowledge / n).is_file() or sha256(rule.knowledge / n) != v)]
+                   if n not in rule.names and not n.startswith(rule.under)
+                   and (not (rule.knowledge / n).is_file() or sha256(rule.knowledge / n) != v)]
     if failed:
         return {"verdict": "FAIL", "reasons": failed + blocked}
     return {"verdict": "BLOCKED" if blocked else "PASS", "reasons": blocked}
