@@ -1,0 +1,4 @@
+{
+  "android.permission.INTERNET": "Connects to the game server: guest account, online matches, daily check-in, uploading results and the leaderboard.",
+  "android.permission.VIBRATE": "Vibrates lightly when the player aims, throws and hits. The game works the same without it."
+}

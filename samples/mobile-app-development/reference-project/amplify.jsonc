@@ -1,0 +1,36 @@
+{
+  "name": "cloud-tomato",
+  "env": {
+    "production": {},
+    "preview": {}
+  },
+  "deploy": {
+    "install": "npm ci",
+    // The adapter runs `npm run build` first (Expo web export to dist/ and the
+    // /api server bundle to server-dist/), then packages both into .amplify/.
+    "build": "npx @aws-amplifygen3/adapter-nodejs build --entrypoint server-dist/index.mjs --route /api --static-dir dist",
+    "output_directory": ".amplify"
+  },
+  // Expo Router pages load index.html on a direct visit. spa_fallback alone is not
+  // applied to an app packaged by the Node.js adapter, so each page has a rewrite.
+  "spa_fallback": "/index.html",
+  "routes": {
+    "/checkin": { "to": "/index.html" },
+    "/delete-account": { "to": "/index.html" },
+    "/online": { "to": "/index.html" },
+    "/pc": { "to": "/index.html" },
+    "/privacy": { "to": "/index.html" },
+    "/screen": { "to": "/index.html" }
+  },
+  "backend": {
+    "auth": {
+      "appName": "Cloud Tomato",
+      "emailAndPassword": {
+        "enabled": true,
+        "minPasswordLength": 12
+      },
+      // The Expo web dev server, for local development against the preview backend.
+      "trustedOrigins": ["http://localhost:8081"]
+    }
+  }
+}
