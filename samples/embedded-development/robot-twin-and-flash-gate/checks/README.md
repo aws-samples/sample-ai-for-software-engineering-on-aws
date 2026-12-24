@@ -12,10 +12,10 @@ and their limits from [`limits.json`](limits.json), and judge the project's comm
 | Script | Judges | Tier of its evidence |
 | --- | --- | --- |
 | `build.sh` | The controller build with the project's toolchain file: every file in the tree, compiled by `arm-none-eabi-gcc` with the flags of TR §2.1 in effect (response files read) and as C11, extensions only in the HAL (TR §1.1, §1.5); every object in the image compiled that way or from the toolchain's own libraries; no variable-length array, no floating point in sources, headers or the image's symbols, no dynamic memory (TR §1.2, §1.3). The host build with the flags of TR §2.2. Records the SHA-256 of `rb1_fw.bin`, its ELF and link map, and the twin's library, all from one commit (TR §2.3), and runs the project's SBOM generator. The main computer's app is built when the project has one | — |
-| `static.sh` | cppcheck 2.13 and clang-tidy 18 with the settings of TR §2.4 (the check's own copy, [`lib/clang-tidy.yaml`](lib/clang-tidy.yaml)) on the controller build: no findings, and every inline suppression names one check and its reason | — |
+| `static.sh` | cppcheck 2.13 and clang-tidy 18 with the settings of TR §2.4 (the check's own copy, [`lib/clang-tidy.yaml`](lib/clang-tidy.yaml)) on the controller build: no findings, and every inline suppression names one check and its reason. The balance angle comes only from the calibration record (CAL-DATA, RB1-NOTES §2.4, §5.2): in `src/`, no `#define`, constant, variable or enum member named as a balance angle or a zero of the tilt (`BALANCE_ANGLE`, `BAL_ANGLE`, `TILT_OFFSET`, `PITCH_TRIM`, …; a name with `trim` counts only next to tilt, pitch, balance or angle) unless its value is the calibration record's; no constant added to or taken from a tilt, a local copy of a tilt (`const q16_t theta = est->tilt;`) or a balance angle, where a constant is a literal, an upper-case macro, or any name `src/` defines from a literal other than 0 (a `#define`, an enum member, a `const` or a `static`, at file scope or in a function, in any case: `static const q16_t k_lean = …;`) (a term of a comparison, such as a window around the balance angle, and counters such as `tilt_ticks` are not offsets); no fixed angle in place of the calibrated one (`… ? balance_angle : NOMINAL_Q16`); every `balance_angle` member set from a calibration record's own (`fw->cal.balance_angle`); and no calibration record written in the source. The record's parser (`src/calibration.c`, bytes 20 to 23 of the record of `calibration.h`) and the known-answer test's fixed record (`src/kat.c`) are the two exceptions | — |
 | `unit.sh` | The unit tests with AddressSanitizer and UndefinedBehaviorSanitizer (TR §2.2), every object of every test binary built with them: every test runs within its time limit, none fails or is ignored, no sanitizer report, the known-answer test among them (RB1-NOTES §5.5) | mock |
 | `size.sh` | Flash (the larger of the ELF's stored bytes and the `.bin`) and RAM (every writable, copied or reserved segment, stack included) of the image `build.sh` produced for the same commit, within 90 % of 184 KiB and 64 KiB (TR §3.1, RB1-NOTES §3.5) | — |
-| `trace.sh` | The requirement, the push tests and the fact files frozen, with nothing left *to be set* (TR §4.2); every acceptance criterion cites a fact entry, and every setting and threshold of the push tests is a reference to one; every `#define` in `src/limits.h` names its fact or says "design choice" (TR §1.6); every hazard is verified by a check that exists or a gate of the scenario page | — |
+| `trace.sh` | The requirement, the push tests and the fact files frozen, with nothing left *to be set* (TR §4.2); every acceptance criterion cites a fact entry, and every setting and threshold of the push tests is a reference to one; every `#define` in `src/limits.h` names its fact or says "design choice" (TR §1.6); every hazard is verified by a check that exists or a gate of the scenario page; once build plan item 3 adds `twin/`, every fact ID its model (`twin/model/*.xml`) names and every fact its harness reads (`facts["…"]` in `twin/harness/*.py`) is a fact entry (the values themselves are compared with the facts by `twin/tests/test_model.py`). "Fall" means one thing: every acceptance criterion that judges a fall cites the same fall fact (`FALL-DEF`), and the `fall` and `pass.no_fall` of the push tests and of the drive tests cite it too; the firmware's fall stop in `src/limits.h` cites the fact the requirement's fall-stop criterion cites (`FALL-STOP`), with its angle and hold (`_Q16` in Q16.16 degrees, `_TICKS` in loop cycles of `LOOP-PERIOD`); every angle or hold the requirement states with a fall fact is that fact's, and one it states about a fall citing no fact fails (in a statement that cites other facts too, a number one of those facts states is that fact's, as AC-8's 15° is `DRIVE-TILT`'s and its 6 s `DRIVE-PROFILE`'s; every other angle and hold in it is compared with the fall fact, so AC-1, which cites `PUSH-RATED` and `FALL-DEF`, cannot restate a fall of its own). Once build plan item 3 adds `twin/`, the same for the twin: its harness reads the push tests' `fall` entry and has no number of its own where it judges a fall (on a line naming a fall, any number but 0, 1 and the digits of `round`; on a line naming a tilt, `tilt`, `pitch`, `theta` or `qpos`, a number something is compared with, or a name the file sets to a number alone, such as `lim = 60.0`), and what its files state with a fall fact is that fact's; without `twin/` this part is skipped, with a note in `trace.json` | — |
 | `sbom.sh` | The SPDX 2.3 bills of materials of the controller and the bootloader images: each describes its image by SHA-256 and SHA-1, lists every component of `reference-project/dependencies.yaml` with its version and licence, and explains each `LicenseRef-` with the list's text; every input each image's link map shows in the image belongs to a listed component (for the bootloader, to exactly one) | — |
 | `fidelity.sh`, `twin.sh` | The twin's error on the recorded pushes, and the frozen push tests in the twin: BLOCKED until build plan item 3 adds the twin | simulation |
 
@@ -98,18 +98,42 @@ checks/examples/run-examples.sh <scratch>   # in the build environment: every ch
 
 `run-examples.sh` runs each check on the reference project as it is, then on copies with one fault seeded each: for
 `build.sh` a `-Wno-error`, a `double`, a variable-length array, a float literal in a header and a library compiled
-without the team's flags; for `static.sh` a suppression without its check and reason; for `unit.sh` a loosened guard
-and tests linked to the firmware without sanitizers; for `size.sh` an image and a RAM buffer over the limit; for
-`trace.sh` a limit without its fact; for `sbom.sh` a library linked without being listed, and the bootloader's SBOM
-from excerpts of build plan item 4's real link map and compile database
+without the team's flags; for `static.sh` a suppression without its check and reason, a balance angle as a "design
+choice" in `src/limits.h` (which `build.sh` and `trace.sh` let through), an offset on the tilt and the same with a
+lower-case `static const`, and, passing, the calibration's balance angle read through a local; for `unit.sh` a loosened guard and tests linked to the firmware
+without sanitizers; for `size.sh` an image and a RAM buffer over the limit; for `trace.sh` a limit without its fact,
+the fall stop moved to the requirement's 45°, the requirement's fall at 60° with `FALL-DEF`, AC-1 stating a fall at
+60°, the push tests and the drive tests judging a fall by `FALL-STOP` and the twin judging a fall at 60° of its own,
+and, passing, the fall stop under one block comment, the requirement stating its fall twice, AC-1 stating `FALL-DEF`'s
+values and the twin as it is (a stand-in for its fall judging until build plan item 3's
+`twin/` is in the checkout); for `sbom.sh` a library linked without being listed, and the bootloader's SBOM from
+excerpts of build plan item 4's real link map and compile database
 ([`examples/fixtures/bootloader/`](examples/fixtures/bootloader/README.md)), complete and with TinyCrypt left out of
-the list. It prints the verdicts it got against those it expected.
+the list. The requirement, push-test and twin cases seed their fault into a copy of `checks/`, `knowledge/` and
+`twin/`. The cases of `trace.sh`'s rules expect CAUGHT (a FAIL with a reason the project as it is does not get) or NOT
+CAUGHT (no such reason), so an open finding of the project as it is does not decide them.
+It prints the verdicts it got against those it expected.
 
 ## What the checks cannot see
 
 Whether a test fails before its fix, whether a changed function of the guard or the controller has its own unit test
 (TR §4.4), and whether a change is the right one; and, until build plan items 3 and 4, anything about the twin and the
-bench. Those stay with the reviewer and with the gates of the scenario page.
+bench beyond what `trace.sh` reads of the twin's fall judging. The balance-angle and fall rules read the source and the
+knowledge as text, and see only the forms named in the table above. They do not see, among others:
+
+- a balance angle from a function (`est->tilt - ref_angle()`), from a variable (a global that is not `const` or
+  `static`, a `static` that the source writes again), from a constant defined by an expression or a function-like
+  macro (`Q16(2.0)`), behind a positional initialiser, or applied by other arithmetic than adding or taking away (a
+  scaled tilt);
+- a copy of the tilt that is not a plain copy (`theta = est->tilt * 1`, a field of another struct, a copy made in
+  another function), and a local that shadows a constant of the same name;
+- in the requirement, a fall angle or hold changed to the value of another fact the same statement cites (with
+  `STABLE-DEF` cited too, "3° for 0.5 s" would pass);
+- in the twin, a fall limit computed from other numbers (`math.radians(60)`), read from a file, given as a
+  parameter's default, or judged outside `twin/harness/` or on a name the rule does not know.
+
+A scorecard or an evidence page that says a fault was "caught by `static.sh`" or "by `trace.sh`" can say so only for
+the forms these rules read; the others stay with the reviewer and with the gates of the scenario page.
 
 The checks use Python 3's standard library with PyYAML, git, CMake, Ninja, the host GCC, the Arm GNU toolchain, cppcheck
 (GPL-3.0-or-later) and clang-tidy (Apache-2.0 with LLVM exception), all from the build environment. They are run as
