@@ -118,7 +118,9 @@ def sha256(path):
     return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
 
 
-def write_dataset(out, episodes, firmware_record):
+def write_dataset(out, episodes, firmware_record, readme=README, task=TASK, sidecar=None, episode_columns=None):
+    """Writes the LeRobot dataset and its manifest; returns the manifest's SHA-256. The recorded drives
+    (generate_drives.py) give their own README, task, side-file entries and per-episode columns."""
     out.mkdir(parents=True, exist_ok=True)
     rows = {k: [] for k in ("observation.state", "action", "observation.mode", "timestamp", "frame_index",
                             "episode_index", "index", "task_index")}
@@ -163,13 +165,13 @@ def write_dataset(out, episodes, firmware_record):
     (out / "meta" / "info.json").write_text(json.dumps(info, indent=4) + "\n")
     all_stats = {k: stats(v) for k, v in rows.items()}
     (out / "meta" / "stats.json").write_text(json.dumps(all_stats, indent=4) + "\n")
-    pd.DataFrame({"task_index": [0]}, index=pd.Index([TASK], name="task")).to_parquet(out / "meta" / "tasks.parquet")
+    pd.DataFrame({"task_index": [0]}, index=pd.Index([task], name="task")).to_parquet(out / "meta" / "tasks.parquet")
 
     cols = {k: [] for k in ("episode_index", "tasks", "length", "data/chunk_index", "data/file_index",
                             "dataset_from_index", "dataset_to_index", "meta/episodes/chunk_index",
                             "meta/episodes/file_index")}
     for e, (a, b, verdict) in enumerate(ep_meta):
-        for k, v in (("episode_index", e), ("tasks", [TASK]), ("length", b - a), ("data/chunk_index", 0),
+        for k, v in (("episode_index", e), ("tasks", [task]), ("length", b - a), ("data/chunk_index", 0),
                      ("data/file_index", 0), ("dataset_from_index", a), ("dataset_to_index", b),
                      ("meta/episodes/chunk_index", 0), ("meta/episodes/file_index", 0)):
             cols[k].append(v)
@@ -178,11 +180,13 @@ def write_dataset(out, episodes, firmware_record):
                 cols.setdefault(f"stats/{feat}/{s}", []).append(v)
         for ac, ok in verdict.items():
             cols.setdefault(f"rb1/verdict/{ac}", []).append(bool(ok))
+        for k, v in (episode_columns[e] if episode_columns else {}).items():
+            cols.setdefault(k, []).append(v)
     ep_path = out / "meta" / "episodes" / "chunk-000" / "file-000.parquet"
     ep_path.parent.mkdir(parents=True, exist_ok=True)
     pq.write_table(pa.Table.from_pydict(cols), ep_path, compression="snappy", use_dictionary=True)
 
-    sidecar = {
+    sidecar_all = {
         "what": "Synthetic recordings of RB-1 pushes from the reference model (rehearsal/reference-model), standing in "
                 "for recordings of the robot. Not device evidence.",
         "frames": "One frame per 5 ms loop cycle from the release of the robot (timestamp 0) to 4.0 s after the push.",
@@ -198,8 +202,9 @@ def write_dataset(out, episodes, firmware_record):
                      "rb1_fw.bin_sha256": firmware_record["sha256"]["build-cm3/rb1_fw.bin"],
                      "kat_crc": firmware_record["kat_crc"]},
     }
-    (out / "rb1-recording.json").write_text(json.dumps(sidecar, indent=2) + "\n")
-    (out / "README.md").write_text(README.format(n=len(episodes), frames=index, fps=FPS, version=CODEBASE_VERSION))
+    sidecar_all.update(sidecar or {})
+    (out / "rb1-recording.json").write_text(json.dumps(sidecar_all, indent=2) + "\n")
+    (out / "README.md").write_text(readme.format(n=len(episodes), frames=index, fps=FPS, version=CODEBASE_VERSION))
     files = sorted(p for p in out.rglob("*") if p.is_file() and p.name != "manifest.json")
     manifest = {"files": {p.relative_to(out).as_posix(): sha256(p) for p in files}}
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
