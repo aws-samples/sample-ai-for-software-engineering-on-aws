@@ -40,7 +40,7 @@ if crew_up; then
   if created app; then
     "$KC" POST /api/apps/aidlc-team/sessions/cleanup '{}' >/dev/null 2>&1 || true
     "$KC" POST /api/apps/aidlc-team/disable '{}' >/dev/null 2>&1 || true   # stops the site the app deployed
-    out="$("$KC" DELETE /api/apps/aidlc-team 2>/dev/null || true)"
+    out="$("$KC" POST /api/apps/aidlc-team/uninstall '{}' 2>/dev/null || true)"   # its agents go with it
     case "$out" in *rror*) warn "app not uninstalled: remove it in Kiro Crew -> Apps (${out:0:80})" ;; *) ok "app removed" ;; esac
   fi
   n=0
@@ -67,7 +67,7 @@ for t in ${backed_up[@]+"${backed_up[@]}"}; do [ -f "$BACKUP/$t.json" ] && mv -f
 rmdir "$BACKUP" 2>/dev/null || true
 created company_home && rm -rf "$COMPANY_HOME"
 created app && rm -rf "$RUNS" "$APP_DATA"
-rm -f "${TMPDIR:-/tmp}/kc-cookies-5476.jar" "$ROOT/.install-state.json"
+rm -f "${TMPDIR:-/tmp}/kc-cookies-${KC_PORT:-5476}.jar" "$ROOT/.install-state.json"
 ok "removed"
 echo
 echo "${B}Done.${N} To install again: bash setup.sh"

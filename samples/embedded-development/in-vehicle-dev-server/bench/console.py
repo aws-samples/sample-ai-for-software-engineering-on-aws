@@ -62,20 +62,43 @@ def view():
     return "\n".join(lines), pend
 
 
+def reconciled(facts):
+    """The state a reconcile records from the probe: off when QEMU does not run, known when it runs and the target
+    answers. Anything else is not a state the bench can name (GateError)."""
+    if "probe_error" in facts:
+        raise bs.GateError(f"the probe failed ({facts['probe_error']}); nothing reconciled")
+    if facts.get("qemu_running") is False:
+        return "off"
+    if facts.get("qemu_running") is True and facts.get("reachable") is True:
+        return "known"
+    # cc1.sh stop refuses an unknown target (gate can-power), so the person removes the container by hand.
+    raise bs.GateError(f"QEMU runs, but the target does not answer ({json.dumps(facts)}): wait for it to boot, or "
+                       "remove its container (docker rm -f cc1-bench), then reconcile again")
+
+
 def reconcile(yes=False, by=None):
+    """Records the target's actual state after a person checked it: only from unknown. The probe takes seconds, so the
+    state is written under the state lock, and only if the target is still the unknown it was before the probe."""
     t = bs.target()
     if t["state"] == "busy":
         raise bs.GateError(f"an action is still running: {t['why']}")
+    if t["state"] != "unknown":
+        raise bs.GateError(f"a reconcile is only for an unknown target; the target is {t['state']}: {t['why']}")
     facts = probe()
     print(json.dumps(facts, indent=1))
+    state = reconciled(facts)
     if not yes:
         if input("Is this the target's actual state, checked by you? Type yes: ").strip() != "yes":
             print("not reconciled")
             return
-    state = "known" if facts.get("qemu_running") and facts.get("reachable") else "off"
     by = by or bs.who()
-    bs.record("reconcile", by=by, state=state, facts=facts)
-    bs.set_target(state, f"reconciled at the operator console by {by}", facts=facts)
+    with bs.locked():
+        now = bs.target()
+        if (now["state"], now.get("since")) != ("unknown", t.get("since")):
+            raise bs.GateError(f"the target changed during the check ({now['state']}: {now['why']}); "
+                               "nothing reconciled")
+        bs.record("reconcile", by=by, state=state, facts=facts)
+        bs.set_target(state, f"reconciled at the operator console by {by}", facts=facts)
     print(f"target {state}")
 
 

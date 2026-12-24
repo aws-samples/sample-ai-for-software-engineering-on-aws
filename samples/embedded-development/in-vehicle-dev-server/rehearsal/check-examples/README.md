@@ -98,9 +98,11 @@ python3 rehearsal/check-examples/bench.py --state "$CC1_BENCH_STATE" --artifacts
 Each deploy and replay is a request that waits for a person at the operator console, in a second shell with the same
 `CC1_BENCH_STATE`: `python3 bench/console.py status`, then `approve <id> --digest <first 6 characters>`. `bench.py`
 approves nothing. Give it a state directory of its own, not the Kiro Crew app's, and do not run it while the app uses
-the bench: there is one emulated CC-1, and `bench.py` stops and restarts it. Afterwards, reconcile the app's bench
-state at `bench/console.py` before the app uses the bench again. `bench.py` checks that the build image exists before
-it boots the target, and stops the target when it ends, also after a refused request.
+the bench: there is one emulated CC-1, and `bench.py` stops and restarts it. `bench.py` checks that the build image
+exists before it boots the target, and stops the target when it ends, also after a refused request. The app's bench
+state still shows the target as it last saw it, so before the app uses the bench again, run `bench/cc1.sh stop` with the
+app's state directory (`CC1_BENCH_STATE` as the app has it, `~/.cc1-bench` by default): it records `off`. A reconcile at
+`bench/console.py` is only for a target that is `unknown`.
 
 ### Last run on the bench
 

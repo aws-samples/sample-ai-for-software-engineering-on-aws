@@ -1,0 +1,61 @@
+{
+  "name": "software-factory",
+  "version": "0.1.0",
+  "displayName": "Software Factory",
+  "description": "A Level 3 Software Factory on Kiro Crew: a line definition drives each task through judged stages and declared review points, an approved correction becomes line knowledge that the next run cites, and organization measures come from run records.",
+  "author": "aws-samples",
+  "license": "MIT-0",
+  "minKiroCrewVersion": "0.16.0",
+  "tags": [
+    "software-factory",
+    "ai-dlc",
+    "sample"
+  ],
+  "agents": [
+    "agents/sf-builder.json",
+    "agents/sf-judge.json",
+    "agents/sf-retro.json"
+  ],
+  "agentReadOnlyDirs": [
+    "knowledge/approved",
+    "records",
+    "repo"
+  ],
+  "backend": {
+    "hooks": {
+      "routes": "backend.hooks:register_routes",
+      "on_startup": "backend.hooks:on_startup",
+      "on_shutdown": "backend.hooks:on_shutdown"
+    }
+  },
+  "ui": {
+    "entry": "index.mjs",
+    "pages": [
+      {
+        "route": "/apps/software-factory",
+        "label": "Software Factory",
+        "icon": "Factory"
+      }
+    ],
+    "sidebar": {
+      "section": "Apps"
+    }
+  },
+  "permissions": {
+    "api": [
+      "/api/apps/software-factory"
+    ],
+    "storage": true,
+    "agentTurns": true
+  },
+  "dependencies": {
+    "commands": [
+      "git"
+    ]
+  },
+  "platform": {
+    "os": [
+      "macos"
+    ]
+  }
+}

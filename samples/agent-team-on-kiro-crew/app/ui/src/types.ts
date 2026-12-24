@@ -64,7 +64,7 @@ export type RunDetail = {
   roster?: RosterPerson[] | null // the company's whole team this run drew from, as it was when the run began (null: older runs)
   imported?: { from: string; exported_at?: number } | null // 导入: recorded on another Mac; its code and sessions stayed there
   knowledge: { source: KnowledgeSource | null; hits: KnowledgeHit[] } // the team's knowledge source and what roles looked up
-  crew_members: string[] | null // the team's members on Kiro Crew's 「代理」 page now (its workspace's), null while not read yet
+  crew_members: string[] | null // the team's members now (the app's registered agents), null while not read yet
   signoff: SignOff | null // 签字放行: the person who took responsibility for the release, once they did
   risks: Risk[] // 拦下的风险: what people who sent work back at a gate noted it kept from going live
   requirement: string // the requirement as the person wrote it
@@ -176,11 +176,11 @@ export type Lane = {
   icon: string // which drawing stands for it ('frontend', 'tester' ...): the team file's, else its key
   assignment: string // what the orchestrator assigned this member in this run (the team plan), e.g. '抽奖接口和开奖记录'
   doing: string // what it is on right now: the assignment, or what it was sent back for ('修 RULE-2'、'解决合入冲突')
-  member: string // the Kiro Crew member it is (「代理」), '' when the team does not name one
+  member: string // the agent it runs as (one the app ships), '' when the team does not name one
   member_kind: string | null // how its session was booted: 'member' | 'template' | 'default'; null before one opened
-  optional: boolean // a post that may sit a run out: its member not on Crew's 「代理」 page (未入职), or the approved plan leaves it out
+  optional: boolean // a post that may sit a run out: its agent not registered (未入职), or the approved plan leaves it out
   overrule: boolean // its gate waits for a person over a review that still says 要改 with its rounds used up
-  awaiting_member: string | null // ready to start, but its Crew member is not on 「代理」: held until a person adds it
+  awaiting_member: string | null // ready to start, but its agent is not registered: held until it is
   delivery_gate: boolean // this role proposes the 交付标签: its gate is where a person confirms them
   questions: GateQuestion[] // 要人决定的: what the role asks the person to decide at its gate, answered one by one
   answers: GateAnswer[] // what the person decided, once they approved its gate
@@ -373,8 +373,8 @@ export type RouteRole = {
   icon: string
   assignment: string // what the orchestrator will assign it
   gate: boolean
-  optional?: boolean // sits the run out when its member is not on Crew's 「代理」 page when the run is handed over
-  on_crew?: boolean | null // is the member on Crew's 「代理」 page now (null: not read; absent: no member named)
+  optional?: boolean // sits the run out when its agent is not registered when the run is handed over
+  on_crew?: boolean | null // is the agent registered now (null: not read; absent: no member named)
 }
 
 /** One post on the company's team (team/roster-*.json): who could take part in a run. */
@@ -419,7 +419,7 @@ export type RoutePick = {
   others: { file: string; name: string; scope: string; matched: string[] }[]
   roster: string[] // the 14 official AI-DLC agents, then the company's own its teams use
   teams: { file: string; name: string; scope: string; keywords: string[] }[]
-  crew?: { members: string[] | null; error: string } // what Kiro Crew has (「代理」), as the app last read it
+  crew?: { members: string[] | null; error: string } // the app's registered agents, as the app last read them
   standards?: Standard[] // 命中规范 for this requirement, with the picked team
   knowledge?: KnowledgeSource | null // the picked team's knowledge source
 }

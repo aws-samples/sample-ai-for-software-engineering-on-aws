@@ -35,7 +35,7 @@ export function NodeCard({ run, lane, onOutputs }: { run: RunDetail; lane: Lane;
       )}
       {missing && (
         <p className="kt-ncard-back">
-          ⏸ 没开工：「代理」里还没有成员 {missing}。在 Kiro Crew「代理」→「添加团队成员」加上它（名称和模板都填 {missing}），加上就自动开工。
+          ⏸ 没开工：app 里还没有 agent {missing}。重跑 setup.sh 注册它（定义在 app/agents/{missing}.json），加上就自动开工。
         </p>
       )}
       {sentBack && <p className="kt-ncard-back">这一轮：{lane.doing}</p>}
