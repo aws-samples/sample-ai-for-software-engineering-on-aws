@@ -3,7 +3,7 @@
  * robot panel that shows each flash or test move waiting at the operator console with the console command, and has no
  * button that approves it.
  */
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, test, vi } from 'vitest'
 import { apiCalls, setApiRoutes } from '../test/stubs/app-sdk'
@@ -122,6 +122,36 @@ describe('需求冻结 (D4, D5)', () => {
     await user.click(button)
     await waitFor(() => expect(apiCalls.find((c) => c.path === `${API}/runs/${b.run!.id}/gate`)?.body)
       .toEqual({ role: 'analyst', decision: 'approve', note: '', by: 'alice', files: opened }))
+  })
+
+  test('polls with other hashes after the dialog opened: approval stays off and nothing of theirs is posted (S2)', async () => {
+    // Qiang's approval of #83, suggestion 3: the click happens while the latest poll differs from what the dialog showed
+    const user = userEvent.setup()
+    localStorage.setItem('rb1-team:signer', 'alice')
+    const b = robotBoard('freeze')
+    const changed = clone(b)
+    changed.run!.freeze!.files[1].sha256 = 'e5'.repeat(32)
+    let board = b
+    setApiRoutes({ [`GET ${API}/board*`]: () => clone(board), [`POST ${API}/runs/${b.run!.id}/gate`]: () => ({ ok: true }) })
+    render(<TeamPage pollMs={25} />)
+    await user.click(await screen.findByRole('button', { name: /✓ 批准/ }))
+    const dialog = await screen.findByTestId('kt-gate-dialog')
+    const button = within(dialog).getByRole('button', { name: '批准冻结' })
+    board = changed
+    const polls = () => apiCalls.filter((c) => c.method === 'GET' && c.path.startsWith(`${API}/board`)).length
+    const seen = polls()
+    await waitFor(() => expect(polls()).toBeGreaterThan(seen + 2)) // the dialog has had the new hashes several times
+    expect(within(dialog).getByTestId('kt-freeze-stale')).toHaveTextContent('关掉对话框重新打开') // board.Freeze.stale
+    expect(button).toBeDisabled()
+    const files = within(dialog).getByTestId('kt-freeze-files')
+    expect(files).toHaveTextContent('b2b2b2b2b2b2b2b2…')
+    expect(files).not.toHaveTextContent('e5e5e5e5')
+    await user.click(button)
+    fireEvent.click(button) // also past user-event's own check for a disabled button
+    await new Promise((r) => setTimeout(r, 100))
+    const posts = apiCalls.filter((c) => c.method === 'POST')
+    expect(posts.map((c) => JSON.stringify(c.body)).join('\n')).not.toContain('e5e5e5e5') // not the poll's hashes
+    expect(posts).toEqual([]) // nor anything else
   })
 
   test('a reopened dialog shows and posts the files as they are then', async () => {
