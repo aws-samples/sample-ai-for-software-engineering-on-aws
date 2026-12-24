@@ -58,7 +58,7 @@ parts it reads (`grep` of `checks/` on main and in #87):
 | --- | --- | --- |
 | `build`, `static`, `unit`, `size`, `sbom` | nothing | they read the project, `checks/` and `knowledge/` only |
 | `trace` | `twin/README.md`, `twin/model/`, `twin/harness/`, `twin/tests/`, `twin/identify/`, `twin/params.yaml` | `check_trace.py` checks the fall values in the twin's `.md`, `.py`, `.xml` and `.yaml` files, the facts its model and harness cite, and `twin/params.yaml` when there |
-| `twin` | `twin/model/`, `twin/harness/`, `reference-project/tools/` | the push tests, with what the `twin` server's push tests get (`PUSH_MOUNTS`) |
+| `twin` | `twin/model/`, `twin/harness/`, `twin/identify/`, `reference-project/tools/` | the push tests, with what the `twin` server's push tests get (`PUSH_MOUNTS`) |
 | `fidelity` | all of `twin/` and `reference-project/` | the twin judged on the recorded pushes, `twin/data/` |
 
 `checks/` and `knowledge/` must be in the sample; the other parts are mounted when the sample has them at the server's

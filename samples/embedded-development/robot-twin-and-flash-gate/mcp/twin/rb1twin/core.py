@@ -53,9 +53,9 @@ TOOLS = {
     "read_trace": (READ_ONLY, ("point", "seed")),
 }
 OPTIONAL = set()
-# What the push tests read, relative to the sample (twin/harness/push.py version_files and its imports); twin/data is
-# not among them.
-PUSH_MOUNTS = ("twin/model", "twin/harness", "knowledge", "reference-project/tools")
+# What the push tests read, relative to the sample: the files twin/harness/push.py hashes into the twin version
+# (TWIN_FILES, INPUT_FILES) and its imports; twin/data is not among them.
+PUSH_MOUNTS = ("twin/model", "twin/harness", "twin/identify", "knowledge", "reference-project/tools")
 NEVER = ("rehearsal",)  # the reference model, the generators and the answer keys
 TRACE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*-seed[0-9]{2}\.csv")
 VERDICTS = {0: "PASS", 1: "FAIL", 2: "USAGE", 3: "BLOCKED"}

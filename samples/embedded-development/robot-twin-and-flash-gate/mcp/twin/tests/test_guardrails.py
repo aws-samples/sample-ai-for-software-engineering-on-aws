@@ -171,6 +171,21 @@ class TheRecordedBuild(Env):
 
 
 class WhatARunCanSee(Env):
+    def test_every_file_the_twin_version_hashes_is_mounted_for_the_push_tests(self):
+        """twin/harness/push.py hashes TWIN_FILES and INPUT_FILES into the twin version and reads each one; a file not
+        under a push mount makes every run an ERROR in the container (twin/identify/friction.py, added by #74)."""
+        import ast
+        tree = ast.parse((SAMPLE / "twin" / "harness" / "push.py").read_text())
+        consts = {t.id: n.value for n in tree.body if isinstance(n, ast.Assign) for t in n.targets
+                  if isinstance(t, ast.Name)}
+        files = []
+        for name in ("TWIN_FILES", "INPUT_FILES"):
+            for e in consts[name].elts:
+                files.append(e.value if isinstance(e, ast.Constant) else consts[e.id].value)
+        self.assertIn("twin/identify/friction.py", files)
+        for rel in files:
+            self.assertTrue(any(rel == m or rel.startswith(m + "/") for m in core.PUSH_MOUNTS), rel)
+
     def test_the_push_tests_mount_neither_the_recorded_pushes_nor_rehearsal(self):
         s = self.service()
         calls = self.recording(s)

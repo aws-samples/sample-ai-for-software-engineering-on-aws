@@ -73,7 +73,7 @@ CHECKS = ("build", "static", "unit", "size", "trace", "sbom", "fidelity", "twin"
 # and bench/ is not the checks'. checks/ and knowledge/ must be there; the others are mounted when the sample has them.
 SAMPLE_MOUNTS = ("checks", "knowledge")
 TRACE_TWIN = ("twin/README.md", "twin/model", "twin/harness", "twin/tests", "twin/identify", "twin/params.yaml")
-PUSH_TWIN = ("twin/model", "twin/harness", "reference-project/tools")
+PUSH_TWIN = ("twin/model", "twin/harness", "twin/identify", "reference-project/tools")
 CHECK_SANDBOX = {**{c: ("image", SAMPLE_MOUNTS) for c in ("build", "static", "unit", "size", "sbom")},
                  "trace": ("image", SAMPLE_MOUNTS + TRACE_TWIN),
                  "fidelity": ("twin_image", SAMPLE_MOUNTS + ("twin", "reference-project")),
