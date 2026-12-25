@@ -401,7 +401,14 @@ def start_board(flash, name):
     return b
 
 
+DOWNGRADE_REFUSED = "erased due to downgrade prevention"
+
+
 def swap_type(lines):
+    """MCUboot's swap type of one start. It logs `Swap type: test` (or `perm`) before its downgrade check
+    (boot/bootutil/src/loader.c, check_downgrade_prevention()), so an image that check erased is not a swap."""
+    if any(DOWNGRADE_REFUSED in ln for ln in lines):
+        return "refused (downgrade prevention)"
     for ln in lines:
         if "Swap type:" in ln:
             return ln.rsplit(":", 1)[1].strip()
@@ -435,7 +442,7 @@ def run_trial(b, flash, new_seq, new_build):
     out = {"swap": [swap_type(first)], "timeout_s": trial_timeout_s()}
     if out["swap"][0] != "test":
         out["trial"] = "not started: the bootloader did not swap the image in"
-        out["bootloader"] = [ln for ln in first if ln.startswith("E:")]
+        out["bootloader"] = [ln for ln in first if ln.startswith("E:") or DOWNGRADE_REFUSED in ln]
     else:
         t0 = time.time()
         while True:
@@ -888,18 +895,7 @@ def status(rid):
                                               f"target is {t['state']}: {t['why']}"}
 
 
-# ---- reads for the console: the previous image, the facts for a reconcile (recovery itself is in console.py) ------
-
-def previous_image(flash):
-    """The image in the secondary slot (after a confirmed swap, the previous one) as a pending test image, the way
-    `imgtool sign --pad` writes it: the image and its TLVs, 0xff, the trailer magic."""
-    slot = slot_bytes(flash, board.SECONDARY_OFF)
-    info = image_info(slot)
-    if not info:
-        raise GateError("the secondary slot holds no image")
-    data = slot[:info["end"]] + b"\xff" * (board.SLOT_SIZE - info["end"] - 16) + board.TRAILER_MAGIC
-    return info, data
-
+# ---- reads for the console: the facts for a reconcile (recovery itself is in console.py) ---------------------------
 
 def probe():
     """The facts a person checks before a reconcile: QEMU (the bench's, and any other on the flash file), both slots,

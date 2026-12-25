@@ -6,7 +6,7 @@
 A separate terminal process, outside the agents' tools. A person sees each requested flash with its whole manifest
 and each test move with the build digest it runs, and approves or refuses it; sets the simulated robot (battery,
 moving, on its stand, a person present) and the motion switch, which may always be turned off; reads the action
-record; reconciles the target after an interrupted action; and starts a recovery, which is approved on its own.
+record; reconciles the target after an interrupted action; and restores a backup, a recovery approved on its own.
 Every step goes to the action record. Chinese or English (--lang, or RB1_CONSOLE_LANG, or LANG).
 
   console.py                                         interactive
@@ -15,7 +15,7 @@ Every step goes to the action record. Chinese or English (--lang, or RB1_CONSOLE
   console.py approve ID --digest PREFIX              PREFIX: at least the first 6 characters of the digest shown
   console.py refuse ID [--reason R]
   console.py reconcile [--yes]                       after checking the target's actual state
-  console.py recover previous|backup [--backup FILE] [--digest PREFIX]
+  console.py recover backup --backup FILE [--digest PREFIX]
   console.py backups
   console.py log [-n N]
   console.py scenario FILE                           lines "<seconds> voltage|moving|stand|person|motion <value>"
@@ -47,7 +47,7 @@ TEXT = {
         "gone": "EXPIRED: the process that asked has ended",
         "digest": "    digest   {digest}", "request": "    request  {id} from {by} at {at}",
         "keys": "a <n> <digest prefix> approve   r <n> [reason] refuse   v <volts>   m|s|p|o on|off moving, stand, "
-                "person, motion switch   c reconcile   x previous | x backup <file> recovery   l log   q quit",
+                "person, motion switch   c reconcile   x backup <file> recovery   l log   q quit",
         "on": "on", "off": "off", "yes": "yes", "no": "no",
         "ask_reconcile": "Is this the target's actual state, checked by you? Type yes: ",
         "not_reconciled": "not reconciled", "reconciled": "target {state}",
@@ -70,7 +70,7 @@ TEXT = {
         "gone": "已超时：发起请求的进程已结束",
         "digest": "    摘要     {digest}", "request": "    请求     {id}，{by} 在 {at} 发起",
         "keys": "a <n> <摘要前缀> 批准   r <n> [原因] 拒绝   v <伏> 电压   m|s|p|o on|off 运动中、在支架上、有人在场、"
-                "运动开关   c 核对（reconcile）   x previous | x backup <文件> 恢复   l 动作记录   q 退出",
+                "运动开关   c 核对（reconcile）   x backup <文件> 恢复   l 动作记录   q 退出",
         "on": "开", "off": "关", "yes": "是", "no": "否",
         "ask_reconcile": "这是你亲自核对过的目标实际状态吗？输入 yes 确认：",
         "not_reconciled": "没有核对", "reconciled": "目标状态 {state}",
@@ -158,14 +158,12 @@ def reconcile(yes=False, by=None):
     return state
 
 
-def previous_problem(info, fl):
-    """Why the secondary slot's image (info) is not the previous image, or None."""
-    now = gate.running_image(fl)["sequence"]
-    if now is None or info["sequence"] >= now:
-        # After a revert the secondary slot holds the newer image that just failed, not the previous one.
-        return (f"the secondary slot's image (sequence {info['sequence']}) is not older than the running image "
-                f"(sequence {now}): it is not the previous image")
-    return None
+# `recover previous` (#76) marked the older image in the secondary slot for the next start. The bootloader refuses
+# that since it has downgrade prevention [RB1-NOTES p.6 §5.4]: it erases the image instead of swapping it in.
+PREVIOUS_GONE = ("there is no `recover previous`: the bootloader refuses an image with a lower sequence number "
+                 "(downgrade prevention, RB1-NOTES §5.4) and erases it from the secondary slot. Going back is "
+                 "`recover backup --backup FILE`, or the old code signed again with a higher sequence number and "
+                 "flashed through the gate")
 
 
 def backup_problem(src, data, cal):
@@ -185,48 +183,35 @@ def backup_problem(src, data, cal):
 
 
 def recover(kind, backup=None, digest=None, by=None):
-    """Recovery (its own risk tier, scenario page section 4): mark the previous image for the next start, or restore a
-    backup of the whole flash. It lives here, not in the agents' module (lib/gate.py): a request of its own, approved
-    by the person at this console with the digest prefix, under the flash's physical gate before the decision and
-    again right before the write; the previous rule or the backup's checks again at the time of use, under the lock;
-    backed up first and read back after."""
+    """Recovery (its own risk tier, scenario page section 4): restore a backup of the whole flash. It lives here, not in
+    the agents' module (lib/gate.py): a request of its own, approved by the person at this console with the digest
+    prefix, under the flash's physical gate before the decision and again right before the write; the backup's checks
+    again at the time of use, under the lock; backed up first and read back after."""
+    if kind == "previous":
+        gate.refuse("recover", PREVIOUS_GONE)
+    if kind != "backup":
+        raise rs.GateError("recovery is `recover backup --backup FILE`")
     by = by or rs.who()
     gate.ready_target("recover")
     fl = gate.flash_path()
     cal = gate.calibration(fl)
-    if kind == "previous":
-        info, data = gate.previous_image(fl)
-        why = previous_problem(info, fl)
-        if why:
-            gate.refuse("recover", why)
-        shown = info["build_digest"]
-        detail = {"kind": kind, "sequence": info["sequence"], "build_digest": shown}
-    elif kind == "backup":
-        src = rs.state_dir() / "backups" / pathlib.Path(backup or "").name
-        if not backup or not src.is_file():
-            gate.refuse("recover", f"no backup {backup}")
-        data = src.read_bytes()
-        shown = gate.mf.sha256(data)
-        why = backup_problem(src, data, cal)
-        if why:
-            gate.refuse("recover", why)
-        detail = {"kind": kind, "backup": src.name, "sha256": shown}
-    else:
-        raise rs.GateError("recovery is previous or backup")
+    src = rs.state_dir() / "backups" / pathlib.Path(backup or "").name
+    if not backup or not src.is_file():
+        gate.refuse("recover", f"no backup {backup}")
+    data = src.read_bytes()
+    shown = gate.mf.sha256(data)
+    why = backup_problem(src, data, cal)
+    if why:
+        gate.refuse("recover", why)
+    detail = {"kind": kind, "backup": src.name, "sha256": shown}
 
     def still():  # at the time of use, under the lock: the flash or the backup may have changed during the prefix
         if gate.calibration(fl) != cal:
             raise rs.GateError("the calibration area changed since the request")
-        if kind == "previous":
-            now_info, now_data = gate.previous_image(fl)
-            if now_data != data:
-                raise rs.GateError("the secondary slot changed since the request")
-            problem = previous_problem(now_info, fl)
-        else:
-            now_data = src.read_bytes() if src.is_file() else None
-            if now_data != data:
-                raise rs.GateError(f"{src.name} changed since the request")
-            problem = backup_problem(src, now_data, cal)
+        now_data = src.read_bytes() if src.is_file() else None
+        if now_data != data:
+            raise rs.GateError(f"{src.name} changed since the request")
+        problem = backup_problem(src, now_data, cal)
         if problem:
             raise rs.GateError(problem)
     why = gate.flash_conditions(rs.robot())
@@ -248,27 +233,17 @@ def recover(kind, backup=None, digest=None, by=None):
         gate.stop_qemu(fl)
         bak, before = gate.backup(fl, rid)
         gate.before_write("recover", rid, gate.flash_conditions, fl)
-        if kind == "previous":
-            with open(fl, "r+b") as f:
-                f.seek(gate.board.SECONDARY_OFF)
-                f.write(data)
-            back = gate.mf.sha256(gate.slot_bytes(fl, gate.board.SECONDARY_OFF))
-            ok = back == gate.mf.sha256(data)
-        else:
-            tmp = fl.with_name(f".{fl.name}.{os.getpid()}.restore")
-            tmp.write_bytes(data)
-            os.replace(tmp, fl)
-            back = gate.sha256_file(fl)
-            ok = back == shown
+        tmp = fl.with_name(f".{fl.name}.{os.getpid()}.restore")
+        tmp.write_bytes(data)
+        os.replace(tmp, fl)
+        back = gate.sha256_file(fl)
+        ok = back == shown
         rs.record("write", id=rid, stage="read back", sha256=back, matches=ok)
         if not ok:
             raise rs.GateError("the read-back does not match; not retried")
         b = gate.start_board(fl, rid)
-        if kind == "previous":
-            out = gate.run_trial(b, fl, info["sequence"], info["build_digest"])
-        else:
-            out = {"swap": [gate.swap_type(b.wait_boots(1, gate.BOOT_WAIT_S))], "kept": gate.running(b, fl)}
-            out["result"] = "restored" if out["kept"]["selftest"] == 0 else "restored, self-test failed"
+        out = {"swap": [gate.swap_type(b.wait_boots(1, gate.BOOT_WAIT_S))], "kept": gate.running(b, fl)}
+        out["result"] = "restored" if out["kept"]["selftest"] == 0 else "restored, self-test failed"
         if gate.calibration(fl) != cal:
             raise rs.GateError("the calibration area changed")
         rs.motion_off("after a recovery")

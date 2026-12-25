@@ -209,13 +209,15 @@ The three gates of the framework apply:
   image digest and size, a sequence number that only increases, the IDs of the device class it is for, and a signature
   over it. These fields are a subset of the information model of [RFC 9124](https://www.rfc-editor.org/info/rfc9124/);
   the manifest is a plain file, not the SUIT encoding. The gate refuses a sequence number lower than the one on the
-  board. MCUboot 2.5.0 can refuse it too in swap mode (`MCUBOOT_DOWNGRADE_PREVENTION`, with the build number in the
-  version compare); whether the bootloader does is open in item 4. A hardware security counter needs a trusted store the
-  emulated board lacks. Until the bootloader checks it, an older image with a valid signature written to the secondary
-  slot around the gate would be accepted. The gate backs up the whole flash first, reads back and verifies, and never
-  retries by itself. The bootloader then checks the signature, starts the image as a trial, and keeps it only if it
-  confirmed itself after its self-test; otherwise the next reset takes it back to the previous image. This follows the
-  protect, detect and recover principles of [NIST SP 800-193](https://csrc.nist.gov/pubs/sp/800/193/final) in a reduced
+  board, and so does the bootloader: MCUboot 2.5.0's downgrade prevention in swap mode (`MCUBOOT_DOWNGRADE_PREVENTION`,
+  with the build number in the version compare) erases an older image with a valid signature written to the secondary
+  slot around the gate, and keeps the running one. MCUboot compares major.minor.revision first and the build number
+  only when they are equal; the bench signs every image `1.0.0+<sequence>`, so the sequence number decides. A hardware
+  security counter needs a trusted store the emulated board lacks. The gate backs up the whole flash first, reads
+  back and verifies, and never retries by itself. The bootloader then checks the signature, starts the image as a
+  trial, and keeps it only if it confirmed itself after its self-test; otherwise the next reset takes it back to the
+  previous image. This follows the protect, detect and recover principles of
+  [NIST SP 800-193](https://csrc.nist.gov/pubs/sp/800/193/final) in a reduced
   form: the signature check before the swap protects, the check at every start detects, and the return to the previous
   image and the backup recover. The emulated board has no hardware root of trust, so this is not an SP 800-193
   implementation. The signing key is held by the signing step of the `build` server, outside the agents' workspace; no
@@ -246,8 +248,9 @@ Three MCP servers. Their guardrails live in the servers, whatever the agent sess
   approval at the operator console. It can read the motion switch but not turn it on.
   - A lease gives one session the robot at a time.
 - Risk tiers: observe (lease, no approval), test move (lease, one approval, motion switch on, on its stand, person
-    present), persistent write (lease, approval, person present), recovery (a separate approval: a person marks the
-    previous image for the next start, or restores the backup).
+    present), persistent write (lease, approval, person present), recovery (a separate approval: a person restores the
+    backup; the bootloader refuses an older image, so going back to older code is otherwise a new release with a
+    higher sequence number).
   - After an interrupted write the robot is *unknown*. It accepts only reads and a reconcile (a person checks and
     records its actual state); nothing is retried automatically.
 
