@@ -137,6 +137,7 @@ describe('需求冻结 (D4, D5)', () => {
     await user.click(await screen.findByRole('button', { name: /✓ 批准/ }))
     const dialog = await screen.findByTestId('kt-gate-dialog')
     const button = within(dialog).getByRole('button', { name: '批准冻结' })
+    expect(button).toBeEnabled() // so it is the new poll that turns approval off
     board = changed
     const polls = () => apiCalls.filter((c) => c.method === 'GET' && c.path.startsWith(`${API}/board`)).length
     const seen = polls()
