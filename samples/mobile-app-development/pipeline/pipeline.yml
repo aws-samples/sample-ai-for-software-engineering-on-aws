@@ -1,0 +1,173 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Mobile release pipeline. Build and check, wait for a person to approve, archive the approved build.
+
+Parameters:
+  AppServerUrl:
+    Type: String
+    Description: The app's server. The build points the app at it, and the checks read its web pages.
+    AllowedPattern: https://.+[^/]
+  KeystoreSecretArn:
+    Type: String
+    Description: The Secrets Manager secret that create-upload-key.sh created.
+  DeviceFarmProjectArn:
+    Type: String
+    Default: ""
+    Description: Optional. A Device Farm project that gets every APK that passed the Google Play rules, to try it on a real phone.
+
+Conditions:
+  UseDeviceFarm: !Not [!Equals [!Ref DeviceFarmProjectArn, ""]]
+
+Resources:
+  Bucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      VersioningConfiguration: { Status: Enabled }
+      PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
+      BucketEncryption: { ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 } }] }
+      LifecycleConfiguration: { Rules: [{ Id: expire, Status: Enabled, ExpirationInDays: 90, NoncurrentVersionExpiration: { NoncurrentDays: 30 } }] }
+
+  BucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Bucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - { Sid: TlsOnly, Effect: Deny, Principal: "*", Action: "s3:*", Resource: [!GetAtt Bucket.Arn, !Sub "${Bucket.Arn}/*"], Condition: { Bool: { "aws:SecureTransport": "false" } } }
+
+  CheckLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: { LogGroupName: !Sub "/aws/codebuild/${AWS::StackName}-check", RetentionInDays: 30 }
+
+  ArchiveLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: { LogGroupName: !Sub "/aws/codebuild/${AWS::StackName}-archive", RetentionInDays: 30 }
+
+  CheckRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument: { Version: "2012-10-17", Statement: [{ Effect: Allow, Principal: { Service: codebuild.amazonaws.com }, Action: sts:AssumeRole }] }
+      Policies:
+        - PolicyName: check
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - { Effect: Allow, Action: [s3:GetObject, s3:GetObjectVersion, s3:PutObject], Resource: !Sub "${Bucket.Arn}/*" }
+              - { Effect: Allow, Action: [s3:GetBucketLocation, s3:ListBucket], Resource: !GetAtt Bucket.Arn }
+              - { Effect: Allow, Action: [logs:CreateLogStream, logs:PutLogEvents], Resource: !GetAtt CheckLogs.Arn }
+              - { Effect: Allow, Action: secretsmanager:GetSecretValue, Resource: !Ref KeystoreSecretArn }
+              - !If
+                - UseDeviceFarm
+                - Effect: Allow
+                  Action: [devicefarm:CreateUpload, devicefarm:GetUpload]
+                  Resource:
+                    - !Ref DeviceFarmProjectArn
+                    - !Sub ["arn:${AWS::Partition}:devicefarm:us-west-2:${AWS::AccountId}:upload:${Id}/*", { Id: !Select [6, !Split [":", !Ref DeviceFarmProjectArn]] }]
+                - !Ref AWS::NoValue
+
+  ArchiveRole: # cannot read the upload key
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument: { Version: "2012-10-17", Statement: [{ Effect: Allow, Principal: { Service: codebuild.amazonaws.com }, Action: sts:AssumeRole }] }
+      Policies:
+        - PolicyName: archive
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - { Effect: Allow, Action: [s3:GetObject, s3:GetObjectVersion, s3:PutObject], Resource: !Sub "${Bucket.Arn}/*" }
+              - { Effect: Allow, Action: [s3:GetBucketLocation, s3:ListBucket], Resource: !GetAtt Bucket.Arn }
+              - { Effect: Allow, Action: [logs:CreateLogStream, logs:PutLogEvents], Resource: !GetAtt ArchiveLogs.Arn }
+
+  Check:
+    Type: AWS::CodeBuild::Project
+    Properties:
+      Name: !Sub "${AWS::StackName}-check"
+      ServiceRole: !GetAtt CheckRole.Arn
+      Source: { Type: CODEPIPELINE, BuildSpec: release/pipeline/buildspec.yml }
+      Artifacts: { Type: CODEPIPELINE }
+      Cache: { Type: S3, Location: !Sub "${Bucket}/cache" }
+      LogsConfig: { CloudWatchLogs: { Status: ENABLED, GroupName: !Ref CheckLogs } }
+      TimeoutInMinutes: 60
+      Environment:
+        Type: LINUX_CONTAINER
+        ComputeType: BUILD_GENERAL1_LARGE
+        Image: aws/codebuild/amazonlinux-x86_64-standard:5.0
+        EnvironmentVariables:
+          - { Name: EXPO_PUBLIC_API_URL, Value: !Ref AppServerUrl }
+          - { Name: CHECK_URL, Value: !Ref AppServerUrl }
+          - { Name: RELEASE_BUCKET, Value: !Ref Bucket }
+          - { Name: KEYSTORE_SECRET_ARN, Value: !Ref KeystoreSecretArn }
+          - { Name: DEVICE_FARM_PROJECT, Value: !Ref DeviceFarmProjectArn }
+
+  Archive:
+    Type: AWS::CodeBuild::Project
+    Properties:
+      Name: !Sub "${AWS::StackName}-archive"
+      ServiceRole: !GetAtt ArchiveRole.Arn
+      Artifacts: { Type: CODEPIPELINE }
+      LogsConfig: { CloudWatchLogs: { Status: ENABLED, GroupName: !Ref ArchiveLogs } }
+      Environment:
+        Type: LINUX_CONTAINER
+        ComputeType: BUILD_GENERAL1_SMALL
+        Image: aws/codebuild/amazonlinux-x86_64-standard:5.0
+        EnvironmentVariables: [{ Name: RELEASE_BUCKET, Value: !Ref Bucket }]
+      Source:
+        Type: CODEPIPELINE
+        BuildSpec: |
+          version: 0.2
+          phases:
+            build:
+              commands:
+                - sha256sum out/*
+                - aws s3 cp out/ "s3://$RELEASE_BUCKET/approved/$CODEBUILD_BUILD_NUMBER/" --recursive --only-show-errors
+                - echo "Approved build archived. Uploading it to a store is not part of this pipeline yet."
+
+  PipelineRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument: { Version: "2012-10-17", Statement: [{ Effect: Allow, Principal: { Service: codepipeline.amazonaws.com }, Action: sts:AssumeRole }] }
+      Policies:
+        - PolicyName: pipeline
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - { Effect: Allow, Action: [s3:GetObject, s3:GetObjectVersion, s3:PutObject], Resource: !Sub "${Bucket.Arn}/*" }
+              - { Effect: Allow, Action: [s3:GetBucketVersioning, s3:GetBucketLocation, s3:ListBucket], Resource: !GetAtt Bucket.Arn }
+              - { Effect: Allow, Action: [codebuild:StartBuild, codebuild:BatchGetBuilds], Resource: [!GetAtt Check.Arn, !GetAtt Archive.Arn] }
+
+  Pipeline:
+    Type: AWS::CodePipeline::Pipeline
+    Properties:
+      Name: !Ref AWS::StackName
+      PipelineType: V2
+      RoleArn: !GetAtt PipelineRole.Arn
+      ArtifactStore: { Type: S3, Location: !Ref Bucket }
+      Stages:
+        - Name: Source
+          Actions:
+            - Name: App
+              ActionTypeId: { Category: Source, Owner: AWS, Provider: S3, Version: "1" }
+              Configuration: { S3Bucket: !Ref Bucket, S3ObjectKey: source/app.zip, PollForSourceChanges: "false" }
+              OutputArtifacts: [{ Name: Source }]
+        - Name: BuildAndCheck
+          Actions:
+            - Name: StoreRules
+              ActionTypeId: { Category: Build, Owner: AWS, Provider: CodeBuild, Version: "1" }
+              Configuration: { ProjectName: !Ref Check }
+              InputArtifacts: [{ Name: Source }]
+              OutputArtifacts: [{ Name: Build }]
+        - Name: Approval
+          Actions:
+            - Name: ReleaseOwner
+              ActionTypeId: { Category: Approval, Owner: AWS, Provider: Manual, Version: "1" }
+              Configuration: { CustomData: "Every Google Play rule passed. Read the reports in the release bucket under reports/ before you approve." }
+        - Name: Archive
+          Actions:
+            - Name: ApprovedBuild
+              ActionTypeId: { Category: Build, Owner: AWS, Provider: CodeBuild, Version: "1" }
+              Configuration: { ProjectName: !Ref Archive }
+              InputArtifacts: [{ Name: Build }]
+
+Outputs:
+  Bucket: { Value: !Ref Bucket }
+  Pipeline: { Value: !Ref Pipeline }
