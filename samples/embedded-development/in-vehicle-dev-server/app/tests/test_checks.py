@@ -546,6 +546,40 @@ def test_a_baseline_in_rehearsal_is_refused_with_the_scenario_folder_inside_the_
     assert "rehearsal/" in refused(str(sample / "rehearsal" / "check-examples"), None)
 
 
+def test_a_baseline_holding_rehearsal_is_refused_with_the_scenario_folder_inside_the_team_folder(tmp_path,
+                                                                                                 monkeypatch):
+    """From the review of #97: only a baseline in rehearsal/ was refused, not one holding it, so with the scenario
+    folder inside ~/workplace/vstatd-team the scenario folder itself was below the team folder and let in, and with it
+    rehearsal/ was mounted into the checks' container. Its bench/baseline still is a baseline."""
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    sample = home / "workplace" / "vstatd-team" / "sample"
+    for d in ("checks", "reference-project", "rehearsal/check-examples", "bench/baseline"):
+        (sample / d).mkdir(parents=True)
+    monkeypatch.setenv("VSTATD_SAMPLE", str(sample))
+    refused = mod("settings").baseline_refused
+    assert refused(os.path.realpath(sample / "bench" / "baseline"), None) == ""
+    assert "不能包含 rehearsal/" in refused(os.path.realpath(sample), None)
+    upper = sample.parent / "SAMPLE"
+    if upper.is_dir():  # a case-insensitive disk (macOS by default): another spelling of the same folder
+        assert "不能包含 rehearsal/" in refused(os.path.join(os.path.realpath(sample.parent), "SAMPLE"), None)
+
+
+def test_a_baseline_holding_rehearsal_starts_no_container(tmp_path, monkeypatch):
+    """From the review of #97: a round with the scenario folder (inside ~/workplace/vstatd-team) as the baseline is
+    BLOCKED right before docker run and starts no container; with its bench/baseline the check runs."""
+    tmp = tmp_path.resolve()  # on a Mac /var is /private/var
+    home = tmp / "home"
+    team_dir = home / "workplace" / "vstatd-team"
+    bench, _, round_ = installed_at(tmp, monkeypatch, home=home, sample_parent=team_dir, sample_as=team_dir / "sample")
+    scenario(bench)
+    assert round_(1, bench.dir / "bench" / "baseline")["checks"][0]["verdict"] == "PASS"
+    started = len(bench.log.read_text().splitlines())
+    row = round_(2, bench.dir)["checks"][0]
+    assert row["verdict"] == "BLOCKED" and "不能包含 rehearsal/" in row["reasons"][0], row
+    assert len(bench.log.read_text().splitlines()) == started  # no container was started
+
+
 @pytest.mark.parametrize("which", ["triage", "run"])
 def test_a_triage_or_run_that_leads_out_of_the_run_folder_starts_no_container(tmp_path, monkeypatch, which):
     """From the independent review: only the baseline was checked before docker run, and a triage or run directory

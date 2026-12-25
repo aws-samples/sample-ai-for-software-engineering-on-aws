@@ -438,7 +438,7 @@ when they are missing, 设置 gives the three lines to paste, derived from the b
 not own (`check_trusted()`). Those lines spell the home folder out rather than `~` — the one exception to `display.py`
 — because that server expands no `~`. The baseline is the one path the checks' container sees (bind-mounted
 read-only), so it is kept an existing folder below `${sample}/` (not in its `rehearsal/`) or
-`~/workplace/vstatd-team/`, or at or below
+`~/workplace/vstatd-team/` (not a folder holding a `rehearsal/`, such as the scenario folder in it), or at or below
 the app's data directory's `baseline/` (not its `runs/` or `sample.json`), resolved with `realpath`, never the home
 folder and with no dot folder below that root. A link above a root is followed (`~/workplace` on another disk,
 `$HOME` itself a link, `${sample}` set through a link); a root that is itself a link (a `~/workplace/vstatd-team`

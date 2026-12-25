@@ -257,11 +257,19 @@ def _in_rehearsal(real: str, roots: list[str]) -> bool:
                for k in keys)
 
 
+def _holds_rehearsal(real: str, roots: list[str]) -> bool:
+    """The ``rehearsal/`` of one of *roots* is *real* or below it (*real* is the scenario folder, or a folder above it
+    in ~/workplace/vstatd-team), judged by stat as :func:`_in_rehearsal`: mounting *real* would mount it too."""
+    keys = [k for k in (os.path.join(r, REHEARSAL) for r in roots) if os.path.isdir(k)]
+    return os.path.isdir(real) and any(os.path.samefile(p, real) for k in keys
+                                       for p in (k, *map(str, PurePosixPath(k).parents)))
+
+
 def baseline_refused(real: str, data_dir: Path | str | None) -> str:
     """Why the baseline that resolves to *real* may not be mounted into the checks' container ("" when it may): it
     must be below one of the roots that hold (:func:`_roots`, :func:`_root_refused`) or be (or be below) the data
     directory's ``baseline/`` folder, an existing folder in every case, never the home folder itself, and with no
-    part below its root starting with a dot (``.aws``, ``.ssh``) and never in the root's ``rehearsal/`` (the
+    part below its root starting with a dot (``.aws``, ``.ssh``) and never in or holding a root's ``rehearsal/`` (the
     scenario's answer keys, which checks.check_dirs keeps out too). When a root is left out, the reason names it and
     says why. Read when 设置 saves it and again by checks.py right before ``docker run``, on the path it mounts."""
     data = _data_baseline(data_dir)
@@ -275,6 +283,9 @@ def baseline_refused(real: str, data_dir: Path | str | None) -> str:
         return f"「{FIELD['baseline']}」里不能有以 . 开头的一段（比如 .aws、.ssh）"
     if _in_rehearsal(real, kept):
         return f"「{FIELD['baseline']}」不能在 {REHEARSAL}/ 里（那里是演练的答案，跑检查的容器不能读）"
+    if _holds_rehearsal(real, kept):
+        return (f"「{FIELD['baseline']}」不能包含 {REHEARSAL}/（比如场景目录本身或它上面的文件夹：{REHEARSAL}/ "
+                "是演练的答案，会跟着挂进跑检查的容器）")
     if not os.path.isdir(real):
         return f"「{FIELD['baseline']}」要是一个已有的文件夹"
     return ""

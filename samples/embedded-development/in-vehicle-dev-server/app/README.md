@@ -119,7 +119,7 @@ server's own file. Those lines are the one thing a reply writes with the home fo
 ([backend/team/display.py](backend/team/display.py)), because the build server takes absolute paths only and expands
 no `~`. The baseline folder is a setting the checks' container sees — it is bind-mounted read-only into a container
 that runs the agents' code with network access — so 设置 keeps it an existing folder below `${sample}/` (not in its
-`rehearsal/`) or
+`rehearsal/`, nor a folder holding it such as the scenario folder inside the team folder) or
 `~/workplace/vstatd-team/`, or at or below the data directory's `baseline/`, resolved with `realpath` after `${sample}`
 and `~` are filled in, never the home folder itself and with no part below that folder starting with a dot (`.aws`,
 `.ssh`). A symbolic link above a root is followed (`~/workplace` on another disk, `$HOME` itself a link, `${sample}`
