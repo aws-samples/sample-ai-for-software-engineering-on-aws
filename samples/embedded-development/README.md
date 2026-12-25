@@ -1,7 +1,7 @@
-# Embedded development: a Frontier Engineering blueprint for manufacturing, automotive, consumer electronics and Physical AI
+# Embedded development: a Frontier Engineering blueprint
 
-**How to close the gap between a method that works on a laptop and a real production line, with real hardware,
-toolchains and benches.**
+**For manufacturing, automotive, consumer electronics and Physical AI teams: how to close the gap between a method
+that works on a laptop and a real production line, with real hardware, toolchains and benches.**
 
 > **Status: open for contributions.** This page is the blueprint: the outcome an embedded scenario should reach, the
 > building blocks it needs, and why. Each scenario folder is a concrete instance of it. Contributors choose the
@@ -17,17 +17,18 @@ and engineers work on a shared build server next to the bench. The team wants ag
 judge the result, and the agents take a change from requirement to a validated build, while flashing and bench
 writes wait for a person.
 
-Two real scenarios are concrete instances of this blueprint:
+Two scenarios are concrete instances of this blueprint:
 
 - **[In-vehicle software on a development server next to the bench](in-vehicle-dev-server/)** (usable; the
-  rehearsal guide is a draft). Agents on the build
-  server fix a batch of static analysis findings in a C++ platform service, cross-build it with bounded self-repair,
-  deploy it to an emulated target and compare the target's own log against a baseline; every bench action goes
-  through a guarded tool and waits for a person's approval; the release owner signs off from one evidence page.
+  rehearsal guide is a draft). Agents on the build server fix a batch of static analysis findings in a C++ platform
+  service, cross-build it with bounded self-repair, deploy it to an emulated target and compare the target's own log
+  against a baseline; every bench action goes through a guarded tool and waits for a person's approval; the release
+  owner signs off from one evidence page.
 - **[Robot firmware and software: a digital twin decides, a person flashes](robot-twin-and-flash-gate/)** (in
-  development). A
-  controller firmware change is judged in a twin that runs the firmware itself, and flashed through a gate a person
-  operates, with a separate software update path.
+  development). The robot is synthetic: a two-wheeled self-balancing robot, RB-1. A controller firmware change is
+  judged in a MuJoCo twin that runs the firmware's own host build, then flashed to a QEMU-emulated controller board
+  with the real MCUboot bootloader, through a gate a person operates. The main computer's software has a separate
+  update path.
 
 Recordings of the in-vehicle scenario and the `hw` plugin are in [demos/](demos/README.md).
 
@@ -36,15 +37,15 @@ Recordings of the in-vehicle scenario and the `hw` plugin are in [demos/](demos/
 - **The team can let agents near real hardware.** Hardware actions run only through guarded tools, each one
   approved by a person, and the agents' configurations do not use `--trust-all-tools`.
 - **Changes reach the bench already checked.** Builds, tests and the behaviour comparison run before any hardware
-  is involved, so defects are caught before a board is touched.
+  is involved, so the defects those checks can see are caught before a board is touched.
 - **Engineers spend their time deciding.** The in-vehicle scenario sets targets for engineer hours per finding,
   bench time and cycle time; they are hypotheses, measured against the team's own baseline in the
   [guided rehearsal](../../docs/guided-rehearsal.md), not measured results yet.
 
 ## From method to the real line
 
-A general method for working with agents assumes a web-style project. Embedded work breaks those assumptions; the
-blueprint closes each gap with one of its [building blocks](#how-five-building-blocks).
+Most agent workflows assume a web-style project. Embedded work breaks those assumptions; the blueprint closes each
+gap with one of its [building blocks](#how-five-building-blocks).
 
 | The method assumes | On a real embedded line | What this blueprint does |
 | --- | --- | --- |
@@ -60,7 +61,7 @@ blueprint closes each gap with one of its [building blocks](#how-five-building-b
 | --- | --- | --- |
 | [Kiro](https://kiro.dev) and [Kiro Crew](https://kiro.dev/docs/crew/) | The agents and the Kiro Crew app that runs the in-vehicle scenario with an agent team | Required |
 | [AWS Systems Manager](https://aws.amazon.com/systems-manager/) | Port forwarding to a build host registered as a managed node, instead of SSH | Optional |
-| AWS Greenlight (preview) | Rules for agent actions, such as flashing and bench writes, checked outside the agent | Planned |
+| [AWS Greenlight](https://aws.amazon.com/greenlight/) (preview) | Planned for [block 4](#4-tool-connectors-with-guardrails): rules for the flash and bench-write tool calls, checked outside the agent. The current scenarios do not use it | Planned |
 
 The in-vehicle scenario creates no AWS resources: a container plays the build server and an emulated 64-bit Arm
 Linux system plays the target.
