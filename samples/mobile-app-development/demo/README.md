@@ -36,7 +36,7 @@ export AWS_PROFILE=your-profile
 ```
 
 The script shows what it will create and asks before it starts. It takes about 20 minutes, most of it for the Android
-build. Then the phone starts and the page opens at <http://localhost:8090>.
+build. Then the phone starts and the page opens at <http://localhost:8090>. The first picture can take a moment.
 
 | Command | What it does |
 | --- | --- |

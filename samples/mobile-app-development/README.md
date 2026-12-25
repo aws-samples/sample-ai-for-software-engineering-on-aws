@@ -4,9 +4,23 @@
 against, so a feature reaches users without a rejected submission.**
 
 > [!NOTE]
-> **In development.** Available now: two rule packs, the checker that runs them, and a release pipeline that stops
-> for a person's approval. Still to come: the reference app, the upload to Google Play, and the gates marked
-> *planned* below. Contributions are welcome.
+> **In development.** Available now: a reference app, two rule packs, the checker that runs them, a release pipeline
+> that stops for a person's approval, and a demo that shows all of it with the app on a real phone. Still to come: the
+> upload to Google Play, and the gates marked *planned* below. Contributions are welcome.
+
+## See it running
+
+One command deploys the reference app and its release pipeline to your AWS account. When it is done, a page opens on
+your computer with the app on a real Android phone on the left, and a tour of the backend and of the release on the
+right. It takes about 20 minutes, and the phone costs $0.17 a minute while it is on.
+
+```bash
+cd demo
+./deploy.sh
+```
+
+[`demo/`](demo/) lists the tools you need first, the costs, and how to delete everything again. The page and the app are
+in Chinese. To add the checks and the pipeline to your own app instead, go to [Quick start](#quick-start).
 
 ## Scenario
 
@@ -61,7 +75,7 @@ passed all 8. Each build with its checks took 10 to 13 minutes. This is a single
 | [AWS CodePipeline](https://aws.amazon.com/codepipeline/) and [AWS CodeBuild](https://aws.amazon.com/codebuild/) | Builds the app, runs the rule packs and holds the release for approval | Required for the pipeline; the checker also runs without them |
 | [AWS Secrets Manager](https://aws.amazon.com/secrets-manager/) | Holds the Android upload key | Required for the pipeline |
 | [Amazon S3](https://aws.amazon.com/s3/) | Source, build output and check reports | Required for the pipeline |
-| [AWS Amplify](https://aws.amazon.com/amplify/) | The backend of the reference app: server, data and sign-in | Planned, with the reference app |
+| [AWS Amplify](https://aws.amazon.com/amplify/) | The backend of the reference app: server, data and sign-in | Required for the reference app |
 | [AWS Device Farm](https://aws.amazon.com/device-farm/) | Trying the build on a real phone before the approval | Optional |
 | [Amazon EC2 Mac instances](https://aws.amazon.com/ec2/instance-types/mac/) | Builds for an iOS version of the app | Optional (planned) |
 
@@ -119,6 +133,8 @@ team.
 | Path | Contents |
 | --- | --- |
 | [`checks/`](checks/) | The checker, its tests, the rule packs, and examples of the files your app provides |
+| [`demo/`](demo/) | Scripts that deploy everything, and the page that shows the app on a real phone next to a tour |
+| [`reference-project/`](reference-project/) | The reference app: a mobile game with a daily check-in, its server, its database and the Kiro spec |
 | [`pipeline/`](pipeline/) | CloudFormation template, build specification, signing scripts and an Expo config plugin that signs the release build |
 
 ## Prerequisites
