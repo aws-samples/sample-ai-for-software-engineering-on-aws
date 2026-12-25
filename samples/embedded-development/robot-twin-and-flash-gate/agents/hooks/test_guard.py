@@ -248,7 +248,10 @@ class Guard(unittest.TestCase):
                               # the folder ~+ is the current one; clean removes checks/frozen.json, which is untracked
                               "git -C ~+ checkout -- twin", "git -C ~+/app checkout -- ../twin",
                               "cd ~+/app && git checkout -- ../twin", "git clean -fd", "git clean -f checks",
-                              "git clean -f -- knowledge"],
+                              "git clean -f -- knowledge",
+                              # clean -n only lists; with -i it asks and removes, and -e takes a pattern
+                              "git clean -ni", "git clean -n -i -fd", "git clean -fd --interactive -n",
+                              "git clean -e n -fd", "git clean --exclude -n -f -- knowledge"],
                    top: [f"git checkout -- {rel}/knowledge", "git checkout -- .", "git stash",
                          f"git checkout -- ~+/{rel}/twin"]}
         allowed = {SCENARIO: ["git stash list", "git stash show -p", "git checkout -- app/README.md",
@@ -263,6 +266,8 @@ class Guard(unittest.TestCase):
                               "git diff -- `git ls-files knowledge`", 'git grep -n "a\\|b" -- twin',
                               "git checkout -- ~/notes.md",
                               "git clean -fd -- app/ui/dist", "git -C ~+ status",
+                              "git clean -n", "git clean -nd", "git clean --dry-run -fdx",
+                              "git clean -n -- knowledge", "git clean -e build -ndx",
                               "cd ~+/app && git checkout -- README.md"],
                    "/tmp": [f"git -C {SCENARIO} log --oneline -- knowledge", f"git -C {SCENARIO} diff -- twin",
                             "git checkout -- knowledge", "git stash", "git restore twin",

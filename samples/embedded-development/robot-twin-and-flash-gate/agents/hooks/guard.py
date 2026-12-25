@@ -253,11 +253,31 @@ def git_refusal(sub, args, config=()):
     return None
 
 
+def clean_dry_run(args):
+    """`git clean -n` (`--dry-run`) only lists what it would remove. Not with `-i` (`--interactive`), which asks and
+    removes; `-e` and `--exclude` take a pattern, which is not an option."""
+    end = args.index("--") if "--" in args else len(args)
+    dry, j = False, 0
+    while j < end:
+        a = args[j]
+        if a in ("-e", "--exclude"):
+            j += 2
+            continue
+        if a in ("-i", "--interactive"):
+            return False
+        if a == "--dry-run" or re.fullmatch(r"-[dfnqxX]*n[dfnqxX]*", a):  # -n, or a cluster such as -nd
+            dry = True
+        elif re.match(r"-[^-e]*i", a):  # a cluster with -i before any -e pattern, such as -ndi
+            return False
+        j += 1
+    return dry
+
+
 def git_restore_refusal(ws, sub, args, cwd):
     """`git checkout`, `switch`, `restore`, `reset`, `stash` and `clean` in the repository of this scenario folder:
     refused unless every path is named after `--` (for `restore`, as its arguments) and none is, or holds, the
     scenario's `checks/`, `knowledge/` or `twin/`. Without paths they act on the whole work tree, those folders
-    included. `stash list` and `stash show` only read. A path with `$`, a backtick, `{` or `\\`, or a `~` that is not
+    included. `stash list`, `stash show` and `clean -n` only read. A path with `$`, a backtick, `{` or `\\`, or a `~` that is not
     a home folder (`~+`, `~-`), is unresolvable like a glob.
     shortcut: the folder is `-C` and `cd` on the command line (`~+` included) and the session's folder;
     `--git-dir`, `--work-tree`, `GIT_DIR`, `GIT_WORK_TREE`, `cd -`, `~-` and a folder with `$` are not followed, and
@@ -273,7 +293,7 @@ def git_restore_refusal(ws, sub, args, cwd):
             i += 1
         i += 1
     here = os.path.realpath(here)
-    if not inside(here, SCENARIO_REPO):
+    if not inside(here, SCENARIO_REPO) or (sub == "clean" and clean_dry_run(args)):
         return None
     if "--" in args:
         paths = args[args.index("--") + 1:]
