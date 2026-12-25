@@ -1,0 +1,98 @@
+{
+  "name": "google-play",
+  "rules": [
+    {
+      "id": "target-sdk",
+      "title": "The artifact targets API level 36 or higher.",
+      "kind": "auto",
+      "source": "https://developer.android.com/google/play/requirements/target-sdk",
+      "check": {
+        "type": "target-sdk",
+        "min": 36
+      },
+      "fix": "Raise targetSdkVersion to 36 and build again."
+    },
+    {
+      "id": "page-size-16kb",
+      "title": "Every LOAD segment of the arm64-v8a and x86_64 libraries is aligned to 16 KB.",
+      "kind": "auto",
+      "source": "https://developer.android.com/guide/practices/page-sizes",
+      "check": {
+        "type": "page-size",
+        "abis": [
+          "arm64-v8a",
+          "x86_64"
+        ],
+        "alignBytes": 16384
+      },
+      "fix": "Update the libraries that are named to a version built for 16 KB pages."
+    },
+    {
+      "id": "permissions-explained",
+      "title": "Every android.permission.* the artifact requests has a stated purpose.",
+      "kind": "auto",
+      "source": "https://support.google.com/googleplay/android-developer/answer/16558241",
+      "check": {
+        "type": "permissions-explained",
+        "file": "release/permissions.json",
+        "prefix": "android.permission."
+      },
+      "fix": "State the purpose in release/permissions.json, or remove the permission if the app does not use it."
+    },
+    {
+      "id": "package-name",
+      "title": "The package name does not start with com.example.",
+      "kind": "auto",
+      "source": "https://support.google.com/googleplay/android-developer/thread/235430013",
+      "check": {
+        "type": "package-name",
+        "forbiddenPrefix": "com.example"
+      },
+      "fix": "Set your organization's own package name. It cannot be changed after the first release."
+    },
+    {
+      "id": "app-bundle",
+      "title": "The artifact is an Android App Bundle.",
+      "kind": "auto",
+      "source": "https://developer.android.com/guide/app-bundle",
+      "check": {
+        "type": "artifact-format",
+        "format": "aab"
+      },
+      "fix": "Build with bundleRelease instead of assembleRelease."
+    },
+    {
+      "id": "release-signing",
+      "title": "The artifact is not signed with the Android debug certificate.",
+      "kind": "auto",
+      "source": "https://support.google.com/googleplay/android-developer/answer/9842756",
+      "check": {
+        "type": "signing",
+        "forbiddenSigner": "Android Debug"
+      },
+      "fix": "Sign with your upload key."
+    },
+    {
+      "id": "account-deletion",
+      "title": "A user can delete the account in the app and find the instructions on the web.",
+      "kind": "auto",
+      "source": "https://support.google.com/googleplay/android-developer/answer/13327111",
+      "check": {
+        "type": "account-deletion",
+        "project": "accountDeletion"
+      },
+      "fix": "Add a screen that calls the account deletion route, and serve a web page that explains how to delete the account."
+    },
+    {
+      "id": "privacy-policy",
+      "title": "The privacy policy is in the app and on the web.",
+      "kind": "auto",
+      "source": "https://support.google.com/googleplay/android-developer/answer/10144311",
+      "check": {
+        "type": "privacy-policy",
+        "project": "privacyPolicy"
+      },
+      "fix": "Add a privacy policy screen, link to it from the home screen, and serve the same policy as a web page."
+    }
+  ]
+}

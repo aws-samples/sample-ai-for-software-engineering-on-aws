@@ -1,0 +1,24 @@
+{
+  "accountDeletion": {
+    "srcDir": "src/app",
+    "apiPath": "/api/account/delete",
+    "pagePath": "/api/pages/delete-account",
+    "pageText": "删除账号"
+  },
+  "privacyPolicy": {
+    "screenFile": "src/app/privacy.tsx",
+    "homeFile": "src/app/index.tsx",
+    "linkText": "/privacy",
+    "pagePath": "/api/pages/privacy"
+  },
+  "privacyConsent": {
+    "srcDir": "src",
+    "component": "PrivacyConsent",
+    "layoutFile": "src/app/_layout.tsx"
+  },
+  "realName": {
+    "serverFile": "server/index.ts",
+    "requiredRoute": "/api/realname",
+    "forbiddenRoute": "/api/guest"
+  }
+}
