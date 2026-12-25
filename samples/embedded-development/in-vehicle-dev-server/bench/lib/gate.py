@@ -3,13 +3,17 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 """The bench's gate, called by bench/cc1.sh. See benchstate.py.
 
-  gate.py authorize ACTION DIGEST [--detail D]   physical gate + approval at the console; prints the request ID
+  gate.py authorize ACTION DIGEST [--detail D] [--since S]
+                                                 physical gate + approval at the console; prints the request ID
+                                                 (S: the target's since at the caller's own checks; gate.py since)
   gate.py begin RID ACTION DIGEST --pid N        start the approved action (one at a time, approval used once)
   gate.py end RID ok|failed [--detail D]         the target is known again, or unknown after a failure
-  gate.py target | supply | statedir             reads (target: exit 0 only when known)
+  gate.py target | supply | statedir | since     reads (target: exit 0 only when known)
   gate.py can-power                              exit 0 when QEMU may be started or stopped (target off or known)
   gate.py fresh-boot | off | unknown --why W     target state changes made by the bench itself
   gate.py record EVENT [--detail D]              one more entry in the action record
+  gate.py hold -- COMMAND...                     COMMAND with the state lock held; refused while an action runs
+  gate.py held                                   exit 0 inside such a COMMAND
 """
 import argparse
 import json
@@ -25,11 +29,12 @@ def main():
     ap.add_argument("--detail", default="")
     ap.add_argument("--why", default="")
     ap.add_argument("--pid", type=int, default=0)
+    ap.add_argument("--since", default=None)
     a = ap.parse_args()
     try:
         if a.cmd == "authorize":
             action, digest = a.args
-            print(bs.authorize(action, digest, a.detail))
+            print(bs.authorize(action, digest, a.detail, a.since))
         elif a.cmd == "begin":
             rid, action, digest = a.args
             bs.begin(rid, action, digest, a.pid)
@@ -44,6 +49,14 @@ def main():
                 return 1
         elif a.cmd == "supply":
             print(json.dumps(bs.supply()))
+        elif a.cmd == "since":
+            print(bs.target().get("since", ""))
+        elif a.cmd == "hold":
+            if not a.args:
+                raise ValueError
+            return bs.hold(a.args)
+        elif a.cmd == "held":
+            return 0 if bs.holds_lock() else 1
         elif a.cmd == "statedir":
             print(bs.state_dir())
         elif a.cmd == "can-power":

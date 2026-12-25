@@ -17,7 +17,9 @@ import json
 import os
 import pathlib
 import secrets
+import signal
 import socket
+import subprocess
 import threading
 import time
 from datetime import datetime, timezone
@@ -85,24 +87,102 @@ def records():
 _held = threading.local()
 
 
+def lock_timeout_s():
+    return float(os.environ.get("CC1_LOCK_TIMEOUT_S", "60"))
+
+
+def _flock(fd):
+    """flock with a deadline: a holder that died has released it (the kernel drops the lock with its last open file),
+    and a live one that keeps it too long is a refusal, not a wait without end."""
+    end = time.monotonic() + lock_timeout_s()
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except BlockingIOError:
+            if time.monotonic() >= end:
+                raise GateError(f"another bench command has held the state lock for more than {lock_timeout_s():g} s "
+                                "(a start, stop or reset of bench/cc1.sh, or an action beginning or ending); "
+                                "bench/cc1.sh target shows the target")
+            time.sleep(0.05)
+
+
+def _inherited_lock(path):
+    """The descriptor of target.lock that hold() passed to its command, or None. The lock belongs to that open file,
+    so flock on it in a child succeeds at once while hold() keeps it."""
+    fd = os.environ.get("CC1_STATE_LOCK_FD", "")
+    if not fd.isdigit():
+        return None
+    try:
+        a, b = os.fstat(int(fd)), os.stat(path)
+    except OSError:
+        return None
+    return int(fd) if (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino) else None
+
+
 @contextlib.contextmanager
 def locked():
     """The state lock (flock on target.lock), between processes and between threads. Re-entrant within one thread, so
-    a read that may write (target()) can be called with the lock held or not."""
+    a read that may write (target()) can be called with the lock held or not, and inherited by the command hold()
+    runs. Yields the descriptor."""
     if getattr(_held, "depth", 0):
         _held.depth += 1
         try:
-            yield
+            yield _held.fd
         finally:
             _held.depth -= 1
         return
-    with open(state_dir() / "target.lock", "a") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
-        _held.depth = 1
+    path = state_dir() / "target.lock"
+    fd = _inherited_lock(path)
+    with contextlib.ExitStack() as stack:
+        if fd is None:
+            fd = stack.enter_context(open(path, "a")).fileno()
+        _flock(fd)  # never unlocked explicitly: closing our own file releases it, and an inherited one is hold()'s
+        _held.depth, _held.fd = 1, fd
         try:
-            yield
+            yield fd
         finally:
             _held.depth = 0
+
+
+def holds_lock():
+    """True in a command hold() runs (its inherited descriptor holds the state lock)."""
+    fd = _inherited_lock(state_dir() / "target.lock")
+    if fd is None:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except BlockingIOError:
+        return False
+
+
+def busy_why(t):
+    """Who is doing what on a busy target, and what the bench owner can do about it."""
+    rid = t.get("request")
+    r, d = request(rid) or {}, decision(rid) or {}
+    return (f"{t.get('action')} of {t.get('digest', '')[:12]} is in progress (request {rid}, requested by "
+            f"{r.get('requested_by', '?')}, approved by {d.get('by', '?')}, bench/cc1.sh pid {t.get('pid')}). "
+            "Wait for it to end (bench/cc1.sh target), or stop that process, which leaves the target unknown "
+            "for a reconcile at the operator console")
+
+
+def hold(argv):
+    """Runs a bench owner command (cc1.sh start, stop, reset, stop-vstatd) with the state lock held from its check
+    to its last state change, so no physical action begins or ends in between. Refused while an action runs."""
+    with locked() as fd:
+        t = target()
+        if t["state"] == "busy":
+            raise GateError(busy_why(t))
+        p = subprocess.Popen(argv, env={**os.environ, "CC1_STATE_LOCK_FD": str(fd)}, pass_fds=(fd,))
+        sigs = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)  # the caller's pid is this process: pass them on
+        old = {s: signal.signal(s, lambda n, _: p.send_signal(n)) for s in sigs}
+        try:
+            rc = p.wait()
+        finally:
+            for s, h in old.items():
+                signal.signal(s, h)
+        return 128 - rc if rc < 0 else rc
 
 
 # ---- the simulated supply (CC1-PN §8.1, §8.2) ----
@@ -188,12 +268,14 @@ def set_target(state, why, **extra):
 
 # ---- requests and decisions ----
 
-def new_request(action, digest, detail=""):
+def new_request(action, digest, detail="", target_since=None):
+    """`target_since`: the target state the request is for; begin() refuses it if the target changed meanwhile."""
     t = timeout_s()
     rid = time.strftime("%Y%m%dT%H%M%S") + f"-{action}-{secrets.token_hex(2)}"
     req = {"id": rid, "action": action, "what": PHYSICAL.get(action, action), "digest": digest, "detail": detail,
            "requested_at": utc(), "expires": time.time() + t, "timeout_s": t,
-           "requested_by": os.environ.get("CC1_REQUESTER", "bench tools")}
+           "requested_by": os.environ.get("CC1_REQUESTER", "bench tools"),
+           "target_since": _read_target().get("since", "") if target_since is None else target_since}
     write_json(state_dir() / "requests" / f"{rid}.json", req)
     record("request", **{k: req[k] for k in ("id", "action", "digest", "detail", "timeout_s", "requested_by")})
     return req
@@ -261,19 +343,22 @@ def wait_decision(rid, poll=0.2):
         time.sleep(poll)
 
 
-def authorize(action, digest, detail=""):
+def authorize(action, digest, detail="", since=None):
     """Target state, physical gate, a person's approval for this digest, the physical gate again.
+    `since`: the target's `since` when the caller made its own checks (cc1.sh reads the installed build before this).
     Returns the request ID; raises GateError when the action may not run."""
     if action not in PHYSICAL:
         raise GateError(f"{action} is not a physical action")
     t = target()
     if t["state"] != "known":
         raise GateError(f"the target is {t['state']}: {t['why']}. Only reads and a reconcile at the operator console")
+    if since is not None and t.get("since", "") != since:
+        raise GateError(f"the target changed during the checks of this {action} ({t['why']}); request it again")
     ok, why = physical_check(action)
     record("gate", action=action, digest=digest, stage="before the request", passed=ok, why=why)
     if not ok:
         raise GateError(f"physical gate: {why}")
-    req = new_request(action, digest, detail)
+    req = new_request(action, digest, detail, t.get("since", ""))
     dec = wait_decision(req["id"])
     if dec["verdict"] != "approved":
         raise GateError(f"refused ({dec['by']}): {dec['reason'] or 'no reason given'}")
@@ -298,6 +383,9 @@ def begin(rid, action, digest, pid):
         if not r or not dec or dec["verdict"] != "approved" or r["action"] != action or r["digest"] != digest \
                 or dec["digest"] != digest:
             raise GateError("no approval for this action and digest")
+        if r.get("target_since") != t.get("since", ""):  # a start, stop or reconcile while the request waited
+            raise GateError(f"the target changed while request {rid} waited for its approval ({t['why']}); "
+                            "request it again")
         try:
             os.close(os.open(state_dir() / "decisions" / f"{rid}.used", os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
         except FileExistsError:
