@@ -23,7 +23,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import generate  # noqa: E402
 import reference as ref  # noqa: E402
 
-SEED = None                                      # [VP §9.5]: four bytes of os.urandom, drawn once and written in the
+SEED = 74912758                                  # [VP §9.5]: four bytes of os.urandom, drawn once and written in the
                                                  # plan before any data
 DRIVE_TESTS = ref.SAMPLE / "knowledge" / "tests" / "drive-tests.yaml"
 POINTS = ["DT-01", "DT-04", "DT-06", "DT-07", "DT-09", "DT-12", "DT-14", "DT-15", "DT-17", "DT-18", "DT-19",
