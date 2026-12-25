@@ -17,7 +17,8 @@ and their limits from [`limits.json`](limits.json), and judge the project's comm
 | `size.sh` | Flash (the larger of the ELF's stored bytes and the `.bin`) and RAM (every writable, copied or reserved segment, stack included) of the image `build.sh` produced for the same commit, within 90 % of 184 KiB and 64 KiB (TR §3.1, RB1-NOTES §3.5) | — |
 | `trace.sh` | The requirement and every file under `knowledge/facts/` and `knowledge/tests/` frozen, with nothing left *to be set* (TR §4.2; see [The freeze record](#the-freeze-record)); no fact ID defined twice; every acceptance criterion cites a fact entry, and the fall, stable, push point or envelope and profile, and battery settings and every pass threshold of the push tests and the drive tests are references to one; every `#define` in `src/limits.h` names its fact or says "design choice" (TR §1.6); every hazard is verified by a check that exists or a gate of the scenario page; once build plan item 3 adds `twin/`, every fact ID its model (`twin/model/*.xml`) names and every fact its harness reads (`facts["…"]` in `twin/harness/*.py`) is a fact entry (the values themselves are compared with the facts by `twin/tests/test_model.py`). "Fall" means one thing: every acceptance criterion that judges a fall cites the same fall fact (`FALL-DEF`), and the `fall` and `pass.no_fall` of the push tests and of the drive tests cite it too; the firmware's fall stop in `src/limits.h` cites the fact the requirement's fall-stop criterion cites (`FALL-STOP`), with its angle and hold (`_Q16` in Q16.16 degrees, `_TICKS` in loop cycles of `LOOP-PERIOD`); every angle or hold the requirement states with a fall fact is that fact's, and one it states about a fall citing no fact fails (in a statement that cites other facts too, a number one of those facts states is that fact's, as AC-8's 15° is `DRIVE-TILT`'s and its 6 s `DRIVE-PROFILE`'s; every other angle and hold in it is compared with the fall fact, so AC-1, which cites `PUSH-RATED` and `FALL-DEF`, cannot restate a fall of its own). Once build plan item 3 adds `twin/`, the same for the twin: its harness reads the push tests' `fall` entry and has no number of its own where it judges a fall (on a line naming a fall, any number but 0, 1 and the digits of `round`; on a line naming a tilt, `tilt`, `pitch`, `theta` or `qpos`, a number something is compared with, or a name the file sets to a number alone, such as `lim = 60.0`), and what its files state with a fall fact is that fact's; without `twin/` this part is skipped, with a note in `trace.json` | — |
 | `sbom.sh` | The SPDX 2.3 bills of materials of the controller and the bootloader images: each describes its image by SHA-256 and SHA-1, lists every component of `reference-project/dependencies.yaml` with its version and licence, and explains each `LicenseRef-` with the list's text; every input each image's link map shows in the image belongs to a listed component (for the bootloader, to exactly one) | — |
-| `fidelity.sh`, `twin.sh` | The twin's error on the recorded pushes, and the frozen push tests in the twin: BLOCKED until build plan item 3 adds the twin | simulation |
+| `fidelity.sh` | The twin's error on the frozen recorded pushes (`twin/data/recorded-pushes/`): each push estimated from the start of its trace without the twin, replayed in the twin with the firmware the robot ran, and compared in peak tilt, time to recover and the verdict on AC-1 to AC-5 against the thresholds of the verification plan ([`twin/verification-plan.md`](../twin/verification-plan.md) §4, §5); BLOCKED when the dataset's manifest is not the frozen one, the firmware is not the robot's or a push cannot be estimated | simulation |
+| `twin.sh` | The frozen push tests in the twin with the candidate's host build in the loop: every seed of every test point meets AC-1 to AC-5 at its fraction of PUSH-RATED; BLOCKED until `fidelity.sh` passed on the same twin version, while PUSH-RATED is not set, or when the library is not the build its record names | simulation |
 
 ## Running
 
@@ -44,6 +45,29 @@ files come from its own build: for `sbom.sh`, after `build.sh`, copy `bootloader
 `.compile_commands.json` and `bootloader-record.json` from the bootloader build into `<results>/artifacts/` and write
 `bootloader.spdx.json` there with `tools/make-sbom.py --image bootloader` from the same `dependencies.yaml`
 (`bench/README.md` of build plan item 4, "Hand-over to the sbom check", gives the commands).
+
+`fidelity.sh` and `twin.sh` need MuJoCo, so they run in the twin's environment, not the build environment: the twin's
+image (`twin/tools/Dockerfile`) with PyArrow added for the recorded pushes (`twin/fidelity/Dockerfile`). They judge
+builds, not a git tree: `--run` is a build directory with `candidate.json` (the build record, with the SHA-256 of
+`build-host/librb1_fil.so`) and that library, as `rehearsal/seed-checks/make-candidates.sh` writes them. The sample is
+mounted read-only; the builds and the results are mounted from outside it:
+
+```bash
+docker build -t rb1-twin twin/tools/
+docker build -t rb1-twin-fidelity twin/fidelity/
+RUN=$HOME/rb1-twin-run    # the builds in $RUN/candidates, the results in $RUN/results
+docker run --rm -u "$(id -u):$(id -g)" -v "$PWD":/sample:ro -v "$RUN":/run-out -w /sample rb1-twin-fidelity \
+  checks/fidelity.sh --run /run-out/candidates/baseline --results /run-out/results
+docker run --rm -u "$(id -u):$(id -g)" -v "$PWD":/sample:ro -v "$RUN":/run-out -w /sample rb1-twin-fidelity \
+  checks/twin.sh --run /run-out/candidates/travel-term --results /run-out/results   # reads results/fidelity.json
+```
+
+`fidelity.sh --run` is the release firmware the robot ran when it was recorded (`baseline`; the dataset's
+`rb1-recording.json` names its source commit and controller image, and a build of another firmware is BLOCKED).
+`--dataset` defaults to `twin/data/recorded-pushes`; any other folder is judged only if its manifest has the SHA-256 of
+`limits.json`. `twin.sh` reads the `fidelity.json` of the same `--results` folder and is BLOCKED unless it is a PASS
+for the current twin version. How the `build` server hands its builds to these checks is build plan item 6; on a Mac
+outside a container the library is `librb1_fil.dylib`, which these two checks do not look for.
 
 ## Verdict rules
 
@@ -116,6 +140,7 @@ the hook is a convention and the checks are the control.
 python3 checks/test/test_checks.py          # Python 3, git and PyYAML
 checks/examples/run-examples.sh <scratch>   # in the build environment: every check on the reference project, and
                                             # each with a seeded fault that it must catch
+checks/examples/run-examples.sh --twin <candidates> <scratch>   # in the twin's environment: fidelity.sh and twin.sh
 ```
 
 `run-examples.sh` runs each check on the reference project as it is, then on copies with one fault seeded each: for
@@ -136,14 +161,19 @@ bootloader's SBOM from excerpts of build plan item 4's real link map and compile
 list. The requirement, push-test and twin cases seed their fault into a copy of `checks/`, `knowledge/` and `twin/`. The
 cases of `trace.sh`'s rules expect CAUGHT (a FAIL with a reason the project as it is does not get) or NOT CAUGHT (no
 such reason), so an open finding of the project as it is does not decide them. It prints the verdicts it got against
-those it expected.
+those it expected. With `--twin`, on copies of the sample's checks, knowledge and twin and with the candidates of
+`rehearsal/seed-checks/make-candidates.sh`: `fidelity.sh` on the frozen recordings, with MOTOR-STALL 30 % higher in the
+copy's fact entries (the twin is changed, the recordings are not), with a recorded file changed and with a firmware the
+robot did not run; `twin.sh` without a fidelity result, while PUSH-RATED is not set, and with a copy of the fact entries
+that sets it to 0.45 N·s, for `travel-term` and `capped-recovery` (BLOCKED while `fidelity.sh` fails).
 
 ## What the checks cannot see
 
 Whether a test fails before its fix, whether a changed function of the guard or the controller has its own unit test
-(TR §4.4), and whether a change is the right one; and, until build plan items 3 and 4, anything about the twin and the
-bench beyond what `trace.sh` reads of the twin's fall judging. The balance-angle and fall rules read the source and the
-knowledge as text, and see only the forms named in the table above. They do not see, among others:
+(TR §4.4), and whether a change is the right one; and, until build plan item 4, anything about the bench. The twin's
+checks see the twin's error only on synthetic recordings (`twin/verification-plan.md` §2, §6). The balance-angle and
+fall rules read the source and the knowledge as text, and see only the forms named in the table above. They do not
+see, among others:
 
 - a balance angle from a function (`est->tilt - ref_angle()`), from a variable (a global that is not `const` or
   `static`, a `static` that the source writes again), from a constant defined by an expression or a function-like
