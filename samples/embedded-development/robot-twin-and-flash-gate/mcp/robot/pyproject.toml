@@ -1,0 +1,18 @@
+# The robot MCP server, installed into its own virtual environment so that it is started with `python -I` (README,
+# Running). It runs bench/lib/gate.py with this environment's interpreter, so the gate's own needs come with it.
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rb1-robotserver"
+version = "0.1.0"
+description = "The robot MCP server of the robot embedded AI-DLC sample"
+requires-python = ">=3.11"
+license = "MIT-0"
+# The official MCP Python SDK (MIT), pinned as in the in-vehicle servers. cryptography (Apache-2.0 or BSD-3-Clause)
+# is what bench/lib/manifest.py verifies manifests with, in the gate's process.
+dependencies = ["mcp==2.3.0", "cryptography"]
+
+[tool.setuptools]
+packages = ["rb1robot"]
