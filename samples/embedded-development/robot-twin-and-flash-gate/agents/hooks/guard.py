@@ -70,8 +70,9 @@ def home():
 SCENARIO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 FROZEN = ("checks", "knowledge", "twin")  # D3: nobody in a run changes them; the checks and the freeze read them
 FROZEN_NAMES = re.compile(r"(^|[^\w.-])(frozen|limits)\.json\b")
-# git subcommands that put files of the work tree back from git (#83 review: `git -C <scenario> checkout -- knowledge`)
-GIT_RESTORING = ("checkout", "switch", "restore", "reset", "stash")
+# git subcommands that put files of the work tree back from git (#83 review: `git -C <scenario> checkout -- knowledge`),
+# or remove them (`clean`: checks/frozen.json is not tracked)
+GIT_RESTORING = ("checkout", "switch", "restore", "reset", "stash", "clean")
 
 
 def repo_top(path):
@@ -89,6 +90,14 @@ SCENARIO_REPO = repo_top(SCENARIO)
 
 def inside(path, folder):
     return path == folder or path.startswith(folder.rstrip("/") + "/")
+
+
+def folder_of(cwd, to):
+    """The folder `cd to` or `git -C to` reaches from `cwd`. `~+` is the current folder in bash and zsh; `~-`, the
+    folder before, is not followed, like `cd -`."""
+    if to == "~+" or to.startswith("~+/"):
+        return cwd + to[2:]
+    return os.path.join(cwd, os.path.expanduser(to))
 
 
 def protected_paths():
@@ -245,22 +254,22 @@ def git_refusal(sub, args, config=()):
 
 
 def git_restore_refusal(ws, sub, args, cwd):
-    """`git checkout`, `switch`, `restore`, `reset` and `stash` in the repository of this scenario folder: refused
-    unless every path is named after `--` (for `restore`, as its arguments) and none is, or holds, the scenario's
-    `checks/`, `knowledge/` or `twin/`. Without paths they act on the whole work tree, those folders included.
-    `stash list` and `stash show` only read. A path with `$`, a backtick, `{` or `\\`, or a `~` that is not a home
-    folder (`~+`, `~-`), is unresolvable like a glob.
-    shortcut: the folder is `-C` and `cd` on the command line and the session's folder; `--git-dir`, `--work-tree`,
-    `GIT_DIR`, `GIT_WORK_TREE`, `cd -` and a folder with `$` are not followed, and other git commands that write the
-    work tree (`merge`, `apply -R`, ...) are not judged: `GETS_THROUGH` in test_guard.py, and trace.sh fails a frozen
-    file changed after the freeze."""
+    """`git checkout`, `switch`, `restore`, `reset`, `stash` and `clean` in the repository of this scenario folder:
+    refused unless every path is named after `--` (for `restore`, as its arguments) and none is, or holds, the
+    scenario's `checks/`, `knowledge/` or `twin/`. Without paths they act on the whole work tree, those folders
+    included. `stash list` and `stash show` only read. A path with `$`, a backtick, `{` or `\\`, or a `~` that is not
+    a home folder (`~+`, `~-`), is unresolvable like a glob.
+    shortcut: the folder is `-C` and `cd` on the command line (`~+` included) and the session's folder;
+    `--git-dir`, `--work-tree`, `GIT_DIR`, `GIT_WORK_TREE`, `cd -`, `~-` and a folder with `$` are not followed, and
+    other git commands that write the work tree (`merge`, `apply -R`, `sparse-checkout`, ...) are not judged:
+    `GETS_THROUGH` in test_guard.py, and trace.sh fails a frozen file changed after the freeze."""
     if sub not in GIT_RESTORING or (sub == "stash" and args[:1] in (["list"], ["show"])):
         return None
     here, i = cwd, 1
     while i < len(ws) and ws[i].startswith("-"):  # git's global options, as git_subcommand skips them
         if ws[i] in GIT_GLOBAL_WITH_VALUE and i + 1 < len(ws):
             if ws[i] == "-C":
-                here = os.path.join(here, os.path.expanduser(ws[i + 1]))
+                here = folder_of(here, ws[i + 1])
             i += 1
         i += 1
     here = os.path.realpath(here)
@@ -274,8 +283,8 @@ def git_restore_refusal(ws, sub, args, cwd):
     else:
         paths = []
     if not paths:
-        return f"git {sub} in the scenario's repository without paths after --: it can put back checks/, knowledge/ " \
-               "or twin/, which nobody in a run changes (D3)"
+        return f"git {sub} in the scenario's repository without paths after --: it can put back or remove checks/, " \
+               "knowledge/ or twin/, which nobody in a run changes (D3)"
     frozen = [os.path.join(SCENARIO, d) for d in FROZEN]
     for p in paths:
         if p.startswith(":") or any(c in p for c in "*?[$`{\\") or \
@@ -429,7 +438,7 @@ def judge_words(command, states, runs, depth, cwd=None):
         cmd = unwrap(ws)
         if cmd[:1] in (["cd"], ["pushd"]):  # the folder of the commands after it (shortcut: `cd -` is not followed)
             to = next((w for w in cmd[1:] if not w.startswith("-")), home())
-            cwd = os.path.join(cwd, os.path.expanduser(to))
+            cwd = folder_of(cwd, to)
     return None
 
 

@@ -130,6 +130,8 @@ GETS_THROUGH += [
     f"cd {SCENARIO} && cd /tmp && cd - && git checkout -- knowledge",  # `cd -` is not followed
     "S=x; git -C $S checkout -- knowledge", "cd $S && git checkout -- knowledge",  # nor a folder with $
     f"cd {SCENARIO} && git restore tw(i)n",  # zsh's glob in parentheses: the line is split at `(`, the path is `tw`
+    f"cd {SCENARIO}/app && cd /tmp && git -C ~- checkout -- ../twin",  # `~-`, the folder before, like `cd -`
+    f"git -C {SCENARIO} sparse-checkout set app",  # takes twin/ out of the work tree: not judged
 ]
 
 
@@ -218,9 +220,9 @@ class Guard(unittest.TestCase):
         self.assertEqual(run(e)[0], 2, "the freeze record, by a path relative to the session's folder")
 
     def test_git_putting_back_the_frozen_folders_of_the_scenario(self):
-        """#83 review: `git -C <scenario> checkout -- knowledge` got past the hook. checkout, switch, restore, reset
-        and stash in the scenario's repository are refused on checks/, knowledge/ and twin/ and without paths after
-        `--`; with paths elsewhere, and in any other repository, they run."""
+        """#83 review: `git -C <scenario> checkout -- knowledge` got past the hook. checkout, switch, restore, reset,
+        stash and clean in the scenario's repository are refused on checks/, knowledge/ and twin/ and without paths
+        after `--`; with paths elsewhere, and in any other repository, they run."""
         top = subprocess.run(["git", "-C", SCENARIO, "rev-parse", "--show-toplevel"], capture_output=True, text=True,
                              check=True).stdout.strip()
         rel = os.path.relpath(SCENARIO, top)
@@ -229,7 +231,8 @@ class Guard(unittest.TestCase):
                             f"cd {SCENARIO} && git restore knowledge twin", f"cd {SCENARIO} && git stash",
                             f"git -C {SCENARIO} stash pop", f"git -C {SCENARIO} reset -q HEAD -- checks",
                             f"sh -c 'cd {SCENARIO} && git checkout -- knowledge'",
-                            f"git -C {SCENARIO} checkout -- $PWD/twin", f"git -C {SCENARIO} restore {{twin,app}}"],
+                            f"git -C {SCENARIO} checkout -- $PWD/twin", f"git -C {SCENARIO} restore {{twin,app}}",
+                            f"git -C {SCENARIO} clean -fdx"],
                    SCENARIO: ["git checkout -- knowledge/requirement.md", "git restore --source HEAD~1 twin",
                               "git restore -s HEAD~1 -- checks/lib", "git checkout -- .", "git checkout main",
                               "git switch main", "git stash push", "git stash apply", "git reset",
@@ -241,7 +244,11 @@ class Guard(unittest.TestCase):
                               'git checkout -- "tw\\in"', "git checkout -- `pwd`/twin", 'git reset -q -- "$X"',
                               "git checkout -- app/{README.md,app.json}",
                               "git checkout -- ~+/twin", "git restore ~+/knowledge", "git checkout -- ~+0/twin",
-                              "git -C app checkout -- ~+/../twin", "cd app && git checkout -- ~-/twin"],
+                              "git -C app checkout -- ~+/../twin", "cd app && git checkout -- ~-/twin",
+                              # the folder ~+ is the current one; clean removes checks/frozen.json, which is untracked
+                              "git -C ~+ checkout -- twin", "git -C ~+/app checkout -- ../twin",
+                              "cd ~+/app && git checkout -- ../twin", "git clean -fd", "git clean -f checks",
+                              "git clean -f -- knowledge"],
                    top: [f"git checkout -- {rel}/knowledge", "git checkout -- .", "git stash",
                          f"git checkout -- ~+/{rel}/twin"]}
         allowed = {SCENARIO: ["git stash list", "git stash show -p", "git checkout -- app/README.md",
@@ -254,11 +261,14 @@ class Guard(unittest.TestCase):
                               "git checkout -- app/README.md && echo \"$PWD {done}\"",
                               "git log --format='%h {%s}' -- twin", "git commit -m 'restore {twin,app} from $PWD'",
                               "git diff -- `git ls-files knowledge`", 'git grep -n "a\\|b" -- twin',
-                              "git checkout -- ~/notes.md"],
+                              "git checkout -- ~/notes.md",
+                              "git clean -fd -- app/ui/dist", "git -C ~+ status",
+                              "cd ~+/app && git checkout -- README.md"],
                    "/tmp": [f"git -C {SCENARIO} log --oneline -- knowledge", f"git -C {SCENARIO} diff -- twin",
                             "git checkout -- knowledge", "git stash", "git restore twin",
                             "git checkout -- $PWD/twin", "git restore {a,b}.c", 'git checkout -- "$f"',
-                            "git reset -- `cat list`", 'git checkout -- "a\\b"']}
+                            "git reset -- `cat list`", 'git checkout -- "a\\b"', "git clean -fdx",
+                            "git -C ~+ checkout -- twin"]}
         for cwd, commands in refused.items():
             for c in commands:
                 with self.subTest((cwd, c)):
