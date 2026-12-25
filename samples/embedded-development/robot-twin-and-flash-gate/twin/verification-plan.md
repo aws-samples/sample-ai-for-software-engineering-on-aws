@@ -362,11 +362,11 @@ The drive check passes only when every recorded drive meets all four; one drive 
   so a tighter bound would test the noise; it is T2's bound. Against STOP-STABLE: the twin's largest time over the
   drive tests, 2.32 s, plus 0.25 s is 2.57 s, below 3.0 s.
 - **D4 Verdict: for each of AC-8 and AC-9, every replay seed gives the recorded verdict.** One exception, a guard band,
-  as in T3: a verdict whose recorded quantity lies within the allowed error of its limit is listed, not counted: AC-8
-  when the recorded peak tilt is within 10 % of DRIVE-TILT (13.5° to 16.5°) or of FALL-DEF's 45°; AC-9 when the
-  recorded stop travel is within 0.05 m of STOP-TRAVEL (0.65 to 0.75 m at 0.70 m) or the recorded time to stable is
-  within 0.25 s of STOP-STABLE (2.75 to 3.25 s). The result lists how many verdicts were checked outside the guard
-  band.
+  as in T3: a verdict whose recorded quantity lies within the allowed error of its limit is listed, not counted. AC-8
+  is in the guard band when the recorded peak tilt is within 10 % of DRIVE-TILT (13.5° to 16.5°). AC-8 is also in it
+  when the recorded peak tilt is within 10 % of FALL-DEF's 45°. AC-9 is in it when the recorded stop travel is within
+  0.05 m of STOP-TRAVEL (0.65 to 0.75 m at 0.70 m) or the recorded time to stable is within 0.25 s of STOP-STABLE
+  (2.75 to 3.25 s). The result lists how many verdicts were checked outside the guard band.
 
 ### §9.4 The replay
 
