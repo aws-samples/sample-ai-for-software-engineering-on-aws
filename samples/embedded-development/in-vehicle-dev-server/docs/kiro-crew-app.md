@@ -274,7 +274,11 @@ app. The checks find the knowledge as their sibling folder (`checks/lib/common.p
 folder. So the app does not copy `checks/`, `knowledge/`, `bench/` or `reference-project/`: `setup.sh` records the
 absolute path of this scenario's folder in the app's data, and the team file writes `${sample}/...`, which the app
 replaces with that path (`"source": "${sample}/reference-project"`, `${sample}/checks/build.sh`). The checks and the
-bench run from this folder, as their own READMEs describe, and the same files serve Kiro and Kiro Crew. As in the
+bench run from this folder, as their own READMEs describe, and the same files serve Kiro and Kiro Crew. The
+container a check or the evidence page runs in has only `checks/` and `knowledge/` of this folder, read-only
+(`checks.check_dirs`; `knowledge/` when it is a folder), as the build server's since #92: never the folder itself,
+whose `rehearsal/` holds the answer keys that a check, which runs the project's code, could read and return in its
+log. As in the
 agent-team sample, the folder stays where it is after setup; after a move, `setup.sh` runs again.
 
 Names: the app `vstatd-team`, its board titled 「AIDLC-Embedded团队」, run repositories under
@@ -433,7 +437,8 @@ when they are missing, 设置 gives the three lines to paste, derived from the b
 `baseline`. A person pastes them in the server's own file; the app cannot, and the server would refuse a file it does
 not own (`check_trusted()`). Those lines spell the home folder out rather than `~` — the one exception to `display.py`
 — because that server expands no `~`. The baseline is the one path the checks' container sees (bind-mounted
-read-only), so it is kept an existing folder below `${sample}/` or `~/workplace/vstatd-team/`, or at or below
+read-only), so it is kept an existing folder below `${sample}/` (not in its `rehearsal/`) or
+`~/workplace/vstatd-team/` (not a folder holding a `rehearsal/`, such as the scenario folder in it), or at or below
 the app's data directory's `baseline/` (not its `runs/` or `sample.json`), resolved with `realpath`, never the home
 folder and with no dot folder below that root. A link above a root is followed (`~/workplace` on another disk,
 `$HOME` itself a link, `${sample}` set through a link); a root that is itself a link (a `~/workplace/vstatd-team`
