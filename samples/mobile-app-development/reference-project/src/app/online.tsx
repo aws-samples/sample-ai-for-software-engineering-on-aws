@@ -150,8 +150,8 @@ export default function Online() {
   if (s.status !== 'signedIn') {
     return (
       <Center>
-        <Text style={styles.body}>Start the game from the home screen first.</Text>
-        <Button title="Back to home" onPress={() => router.replace('/')} />
+        <Text style={styles.body}>请先在首页开始游戏。</Text>
+        <Button title="返回首页" onPress={() => router.replace('/')} />
       </Center>
     );
   }
@@ -159,9 +159,9 @@ export default function Online() {
   if (!match) {
     return (
       <Center>
-        <Text style={styles.body}>{err ? `Something went wrong: ${err}` : 'Looking for a match…'}</Text>
-        {err && <Button title="Try again" onPress={find} />}
-        <Button title="Back" kind="ghost" onPress={() => router.back()} />
+        <Text style={styles.body}>{err ? `出错了：${err}` : '正在寻找对局…'}</Text>
+        {err && <Button title="重试" onPress={find} />}
+        <Button title="返回" kind="ghost" onPress={() => router.back()} />
       </Center>
     );
   }
@@ -184,15 +184,15 @@ export default function Online() {
                   <Text style={styles.unknownText}>?</Text>
                 </View>
               </Pulse>
-              <Text style={styles.vsName}>Waiting</Text>
+              <Text style={styles.vsName}>等待加入</Text>
             </View>
           </View>
           <View style={[{ gap: 12 }, landscape && { flex: 1 }]}>
-            <Text style={[styles.h2, landscape && { textAlign: 'left' }]}>Waiting for an opponent</Text>
+            <Text style={[styles.h2, landscape && { textAlign: 'left' }]}>正在等待对手</Text>
             <Text style={[styles.body, landscape && { textAlign: 'left' }]}>
-              Press Online match on another device and the two are paired. If nobody joins within 2 minutes, the match is cancelled.
+              请另一台设备在首页点「在线对战」，两台设备就会自动配到同一局。2 分钟内没人加入，这一局会自动取消。
             </Text>
-            <Button title="Stop waiting" kind="secondary" onPress={leave} />
+            <Button title="取消等待" kind="secondary" onPress={leave} />
           </View>
         </View>
       </Center>
@@ -211,19 +211,19 @@ export default function Online() {
   const myTurn = match.status === 'active' && match.turn_player === s.userId && !animating;
   const activeSide: Side | null = match.status === 'active' && match.turn_player ? (match.turn_player === match.player1 ? 1 : 2) : null;
 
-  const opponent = mySide === 1 ? (match.nick2 ?? 'Opponent') : match.nick1;
+  const opponent = mySide === 1 ? (match.nick2 ?? '对手') : match.nick1;
   const forfeited = match.status === 'finished' && match.hp1 > 0 && match.hp2 > 0;
-  const title = 'Online match';
-  const subtitle = `You are ${mySide === 1 ? 'red' : 'blue'}, playing ${opponent}`;
+  const title = '在线对战';
+  const subtitle = `你是${mySide === 1 ? '红队' : '蓝队'}，对手是 ${opponent}`;
   const game = (
       <GameView
         layout={landscape ? 'landscape' : 'stack'}
         title={title}
         subtitle={subtitle}
         onBack={leave}
-        footer={!finished ? <Button title="Give up and leave" kind="glass" onPress={leave} /> : null}
+        footer={!finished ? <Button title="认输并离开" kind="glass" onPress={leave} /> : null}
         mySide={mySide}
-        names={{ 1: match.nick1, 2: match.nick2 ?? 'Opponent' }}
+        names={{ 1: match.nick1, 2: match.nick2 ?? '对手' }}
         hp={hp}
         shield={{ 1: !!match.shield1, 2: !!match.shield2 }}
         items={{ 1: normalizeInventory(match.items1), 2: normalizeInventory(match.items2) }}
@@ -235,7 +235,7 @@ export default function Online() {
         playing={playing}
         onPlayed={(key) => setQueue((q) => (q[0]?.key === key ? q.slice(1) : q))}
         onThrow={throwTomato}
-        banner={finished ? null : myTurn ? 'Your turn: press, pull back and let go to throw' : animating ? ' ' : 'Waiting for the other throw…'}
+        banner={finished ? null : myTurn ? '轮到你了：在画面上按住往后拉，松手扔出' : animating ? ' ' : '等待对手出手…'}
         maxWidth={900}
       />
   );
@@ -251,25 +251,25 @@ export default function Online() {
       <TopBar title={title} subtitle={subtitle} onBack={leave} />
       {game}
       {err && <Text style={styles.err}>{err}</Text>}
-      {!finished && <Button title="Give up and leave" kind="ghost" onPress={leave} />}
+      {!finished && <Button title="认输并离开" kind="ghost" onPress={leave} />}
       </ScrollView>
       )}
       {finished && !animating && (
         <ResultOverlay
           win={match.status === 'finished' && match.winner === s.userId}
-          title={match.status === 'abandoned' ? 'Match cancelled' : match.winner === s.userId ? 'You win!' : 'You lose'}
+          title={match.status === 'abandoned' ? '对局已取消' : match.winner === s.userId ? '你赢了！' : '你输了'}
           detail={
             forfeited
               ? match.winner === s.userId
-                ? 'Your opponent left or missed two turns in a row, so you win.'
-                : 'You left or missed two turns in a row, so you lose.'
+                ? '对手连续两回合没有出手，或者离开了对局，判你获胜。'
+                : '你连续两回合没有出手，或者离开了对局，判负。'
               : match.status === 'finished'
-                ? 'Your new rating is on the home screen.'
+                ? '天梯积分已经更新，回到首页可以看到。'
                 : null
           }
         >
-          <Button title="Play again" onPress={find} />
-          <Button title="Back to home" kind="secondary" onPress={leave} />
+          <Button title="再来一局" onPress={find} />
+          <Button title="返回首页" kind="secondary" onPress={leave} />
         </ResultOverlay>
       )}
     </Backdrop>

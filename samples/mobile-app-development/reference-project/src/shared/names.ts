@@ -1,8 +1,8 @@
-// Nicknames are generated, never typed, so nothing a player writes can end up
-// on the leaderboard. The server validates that a nickname has this shape.
+// Nicknames are generated, never typed, so nothing a visitor writes can end up
+// on the leaderboard screen. The server validates that a nickname has this shape.
 
-const ADJECTIVES = ['Flying', 'Dizzy', 'Grumpy', 'Fancy', 'Hungry', 'Speedy', 'Shy', 'Mighty', 'Zen', 'Clever', 'Bold', 'Happy'];
-const NOUNS = ['Tomato', 'Chef', 'Bread', 'Potato', 'Ladle', 'Donut', 'Bun', 'Cheese', 'Carrot', 'Egg', 'Sushi', 'Chili'];
+const ADJECTIVES = ['飞天', '迷糊', '暴躁', '优雅', '饥饿', '闪电', '害羞', '无敌', '佛系', '机智', '倔强', '快乐'];
+const NOUNS = ['番茄', '厨师', '面包', '土豆', '汤勺', '布丁', '包子', '奶酪', '胡萝卜', '煎蛋', '寿司', '辣椒'];
 
 export function randomNickname(rand: () => number = Math.random): string {
   const a = ADJECTIVES[Math.floor(rand() * ADJECTIVES.length)];

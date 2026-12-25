@@ -3,7 +3,7 @@
     "srcDir": "src/app",
     "apiPath": "/api/account/delete",
     "pagePath": "/api/pages/delete-account",
-    "pageText": "Delete your account"
+    "pageText": "删除账号"
   },
   "privacyPolicy": {
     "screenFile": "src/app/privacy.tsx",

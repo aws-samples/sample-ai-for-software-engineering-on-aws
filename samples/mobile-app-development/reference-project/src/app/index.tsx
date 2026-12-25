@@ -60,9 +60,9 @@ export default function Home() {
         {s.status === 'offline' && (
           <>
             <Card>
-              <Text style={styles.h2}>Cannot reach the server</Text>
-              <Text style={styles.body}>Online matches need a network connection. You can still play the computer; results are uploaded when you are back online.</Text>
-              <Button title="Reconnect" kind="secondary" onPress={s.retry} />
+              <Text style={styles.h2}>暂时连不上服务器</Text>
+              <Text style={styles.body}>在线对战需要网络。对战电脑不需要联网，战绩会在联网后自动同步到云端。</Text>
+              <Button title="重新连接" kind="secondary" onPress={s.retry} />
             </Card>
             <PcModes compact />
           </>
@@ -70,24 +70,24 @@ export default function Home() {
 
         {s.status === 'signedOut' && (
           <Card>
-            <Text style={styles.kicker}>STEP 1: PICK A NICKNAME</Text>
+            <Text style={styles.kicker}>第一步：给自己起个昵称</Text>
             <View style={styles.nickRow}>
               <ChefAvatar size={48} />
-              <Text style={[styles.nick, { fontSize: 17 }]} numberOfLines={1}>
+              <Text style={[styles.nick, { fontSize: 19 }]} numberOfLines={1}>
                 {nickname}
               </Text>
               <Pressable
                 onPress={() => setNickname(randomNickname())}
                 style={({ pressed }) => [styles.dice, pressed && { transform: [{ rotate: '-20deg' }, { scale: 0.92 }] }]}
-                accessibilityLabel="Another nickname"
+                accessibilityLabel="换一个昵称"
               >
                 <Dice />
-                <Text style={styles.diceText}>New</Text>
+                <Text style={styles.diceText}>换一个</Text>
               </Pressable>
             </View>
-            <Text style={styles.small}>No email needed. We create a temporary account for you. Your nickname appears on the leaderboard.</Text>
-            <Button title="Start game" onPress={start} busy={busy} />
-            {err && <Text style={styles.err}>Sign-in failed: {err}</Text>}
+            <Text style={styles.small}>不需要注册邮箱。我们会为你创建一个临时账号，昵称会显示在排行榜上。</Text>
+            <Button title="开始游戏" onPress={start} busy={busy} />
+            {err && <Text style={styles.err}>登录失败：{err}</Text>}
           </Card>
         )}
 
@@ -102,48 +102,48 @@ export default function Home() {
                 </Text>
               </View>
               <View style={styles.stats}>
-                <Stat label="Rating" value={String(s.profile.rating)} accent="#e8590c" tight />
-                <Stat label="Online" value={`${s.profile.wins}W ${s.profile.losses}L`} tight />
-                <Stat label="Beat computer" value={`${s.profile.pc_wins}×`} tight />
+                <Stat label="天梯积分" value={String(s.profile.rating)} accent="#e8590c" tight />
+                <Stat label="在线战绩" value={`${s.profile.wins} 胜 ${s.profile.losses} 负`} tight />
+                <Stat label="打败电脑" value={`${s.profile.pc_wins} 次`} tight />
               </View>
-              {pending > 0 && <Text style={styles.small}>{pending} results against the computer are waiting to be uploaded</Text>}
+              {pending > 0 && <Text style={styles.small}>还有 {pending} 局对战电脑的战绩等待同步到云端</Text>}
             </Card>
 
             <ModeTile
               onPress={() => router.push('/online')}
               gradient={['#ff7a5c', '#e4473a', '#b8281d']}
               icon={<VersusIcon />}
-              title="Online match"
-              desc="Play someone else and raise your rating"
+              title="在线对战"
+              desc="和身边的人配对，赢了涨天梯积分"
               tight
             />
             <ModeTile
               onPress={() => router.push('/checkin')}
               gradient={['#ffc53d', '#f59f00', '#e8590c']}
               icon={<ItemIcon item="melon" size={40} />}
-              title="Daily check-in"
-              desc="One item a day, a Melon Bomb on day 7"
+              title="每日签到"
+              desc="每天领一个道具，连续 7 天送西瓜炸弹"
               tight
             />
             <PcModes compact />
 
             {/* One row of small links, as tall as the two buttons it replaces, so nothing is pushed off a ~410 dp screen. */}
             <View style={styles.landLinks}>
-              <MiniLink title="Leaderboard" onPress={() => router.push('/screen')} />
-              <MiniLink title="Privacy policy" onPress={() => router.push('/privacy')} />
-              <MiniLink title="Delete account" onPress={() => router.push('/delete-account')} />
-              <MiniLink title="Sign out" onPress={s.signOut} />
+              <MiniLink title="排行榜" onPress={() => router.push('/screen')} />
+              <MiniLink title="隐私政策" onPress={() => router.push('/privacy')} />
+              <MiniLink title="注销账号" onPress={() => router.push('/delete-account')} />
+              <MiniLink title="退出登录" onPress={s.signOut} />
             </View>
           </>
         )}
 
         {s.status !== 'signedIn' && (
           <View style={styles.landLinks}>
-            <MiniLink title="Leaderboard" onPress={() => router.push('/screen')} />
-            <MiniLink title="Privacy policy" onPress={() => router.push('/privacy')} />
+            <MiniLink title="排行榜" onPress={() => router.push('/screen')} />
+            <MiniLink title="隐私政策" onPress={() => router.push('/privacy')} />
           </View>
         )}
-        {s.status !== 'signedIn' && <Text style={styles.credit}>Built with Kiro, running on AWS Amplify</Text>}
+        {s.status !== 'signedIn' && <Text style={styles.credit}>用 Kiro 编写，部署在 AWS Amplify 上</Text>}
           </ScrollView>
         </View>
       </Backdrop>
@@ -154,7 +154,7 @@ export default function Home() {
     <Backdrop>
       <ScrollView contentContainerStyle={styles.page}>
         <Logo width={Math.min(420, inner)} />
-        <Text style={styles.tagline}>Drag to aim, throw tomatoes over the cloud pillar and hit the other chef</Text>
+        <Text style={styles.tagline}>拖动屏幕瞄准，把番茄扔过中间的云柱，砸中对面的厨师</Text>
 
         <View style={[styles.hero, { width: inner }]}>
           <DemoArena maxWidth={inner} />
@@ -166,9 +166,9 @@ export default function Home() {
         {s.status === 'offline' && (
           <>
             <Card>
-              <Text style={styles.h2}>Cannot reach the server</Text>
-              <Text style={styles.body}>Online matches need a network connection. You can still play the computer; results are uploaded when you are back online.</Text>
-              <Button title="Reconnect" kind="secondary" onPress={s.retry} />
+              <Text style={styles.h2}>暂时连不上服务器</Text>
+              <Text style={styles.body}>在线对战需要网络。对战电脑不需要联网，战绩会在联网后自动同步到云端。</Text>
+              <Button title="重新连接" kind="secondary" onPress={s.retry} />
             </Card>
             <PcModes />
           </>
@@ -176,24 +176,24 @@ export default function Home() {
 
         {s.status === 'signedOut' && (
           <Card>
-            <Text style={styles.kicker}>STEP 1: PICK A NICKNAME</Text>
+            <Text style={styles.kicker}>第一步：给自己起个昵称</Text>
             <View style={styles.nickRow}>
               <ChefAvatar size={48} />
-              <Text style={[styles.nick, { fontSize: 17 }]} numberOfLines={1}>
+              <Text style={[styles.nick, { fontSize: 19 }]} numberOfLines={1}>
                 {nickname}
               </Text>
               <Pressable
                 onPress={() => setNickname(randomNickname())}
                 style={({ pressed }) => [styles.dice, pressed && { transform: [{ rotate: '-20deg' }, { scale: 0.92 }] }]}
-                accessibilityLabel="Another nickname"
+                accessibilityLabel="换一个昵称"
               >
                 <Dice />
-                <Text style={styles.diceText}>New</Text>
+                <Text style={styles.diceText}>换一个</Text>
               </Pressable>
             </View>
-            <Text style={styles.small}>No email needed. We create a temporary account for you. Your nickname appears on the leaderboard.</Text>
-            <Button title="Start game" onPress={start} busy={busy} />
-            {err && <Text style={styles.err}>Sign-in failed: {err}</Text>}
+            <Text style={styles.small}>不需要注册邮箱。我们会为你创建一个临时账号，昵称会显示在排行榜上。</Text>
+            <Button title="开始游戏" onPress={start} busy={busy} />
+            {err && <Text style={styles.err}>登录失败：{err}</Text>}
           </Card>
         )}
 
@@ -203,44 +203,44 @@ export default function Home() {
               <View style={styles.nickRow}>
                 <ChefAvatar size={48} />
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.nick} numberOfLines={1}>
+                  <Text style={[styles.nick, { fontSize: 19 }]} numberOfLines={1}>
                     {s.profile.nickname}
                   </Text>
-                  <Text style={styles.small}>Temporary account, on this device only</Text>
+                  <Text style={styles.small}>临时账号，换一台设备需要重新开始</Text>
                 </View>
               </View>
               <View style={styles.stats}>
-                <Stat label="Rating" value={String(s.profile.rating)} accent="#e8590c" />
-                <Stat label="Online" value={`${s.profile.wins}W ${s.profile.losses}L`} />
-                <Stat label="Beat computer" value={`${s.profile.pc_wins}×`} />
+                <Stat label="天梯积分" value={String(s.profile.rating)} accent="#e8590c" />
+                <Stat label="在线战绩" value={`${s.profile.wins} 胜 ${s.profile.losses} 负`} />
+                <Stat label="打败电脑" value={`${s.profile.pc_wins} 次`} />
               </View>
-              {pending > 0 && <Text style={styles.small}>{pending} results against the computer are waiting to be uploaded</Text>}
+              {pending > 0 && <Text style={styles.small}>还有 {pending} 局对战电脑的战绩等待同步到云端</Text>}
             </Card>
 
             <ModeTile
               onPress={() => router.push('/online')}
               gradient={['#ff7a5c', '#e4473a', '#b8281d']}
               icon={<VersusIcon />}
-              title="Online match"
-              desc="Play someone else, take turns, and raise your rating"
+              title="在线对战"
+              desc="和身边的人配对，轮流出手，赢了涨天梯积分"
               big
             />
             <PcModes />
 
             <View style={styles.footer}>
-              <Button title="Leaderboard" kind="glass" onPress={() => router.push('/screen')} style={{ flex: 1 }} />
-              <Button title="Sign out" kind="glass" onPress={s.signOut} style={{ flex: 1 }} />
+              <Button title="排行榜" kind="glass" onPress={() => router.push('/screen')} style={{ flex: 1 }} />
+              <Button title="退出登录" kind="glass" onPress={s.signOut} style={{ flex: 1 }} />
             </View>
             <View style={styles.footer}>
-              <Button title="Privacy policy" kind="glass" onPress={() => router.push('/privacy')} style={{ flex: 1 }} />
-              <Button title="Delete account" kind="glass" onPress={() => router.push('/delete-account')} style={{ flex: 1 }} />
+              <Button title="隐私政策" kind="glass" onPress={() => router.push('/privacy')} style={{ flex: 1 }} />
+              <Button title="注销账号" kind="glass" onPress={() => router.push('/delete-account')} style={{ flex: 1 }} />
             </View>
           </>
         )}
 
-        {s.status !== 'signedIn' && <Button title="Leaderboard" kind="ghost" onPress={() => router.push('/screen')} />}
-        {s.status !== 'signedIn' && <Button title="Privacy policy" kind="ghost" onPress={() => router.push('/privacy')} />}
-        <Text style={styles.credit}>Built with Kiro, running on AWS Amplify</Text>
+        {s.status !== 'signedIn' && <Button title="排行榜" kind="ghost" onPress={() => router.push('/screen')} />}
+        {s.status !== 'signedIn' && <Button title="隐私政策" kind="ghost" onPress={() => router.push('/privacy')} />}
+        <Text style={styles.credit}>用 Kiro 编写，部署在 AWS Amplify 上</Text>
       </ScrollView>
     </Backdrop>
   );
@@ -314,20 +314,20 @@ function LiveTag() {
   return (
     <View style={styles.liveTag}>
       <View style={styles.liveDot} />
-      <Text style={styles.liveText}>DEMO</Text>
+      <Text style={styles.liveText}>电脑演示中</Text>
     </View>
   );
 }
 
 function PcModes({ compact }: { compact?: boolean }) {
   const levels = [
-    { level: 'easy', name: 'Easy', desc: 'The computer often misses. Good for a first game.', chilis: 1 },
-    { level: 'normal', name: 'Normal', desc: 'The computer sometimes misses, and uses items.', chilis: 2 },
-    { level: 'hard', name: 'Hard', desc: 'The computer hits almost every time.', chilis: 3 },
+    { level: 'easy', name: '简单', desc: '电脑经常失手，适合第一次玩', chilis: 1 },
+    { level: 'normal', name: '普通', desc: '电脑偶尔失手，会用道具', chilis: 2 },
+    { level: 'hard', name: '困难', desc: '电脑几乎每次都打得很准', chilis: 3 },
   ] as const;
   return (
     <View style={styles.pcBlock}>
-      <Text style={styles.section}>Play the computer (works offline)</Text>
+      <Text style={styles.section}>对战电脑（不需要联网）</Text>
       {compact ? (
         <View style={{ flexDirection: 'row', gap: 8 }}>
           {levels.map((l) => (
@@ -462,7 +462,7 @@ const styles = StyleSheet.create({
   miniTile: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 2, paddingVertical: 8, borderRadius: 18, backgroundColor: '#ffffff' },
   landCard: { padding: 14, gap: 10 },
   landLinks: { flexDirection: 'row', gap: 8 },
-  miniLink: { flexGrow: 1, flexShrink: 1, minHeight: 34, paddingHorizontal: 2, alignItems: 'center', justifyContent: 'center' },
+  miniLink: { flex: 1, minHeight: 34, paddingHorizontal: 2, alignItems: 'center', justifyContent: 'center' },
   miniLinkText: { fontSize: 13, fontWeight: '600', color: colors.onDarkSub },
   miniName: { fontSize: 16, fontWeight: '900', color: colors.ink },
   credit: { fontSize: 12, color: 'rgba(255,255,255,0.45)', marginTop: 8 },

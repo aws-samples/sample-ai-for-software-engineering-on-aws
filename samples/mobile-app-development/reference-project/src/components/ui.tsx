@@ -23,7 +23,7 @@ export function useLandscape() {
   return width > height;
 }
 
-export const FONT = Platform.OS === 'web' ? "-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" : undefined;
+export const FONT = Platform.OS === 'web' ? "-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" : undefined;
 
 const shadow = (y: number, blur: number, alpha: number): ViewStyle =>
   Platform.select({
@@ -70,19 +70,19 @@ export function Logo({ width = 360 }: { width?: number }) {
         <TomatoArt />
       </G>
       <G transform="translate(222 0)">
-        <SvgText fontFamily={FONT} x={4} y={74} fontSize={47} fontWeight="900" textAnchor="middle" fill="#7a1c12" opacity={0.55}>
-          Cloud Tomato
+        <SvgText fontFamily={FONT} x={4} y={74} fontSize={54} fontWeight="900" textAnchor="middle" fill="#7a1c12" opacity={0.55}>
+          云岛番茄大战
         </SvgText>
-        <SvgText fontFamily={FONT} x={0} y={68} fontSize={47} fontWeight="900" textAnchor="middle" stroke="#ffffff" strokeWidth={10} strokeLinejoin="round" fill="#ffffff">
-          Cloud Tomato
+        <SvgText fontFamily={FONT} x={0} y={68} fontSize={54} fontWeight="900" textAnchor="middle" stroke="#ffffff" strokeWidth={10} strokeLinejoin="round" fill="#ffffff">
+          云岛番茄大战
         </SvgText>
-        <SvgText fontFamily={FONT} x={0} y={68} fontSize={47} fontWeight="900" textAnchor="middle" fill="url(#logo-fill)">
-          Cloud Tomato
+        <SvgText fontFamily={FONT} x={0} y={68} fontSize={54} fontWeight="900" textAnchor="middle" fill="url(#logo-fill)">
+          云岛番茄大战
         </SvgText>
       </G>
       <Rect x={112} y={83} width={220} height={22} rx={11} fill="#ffd43b" />
       <SvgText fontFamily={FONT} x={222} y={99} fontSize={12} fontWeight="800" textAnchor="middle" fill="#5c3b00">
-        Built with Kiro on AWS Amplify
+        Kiro × AWS Amplify
       </SvgText>
     </Svg>
   );
@@ -176,7 +176,7 @@ export function TopBar({ title, subtitle, onBack }: { title: string; subtitle?: 
       <Pressable
         onPress={onBack ?? (() => (router.canGoBack() ? router.back() : router.replace('/')))}
         style={({ pressed }) => [styles.back, pressed && { transform: [{ scale: 0.92 }] }]}
-        accessibilityLabel="Back"
+        accessibilityLabel="返回"
       >
         <Svg width={20} height={20} viewBox="0 0 20 20">
           <Path d="M 13 3 L 6 10 L 13 17" stroke="#ffffff" strokeWidth={2.8} fill="none" strokeLinecap="round" strokeLinejoin="round" />

@@ -8,7 +8,7 @@ export default function Privacy() {
   return (
     <PolicyView doc={PRIVACY_POLICY}>
       <Button
-        title="Open the web version in a browser"
+        title="在浏览器中打开网页版"
         kind="glass"
         onPress={() => Linking.openURL(`${API_BASE}/api/pages/privacy`).catch(() => {})}
         style={{ alignSelf: 'stretch', maxWidth: 560 }}

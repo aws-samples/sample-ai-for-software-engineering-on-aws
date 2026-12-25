@@ -7,7 +7,7 @@ import { api, ApiError } from '../lib/backend';
 import { useSession } from '../lib/session';
 import { DELETE_ACCOUNT } from '../shared/policy';
 
-/** Delete the account: read what goes, press Delete account, confirm once more. Then the app signs out. */
+/** Delete the account: read what goes, press the delete button, confirm once more. Then the app signs out. */
 export default function DeleteAccount() {
   const s = useSession();
   const [confirming, setConfirming] = useState(false);
@@ -22,7 +22,7 @@ export default function DeleteAccount() {
       await s.afterAccountDeleted();
       router.replace('/');
     } catch (e) {
-      setErr(e instanceof ApiError ? e.message : 'Deleting needs a network connection. Check it and try again.');
+      setErr(e instanceof ApiError ? e.message : '删除需要联网，请检查网络后重试');
       setBusy(false);
     }
   };
@@ -32,14 +32,14 @@ export default function DeleteAccount() {
     <PolicyView doc={DELETE_ACCOUNT}>
       <Card style={styles.card}>
         {!signedIn ? (
-          <Text style={styles.body}>Sign in from the home screen first, then come back here to delete your account.</Text>
+          <Text style={styles.body}>请先在首页登录，再回到这里删除账号。</Text>
         ) : !confirming ? (
-          <Button title="Delete account" onPress={() => setConfirming(true)} />
+          <Button title="删除账号" onPress={() => setConfirming(true)} />
         ) : (
           <>
-            <Text style={styles.warn}>Last check: your account and all player data will be deleted for good. This cannot be undone.</Text>
-            <Button title="Delete for good" onPress={remove} busy={busy} />
-            <Button title="Cancel" kind="secondary" onPress={() => setConfirming(false)} disabled={busy} />
+            <Text style={styles.warn}>最后确认：账号和所有玩家数据会被永久删除，无法恢复。</Text>
+            <Button title="确认永久删除" onPress={remove} busy={busy} />
+            <Button title="取消" kind="secondary" onPress={() => setConfirming(false)} disabled={busy} />
           </>
         )}
         {err && <Text style={styles.err}>{err}</Text>}

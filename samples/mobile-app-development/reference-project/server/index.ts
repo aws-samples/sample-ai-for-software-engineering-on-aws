@@ -52,12 +52,36 @@ const ELO_K = 32;
 
 const app = new Hono();
 
+// ------------------------------------------------------------------ request log for the demo page
+
+type Part = 'auth' | 'db' | 'api';
+const notes = new WeakMap<Request, { summary: string; parts: Part[] }>();
+
+/** Describes, in one sentence for the demo page, what this request did. */
+function note(c: Ctx, summary: string, parts: Part[] = ['api', 'db']) {
+  notes.set(c.req.raw, { summary, parts });
+}
+
+// After a described request, record it with its status and duration. The insert is not awaited,
+// so the player never waits for the log.
+app.use('/api/*', async (c, next) => {
+  const t0 = performance.now();
+  await next();
+  const n = notes.get(c.req.raw);
+  if (!n) return;
+  const route = `${c.req.method} ${c.req.path.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/i, ':id')}`;
+  void db
+    .from('api_events')
+    .insert({ route, status: c.res.status, ms: Math.round(performance.now() - t0), parts: n.parts, summary: n.summary })
+    .then(({ error }) => error && console.error('api_events', error.message));
+});
+
 // Local development only: the Expo dev server runs on another port.
 app.use('/api/*', cors({ origin: (o) => (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o) ? o : null) }));
 
 app.onError((err, c) => {
   console.error('unhandled', err);
-  return c.json({ error: 'INTERNAL', message: 'Something went wrong. Please try again.' }, 500);
+  return c.json({ error: 'INTERNAL', message: '服务器出错了，请稍后再试' }, 500);
 });
 
 // ------------------------------------------------------------------ helpers
@@ -214,7 +238,7 @@ const guestLog = new Map<string, number[]>();
 app.post('/api/guest', async (c) => {
   const ip = (c.req.header('x-forwarded-for') ?? 'unknown').split(',')[0].trim();
   const recent = (guestLog.get(ip) ?? []).filter((t) => Date.now() - t < 60_000);
-  if (recent.length >= 20) return fail(c, 429, 'TOO_MANY_GUESTS', 'Please try again in a minute.');
+  if (recent.length >= 20) return fail(c, 429, 'TOO_MANY_GUESTS', '请稍后再试');
   guestLog.set(ip, [...recent, Date.now()]);
 
   const body: any = await c.req.json().catch(() => ({}));
@@ -228,6 +252,7 @@ app.post('/api/guest', async (c) => {
   const { error: pErr } = await db.from('profiles').insert({ id: data.user.id, nickname });
   if (pErr) return fail(c, 500, 'CREATE_PROFILE_FAILED', pErr.message);
 
+  note(c, `为新访客「${nickname}」创建账号，并在 profiles 表写入玩家资料`, ['api', 'auth', 'db']);
   return c.json({ email, password, nickname, userId: data.user.id });
 });
 
@@ -263,7 +288,7 @@ app.post('/api/match/find', async (c) => {
     .insert({ player1: uid, nick1: me.nickname, status: 'waiting' })
     .select()
     .single();
-  if (error) return fail(c, 500, 'CREATE_MATCH_FAILED', error.message);
+  if (error) throw new Error(`create match: ${error.message}`);
 
   // Two players who press Online match at the same moment both find no invitation and both open one, and
   // a waiting player only polls their own match, so they would wait for each other forever. The one
@@ -296,12 +321,14 @@ app.post('/api/match/find', async (c) => {
         .insert({ player1: uid, nick1: me.nickname, status: 'waiting' })
         .select()
         .single();
-      if (againErr) return fail(c, 500, 'CREATE_MATCH_FAILED', againErr.message);
+      if (againErr) throw new Error(`create match: ${againErr.message}`);
+      note(c, `「${me.nickname}」发起了在线对战，正在等待对手加入`);
       return c.json({ match: again });
     }
     const { data: current } = await db.from('matches').select('*').eq('id', invitation.id).maybeSingle();
     return c.json({ match: current ?? invitation });
   }
+  note(c, `「${me.nickname}」发起了在线对战，正在等待对手加入`);
   return c.json({ match: created });
 });
 
@@ -343,6 +370,7 @@ async function joinOpenInvitation(c: Ctx, uid: string, nickname: string): Promis
       .select()
       .maybeSingle();
     if (data) {
+      note(c, `「${nickname}」加入了「${(data as MatchRow).nick1}」的对局，服务器决定了风力和先手`);
       return data as MatchRow;
     }
   }
@@ -388,7 +416,7 @@ app.post('/api/match/:id/throw', async (c) => {
   const side = sideOf(m, uid);
   if (!side) return fail(c, 403, 'NOT_YOUR_MATCH');
   if (m.status !== 'active') return fail(c, 409, 'MATCH_NOT_ACTIVE');
-  if (m.turn_player !== uid) return fail(c, 409, 'NOT_YOUR_TURN', 'It is not your turn yet.');
+  if (m.turn_player !== uid) return fail(c, 409, 'NOT_YOUR_TURN', '还没轮到你');
 
   const item = body?.item === undefined ? 'tomato' : body.item;
   if (!isItemId(item)) return fail(c, 400, 'BAD_ITEM');
@@ -397,7 +425,7 @@ app.post('/api/match/:id/throw', async (c) => {
     shield: { 1: m.shield1, 2: m.shield2 },
     items: { 1: normalizeInventory(m.items1), 2: normalizeInventory(m.items2) },
   };
-  if (!canUse(before, side, item)) return fail(c, 409, 'ITEM_USED_UP', `You have no ${ITEM_INFO[item].name} left.`);
+  if (!canUse(before, side, item)) return fail(c, 409, 'ITEM_USED_UP', `${ITEM_INFO[item].name}已经用完了`);
 
   const result = simulateThrow({
     side,
@@ -458,6 +486,14 @@ app.post('/api/match/:id/throw', async (c) => {
 
   if (updated) await saveBagAfterThrow(uid, item, item === 'tomato' ? 0 : before.items[side][item]);
   if (winner) await recordResult(winner, winner === uid ? other : uid);
+  const foe: Side = side === 1 ? 2 : 1;
+  const hit = r.damage[foe];
+  note(
+    c,
+    `「${side === 1 ? m.nick1 : m.nick2}」扔出${ITEM_INFO[item].name}（角度 ${Math.round(clampAngle(angle))}°，力度 ${Math.round(clampPower(power) * 100)}%），` +
+      (hit > 0 ? `服务器算出对手掉了 ${hit} 点血` : '服务器判定没有打中') +
+      (winner ? '，比赛结束，天梯积分已结算' : ''),
+  );
   return c.json({ throw: thrown as ThrowRow, match: updated as MatchRow });
 });
 
@@ -470,6 +506,10 @@ app.post('/api/match/:id/tick', async (c) => {
   const m = await getMatch(id);
   if (!m || !sideOf(m, uid)) return fail(c, 404, 'NO_MATCH');
   const after = await settleClock(m);
+  if (after.turn_no !== m.turn_no || after.status !== m.status) {
+    const late = m.turn_player === m.player1 ? m.nick1 : m.nick2;
+    note(c, after.status === 'finished' ? `「${late}」连续两回合没有出手，服务器判他认输` : `「${late}」超时没有出手，服务器跳过了这一回合`);
+  }
   return c.json({ match: after });
 });
 
@@ -482,9 +522,11 @@ app.post('/api/match/:id/leave', async (c) => {
   if (!m || !sideOf(m, uid)) return fail(c, 404, 'NO_MATCH');
   if (m.status === 'waiting') {
     await db.from('matches').update({ status: 'abandoned', updated_at: nowIso() }).eq('id', m.id).eq('status', 'waiting');
+    note(c, `「${m.nick1}」取消了等待`);
     return c.json({ match: await getMatch(m.id) });
   }
   if (m.status === 'active') {
+    note(c, `「${m.player1 === uid ? m.nick1 : m.nick2}」认输离开，服务器结算了天梯积分`);
     return c.json({ match: await forfeit(m, (m.player1 === uid ? m.player2 : m.player1)!) });
   }
   return c.json({ match: m });
@@ -501,6 +543,7 @@ app.post('/api/pc-results', async (c) => {
   const me = await getProfile(uid);
   if (!me) return fail(c, 403, 'NO_PROFILE');
   await db.from('profiles').update({ pc_wins: me.pc_wins + won, pc_losses: me.pc_losses + lost }).eq('id', uid);
+  if (results.length) note(c, `「${me.nickname}」的 ${results.length} 局对战电脑战绩已同步到数据库（赢 ${won} 局，输 ${lost} 局）`);
   return c.json({ synced: results.length });
 });
 
@@ -562,6 +605,7 @@ app.post('/api/checkin', async (c) => {
     }
     if (!won) return c.json({ claimed: false, ...checkinView(await getCheckin(uid), today) });
 
+    note(c, `「${me.nickname}」完成每日签到，连续第 ${plan.streak} 天，领到了「${ITEM_INFO[plan.item].name}」`);
     return c.json({
       claimed: true,
       item: plan.item,
@@ -579,7 +623,7 @@ app.post('/api/checkin', async (c) => {
 
 // ------------------------------------------------------------------ account deletion
 
-const DELETED_NICKNAME = 'Deleted player';
+const DELETED_NICKNAME = '已注销玩家';
 
 /**
  * Ends every match the player is still in, so nobody is left waiting on a player who is gone:
@@ -613,7 +657,7 @@ async function endOpenMatches(uid: string) {
  *   1. end open matches (an active one is lost by this player),
  *   2. delete matches with no other player left (waiting/abandoned invitations, or the opponent is
  *      already deleted); their throws go with them,
- *   3. rename this player to "Deleted player" in the matches kept for the opponent,
+ *   3. rename this player to DELETED_NICKNAME in the matches kept for the opponent,
  *   4. delete the auth user: the account, sessions, profile and check-ins go with it, and the foreign
  *      keys on matches are set to null.
  */
@@ -621,6 +665,7 @@ app.post('/api/account/delete', async (c) => {
   const uid = await callerId(c);
   if (!uid || !isUserId(uid)) return fail(c, 401, 'UNAUTHENTICATED');
   try {
+    const me = await getProfile(uid);
     await endOpenMatches(uid);
 
     const gone = [
@@ -635,6 +680,9 @@ app.post('/api/account/delete', async (c) => {
       const { error } = await db.from('matches').update({ [nick]: DELETED_NICKNAME }).eq(side, uid);
       if (error) throw new Error(`rename in matches: ${error.message}`);
     }
+    // The live log names players in its summaries; drop the lines that name this one.
+    if (me) await db.from('api_events').delete().like('summary', `*「${me.nickname}」*`);
+
     const { error: delErr } = await authAdmin.deleteUser({ userId: uid });
     if (delErr) throw new Error(`delete user: ${delErr.message}`);
     // Defensive: normally gone through the foreign keys already.
@@ -642,17 +690,18 @@ app.post('/api/account/delete', async (c) => {
     await db.from('profiles').delete().eq('id', uid);
 
     for (const [jwt, v] of identityCache) if (v.uid === uid) identityCache.delete(jwt);
+    note(c, '有玩家注销了账号，账号和玩家数据已删除', ['api', 'auth', 'db']);
     return c.json({ deleted: true });
   } catch (e) {
     console.error('account delete', e);
-    return fail(c, 500, 'DELETE_FAILED', 'The account was not deleted. Please try again.');
+    return fail(c, 500, 'DELETE_FAILED', '删除没有完成，请稍后重试');
   }
 });
 
 // ------------------------------------------------------------------ public pages
 
 const PAGE_STYLE = `
-  body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:760px;margin:0 auto;padding:20px 16px 48px;color:#1d2b3a;line-height:1.7}
+  body{font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;max-width:760px;margin:0 auto;padding:20px 16px 48px;color:#1d2b3a;line-height:1.7}
   h1{font-size:26px} h2{font-size:19px;margin-top:28px} li{margin:6px 0}
   .notice{background:#fff4e6;border:1px solid #f59f00;border-radius:8px;padding:10px 14px;font-weight:700}`;
 
@@ -673,11 +722,11 @@ function renderPolicy(doc: PolicyDoc, link: { href: string; text: string }): str
     ),
     `<p><a href="${link.href}">${e(link.text)}</a></p>`,
   ].join('');
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${e(doc.title)}</title><style>${PAGE_STYLE}</style></head><body>${body}</body></html>`;
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${e(doc.title)}</title><style>${PAGE_STYLE}</style></head><body>${body}</body></html>`;
 }
 
-const PRIVACY_PAGE = renderPolicy(PRIVACY_POLICY, { href: '/api/pages/delete-account', text: 'How to delete your account' });
-const DELETE_ACCOUNT_PAGE = renderPolicy(DELETE_ACCOUNT, { href: '/api/pages/privacy', text: 'Privacy policy' });
+const PRIVACY_PAGE = renderPolicy(PRIVACY_POLICY, { href: '/api/pages/delete-account', text: '怎样删除账号' });
+const DELETE_ACCOUNT_PAGE = renderPolicy(DELETE_ACCOUNT, { href: '/api/pages/privacy', text: '隐私政策' });
 
 app.get('/api/pages/privacy', (c) => c.html(PRIVACY_PAGE));
 app.get('/api/pages/delete-account', (c) => c.html(DELETE_ACCOUNT_PAGE));
@@ -714,6 +763,18 @@ app.get('/api/screen', async (c) => {
     generatedAt: nowIso(),
   };
   return c.json(payload);
+});
+
+/** The demo page's live log: the newest described requests, after the given id. */
+app.get('/api/events', async (c) => {
+  const after = Number(c.req.query('after') ?? 0);
+  let q = db.from('api_events').select('id, at, route, status, ms, parts, summary').order('id', { ascending: false }).limit(20);
+  if (Number.isFinite(after) && after > 0) q = q.gt('id', after);
+  const { data, error } = await q;
+  if (error) throw new Error(`load events: ${error.message}`);
+  // Keep the table small: now and then drop rows older than a day.
+  if (Math.random() < 0.01) void db.from('api_events').delete().lt('at', new Date(Date.now() - 86_400_000).toISOString()).then(() => {});
+  return c.json({ events: data ?? [] });
 });
 
 app.all('/api/*', (c) => fail(c, 404, 'NOT_FOUND'));

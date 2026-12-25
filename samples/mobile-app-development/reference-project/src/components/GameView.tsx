@@ -65,12 +65,12 @@ export interface GameViewProps {
 }
 
 const OUTCOME_TEXT: Record<ThrowOutcome, string> = {
-  direct: 'Direct hit!',
-  splash: 'Splash hit',
-  miss: 'Missed',
-  cloud: 'Hit the cloud',
-  sea: 'Into the sea',
-  timeout: 'Out of time, turn skipped',
+  direct: '正中！',
+  splash: '溅到了',
+  miss: '落空',
+  cloud: '撞上云柱',
+  sea: '掉进海里',
+  timeout: '超时，跳过这一回合',
 };
 
 const EPOCH = Date.now();
@@ -161,13 +161,13 @@ function resolveFlight(e: Engine, f: Flight, mySide: Side | null, now: number) {
       e.floats.push({ id: e.nextId++, x: PLAYER_POS[s].x, y: head, text: `-${th.damage[s]}`, color: SIDE_COLOR[s], size: 44, t0: now });
     }
     const b = th.blocked?.[s] ?? 0;
-    if (b > 0) e.floats.push({ id: e.nextId++, x: PLAYER_POS[s].x, y: head + 36, text: `Lid blocked ${b}`, color: '#495057', size: 22, t0: now + 0.15 });
+    if (b > 0) e.floats.push({ id: e.nextId++, x: PLAYER_POS[s].x, y: head + 36, text: `锅盖挡下 ${b}`, color: '#495057', size: 22, t0: now + 0.15 });
   }
   if (th.damage[target] > 0 && th.damage[th.side] === 0) e.reactions[th.side] = { kind: 'happy', t0: now };
-  const prefix = th.item === 'tomato' || th.outcome === 'timeout' ? '' : `${ITEM_INFO[th.item].name}: `;
+  const prefix = th.item === 'tomato' || th.outcome === 'timeout' ? '' : `${ITEM_INFO[th.item].name}：`;
   e.caption = prefix + OUTCOME_TEXT[th.outcome];
   if (th.outcome === 'direct') {
-    e.floats.push({ id: e.nextId++, x: WORLD.width / 2, y: 190, text: th.item === 'melon' ? 'Boom!' : 'Direct hit!', color: '#f08c00', size: 64, t0: now });
+    e.floats.push({ id: e.nextId++, x: WORLD.width / 2, y: 190, text: th.item === 'melon' ? '轰！' : '正中！', color: '#f08c00', size: 64, t0: now });
   }
 }
 
@@ -366,7 +366,7 @@ export function GameView(p: GameViewProps) {
   const showBar = !!p.onThrow && p.mySide != null;
 
   let hudText: string = scene.caption ?? p.banner ?? ' ';
-  if (aim) hudText = `Angle ${Math.round(aim.angle)}° (${MIN_ANGLE}~${MAX_ANGLE})    Power ${Math.round(aim.power * 100)}%`;
+  if (aim) hudText = `角度 ${Math.round(aim.angle)}°（${MIN_ANGLE}~${MAX_ANGLE}）    力度 ${Math.round(aim.power * 100)}%`;
 
   const arenaView = (w: number) => (
       <View
@@ -416,7 +416,7 @@ export function GameView(p: GameViewProps) {
         style={[styles.land, { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 8, paddingLeft: insets.left + 8, paddingRight: insets.right + 8 }]}>
         <View style={[styles.leftRail, { width: leftW }]}>
           {p.onBack && (
-            <Pressable onPress={p.onBack} style={({ pressed }) => [styles.back, pressed && { transform: [{ scale: 0.92 }] }]} accessibilityLabel="Back">
+            <Pressable onPress={p.onBack} style={({ pressed }) => [styles.back, pressed && { transform: [{ scale: 0.92 }] }]} accessibilityLabel="返回">
               <Text style={styles.backText}>‹</Text>
             </Pressable>
           )}
@@ -427,12 +427,12 @@ export function GameView(p: GameViewProps) {
           {p.title && <Text style={styles.landTitle}>{p.title}</Text>}
           {p.subtitle && <Text style={styles.landSub}>{p.subtitle}</Text>}
           <View style={[styles.landHint, aim && styles.hudPillAim]}>
-            <Text style={[styles.landHintText, aim && styles.hudAim]}>{aim ? `Angle ${Math.round(aim.angle)}°\nPower ${Math.round(aim.power * 100)}%` : hudText}</Text>
+            <Text style={[styles.landHintText, aim && styles.hudAim]}>{aim ? `角度 ${Math.round(aim.angle)}°\n力度 ${Math.round(aim.power * 100)}%` : hudText}</Text>
           </View>
           {showBar && (
             <Text style={styles.landDesc}>
               <Text style={{ fontWeight: '800', color: '#ffd43b' }}>{ITEM_INFO[selected].name}</Text>
-              {': '}
+              {'：'}
               {ITEM_INFO[selected].description}
             </Text>
           )}
@@ -564,7 +564,7 @@ function ItemBar({
         <Text style={{ fontWeight: '800', color: '#ffd43b' }}>{ITEM_INFO[selected].name}</Text>
         {'  '}
         {ITEM_INFO[selected].description}
-        {!enabled ? '  (drag on the picture when it is your turn)' : ''}
+        {!enabled ? '  （轮到你时拖动画面出手）' : ''}
       </Text>
     </View>
   );

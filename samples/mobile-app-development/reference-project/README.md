@@ -22,7 +22,8 @@ policy, unused permissions and release signing.
 | The check-in screen | [`src/app/checkin.tsx`](src/app/checkin.tsx) |
 | What the store checks need to know about this app | [`release/`](release/) |
 
-The spec was written in Chinese and translated for this repository. The game was changed in small ways after the
+The game's screens are in Chinese; the code comments are in English. The spec was written in Chinese and translated
+for this repository. The game was changed in small ways after the
 spec was finished, so the code is the reference where they differ.
 
 ## Prerequisites

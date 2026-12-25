@@ -25,7 +25,7 @@ interface CheckinResult {
   today: string;
 }
 
-const OFFLINE_MSG = 'Checking in needs a network connection. Check it and try again.';
+const OFFLINE_MSG = '签到需要联网，请检查网络后重试';
 
 export default function Checkin() {
   const s = useSession();
@@ -69,7 +69,7 @@ export default function Checkin() {
       const r = await api<CheckinResult>('/api/checkin', {});
       setData({ today: r.today, streak: r.streak, lastDate: r.today, bag: normalizeBag(r.bag), checkedInToday: true });
       if (r.claimed && r.item) setGranted(r.item);
-      else setNotice('You have already checked in today.');
+      else setNotice('今天已经签到过了');
     } catch (e) {
       // A network failure must not mark today as checked in, so `data` stays as it was.
       fail(e);
@@ -84,8 +84,8 @@ export default function Checkin() {
       <Backdrop>
         <ScrollView contentContainerStyle={styles.center}>
           <Card style={{ alignItems: 'stretch', maxWidth: 560 }}>
-            <Text style={styles.body}>Start the game from the home screen first.</Text>
-            <Button title="Back to home" onPress={() => router.replace('/')} />
+            <Text style={styles.body}>请先在首页开始游戏。</Text>
+            <Button title="返回首页" onPress={() => router.replace('/')} />
           </Card>
         </ScrollView>
       </Backdrop>
@@ -100,32 +100,32 @@ export default function Checkin() {
 
   const progress = (
     <Card style={landscape ? { ...styles.cardFill, ...styles.cardTight } : styles.cardFill}>
-      <Text style={styles.h2}>Check-in streak: {streak} / 7 days</Text>
+      <Text style={styles.h2}>连续签到 {streak} / 7 天</Text>
       <View style={styles.days}>
         {DAILY_REWARDS.map((item, i) => {
           const reached = i < streak;
           return (
             <View key={i} style={[styles.day, reached && styles.dayDone, i === 6 && styles.dayLast]}>
-              <Text style={[styles.dayNo, reached && styles.dayTextDone]}>Day {i + 1}</Text>
+              <Text style={[styles.dayNo, reached && styles.dayTextDone]}>第 {i + 1} 天</Text>
               <ItemIcon item={item} size={landscape ? 28 : 32} />
             </View>
           );
         })}
       </View>
-      <Text style={[styles.status, done && { color: '#2b8a3e' }]}>{reading ? 'Loading…' : done ? 'Checked in today' : 'Not checked in today'}</Text>
-      {granted && <Text style={styles.ok}>You got 1 {ITEM_INFO[granted].name}</Text>}
+      <Text style={[styles.status, done && { color: '#2b8a3e' }]}>{reading ? '正在读取…' : done ? '今天已签到' : '今天还没签到'}</Text>
+      {granted && <Text style={styles.ok}>签到成功，领到了 {ITEM_INFO[granted].name}</Text>}
       {notice && <Text style={styles.small}>{notice}</Text>}
-      {offline && <Text style={styles.err}>Checking in needs a network connection.</Text>}
+      {offline && <Text style={styles.err}>签到需要联网</Text>}
       {err && <Text style={styles.err}>{err}</Text>}
-      <Button title={done ? 'Checked in today' : 'Check in'} onPress={claim} busy={busy} disabled={offline || reading || busy || done} style={styles.claimBtn} />
-      {err && !data && <Button title="Try again" kind="secondary" onPress={load} disabled={offline} style={styles.claimBtn} />}
+      <Button title={done ? '今天已签到' : '签到'} onPress={claim} busy={busy} disabled={offline || reading || busy || done} style={styles.claimBtn} />
+      {err && !data && <Button title="重试" kind="secondary" onPress={load} disabled={offline} style={styles.claimBtn} />}
     </Card>
   );
   const actions = (
     <Card style={landscape ? { ...styles.cardFill, ...styles.cardTight } : styles.cardFill}>
-      <Text style={styles.h2}>My bag</Text>
+      <Text style={styles.h2}>我的背包</Text>
       {owned.length === 0 ? (
-        <Text style={styles.small}>Your bag is empty. Check in to get an item.</Text>
+        <Text style={styles.small}>背包是空的，签到可以领到道具</Text>
       ) : (
         owned.map((k) => (
           <View key={k} style={styles.bagRow}>
@@ -135,7 +135,7 @@ export default function Checkin() {
           </View>
         ))
       )}
-      <Text style={styles.small}>Items in your bag join your next online match, until you use them up.</Text>
+      <Text style={styles.small}>背包里的道具会在下一局在线对战开始时自动带上，用完为止。</Text>
     </Card>
   );
   return (
@@ -147,7 +147,7 @@ export default function Checkin() {
           { paddingTop: insets.top + (landscape ? 8 : 20), paddingBottom: insets.bottom + (landscape ? 8 : 40), paddingLeft: insets.left + 12, paddingRight: insets.right + 12 },
         ]}
       >
-        <TopBar title="Daily check-in" subtitle="Check in once a day and get an item" />
+        <TopBar title="每日签到" subtitle="每天签到一次，领取一个道具" />
         {landscape ? (
           <View style={styles.row}>
             <View style={styles.col}>{progress}</View>

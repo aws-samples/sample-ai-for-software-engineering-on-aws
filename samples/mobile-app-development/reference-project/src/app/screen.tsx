@@ -36,18 +36,18 @@ export default function BigScreen() {
     <ScrollView contentContainerStyle={styles.page}>
       <View style={styles.header}>
         <Logo width={340} />
-        <Text style={styles.join}>Open {joinUrl.replace(/^https?:\/\//, '')} to join</Text>
+        <Text style={styles.join}>用手机打开 {joinUrl.replace(/^https?:\/\//, '')} 加入</Text>
       </View>
       {data && (
         <Text style={styles.stats}>
-          Live {data.stats.active}  ·  Matches today {data.stats.matchesToday}  ·  Players {data.stats.players}
+          正在进行 {data.stats.active} 局　·　今日对局 {data.stats.matchesToday}　·　玩家 {data.stats.players}
         </Text>
       )}
-      {err && <Text style={styles.err}>Cannot load the leaderboard: {err}</Text>}
+      {err && <Text style={styles.err}>大屏数据暂时取不到：{err}</Text>}
 
       <View style={[styles.body, wide && { flexDirection: 'row', alignItems: 'flex-start' }]}>
         <View style={[styles.grid, wide && { flex: 3 }]}>
-          {data?.matches.length === 0 && <Text style={styles.empty}>No matches yet. Play the first one.</Text>}
+          {data?.matches.length === 0 && <Text style={styles.empty}>还没有对局，来打第一局吧</Text>}
           {data?.matches.slice(0, 4).map((m) => (
             <View key={m.id} style={[styles.tile, { width: wide ? '48%' : '100%' }]}>
               <LiveMatch m={m} />
@@ -55,7 +55,7 @@ export default function BigScreen() {
           ))}
         </View>
         <View style={[styles.board, wide && { flex: 1 }]}>
-          <Text style={styles.boardTitle}>Leaderboard</Text>
+          <Text style={styles.boardTitle}>天梯排行</Text>
           {data?.leaderboard.map((p, i) => (
             <View key={p.nickname + i} style={styles.boardRow}>
               <Text style={styles.rank}>{i + 1}</Text>
@@ -96,7 +96,7 @@ function LiveMatch({ m }: { m: ScreenData['matches'][number] }) {
   const showing = playing && playing.key !== doneKey ? playing : null;
 
   const status =
-    m.status === 'finished' ? `${m.winner === m.player1 ? m.nick1 : m.nick2} wins` : m.turn_player === m.player1 ? `${m.nick1} to throw` : `${m.nick2} to throw`;
+    m.status === 'finished' ? `${m.winner === m.player1 ? m.nick1 : m.nick2} 获胜` : m.turn_player === m.player1 ? `轮到 ${m.nick1}` : `轮到 ${m.nick2}`;
 
   return (
     <View>

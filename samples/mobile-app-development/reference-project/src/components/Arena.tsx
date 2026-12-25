@@ -945,7 +945,7 @@ function WindGauge({ t, wind }: { t: number; wind: number }) {
   const level = windLevel(wind);
   const dir = Math.sign(wind);
   const cx = 0;
-  const label = level === 0 ? 'No wind' : `Wind ${level} ${dir > 0 ? 'right' : 'left'}`;
+  const label = level === 0 ? '无风' : `${dir > 0 ? '向右' : '向左'}的风 ${level} 级`;
   return (
     <G>
       <Rect x={cx - 104} y={14} width={208} height={74} rx={22} fill="#0b1e33" opacity={0.55} />

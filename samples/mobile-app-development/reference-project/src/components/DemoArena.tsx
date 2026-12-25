@@ -57,7 +57,7 @@ export function DemoArena({ maxWidth }: { maxWidth?: number }) {
   return (
     <GameView
       mySide={null}
-      names={{ 1: 'Red', 2: 'Blue' }}
+      names={{ 1: '红队', 2: '蓝队' }}
       hp={duel.hp}
       shield={duel.shield}
       items={duel.items}

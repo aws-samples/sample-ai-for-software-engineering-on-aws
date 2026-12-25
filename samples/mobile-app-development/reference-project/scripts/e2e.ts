@@ -163,7 +163,7 @@ async function main() {
   check(!!back.error, 'a deleted account cannot sign in');
   const { data: kept } = await rival.backend.from('matches').select('*').eq('id', joined.id).maybeSingle();
   const k = kept as MatchRow | null;
-  check(k?.status === 'finished' && k.winner === rival.userId && [k.nick1, k.nick2].includes('Deleted player'), 'the opponent keeps the match, wins it, and no longer sees the nickname', k);
+  check(k?.status === 'finished' && k.winner === rival.userId && [k.nick1, k.nick2].includes('已注销玩家'), 'the opponent keeps the match, wins it, and no longer sees the nickname', k);
 
   latency.sort((x, y) => x - y);
   console.log(`\nthrow latency ms: median ${latency[Math.floor(latency.length / 2)]}, max ${latency[latency.length - 1]}`);

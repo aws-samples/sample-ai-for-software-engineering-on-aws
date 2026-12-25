@@ -19,12 +19,12 @@ export interface ItemInfo {
 }
 
 export const ITEM_INFO: Record<ItemId, ItemInfo> = {
-  tomato: { name: 'Tomato', description: 'A plain tomato. Unlimited.' },
-  melon: { name: 'Melon Bomb', description: 'More damage, a bigger blast and hardly any wind drift, but a shorter range.' },
-  triple: { name: 'Triple Tomato', description: 'Splits into three at the top of its flight. Covers more, but each one does less damage.' },
-  chili: { name: 'Cloud Chili', description: 'Flies straight through the cloud pillar. Good when the pillar is high.' },
-  fan: { name: 'Wind Fan', description: 'The wind has no effect on this throw.' },
-  lid: { name: 'Lid Shield', description: 'Throws a tomato and raises a lid that halves the next damage you take.' },
+  tomato: { name: '番茄', description: '普通番茄，不限次数。' },
+  melon: { name: '西瓜炸弹', description: '伤害更高，炸开的范围更大，几乎不受风影响，但飞不了那么远。' },
+  triple: { name: '三连番茄', description: '飞到最高点时分成三个，覆盖范围更大，但每个的伤害更低。' },
+  chili: { name: '穿云辣椒', description: '可以直接穿过中间的云柱，适合云柱很高的时候。' },
+  fan: { name: '定风扇', description: '这一次出手完全不受风的影响。' },
+  lid: { name: '锅盖护盾', description: '照常扔出一个番茄，并举起锅盖：下一次受到的伤害减半。' },
 };
 
 export function isItemId(v: unknown): v is ItemId {

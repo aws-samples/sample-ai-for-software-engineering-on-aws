@@ -16,7 +16,7 @@ const freshDuel = (): DuelState => ({
   items: { 1: { ...STARTING_INVENTORY }, 2: { ...STARTING_INVENTORY } },
 });
 
-const LEVEL_NAME: Record<Difficulty, string> = { easy: 'Easy', normal: 'Normal', hard: 'Hard' };
+const LEVEL_NAME: Record<Difficulty, string> = { easy: '简单', normal: '普通', hard: '困难' };
 
 // Everything here runs on the phone with the same physics module the server
 // uses, so this mode works in airplane mode.
@@ -59,11 +59,11 @@ export default function VsComputer() {
       queuePcResult(w === 1, level);
       if (s.status === 'signedIn') {
         syncPcResults().then((n) => {
-          setSynced(n > 0 ? 'Result uploaded' : 'You are offline. The result is uploaded later.');
+          setSynced(n > 0 ? '战绩已同步到云端' : '暂时离线，战绩会在联网后同步');
           if (n > 0) s.refreshProfile().catch(() => {});
         });
       } else {
-        setSynced('Results are uploaded after you sign in.');
+        setSynced('登录后战绩会同步到云端');
       }
       return;
     }
@@ -95,11 +95,11 @@ export default function VsComputer() {
     setSynced(null);
   };
 
-  const me = s.profile?.nickname ?? 'You';
+  const me = s.profile?.nickname ?? '你';
   const landscape = useLandscape();
 
-  const title = `Computer · ${LEVEL_NAME[level]}`;
-  const subtitle = 'Each player has 5 items, one of each';
+  const title = `对战电脑 · ${LEVEL_NAME[level]}`;
+  const subtitle = '每人每局有 5 个道具，各能用一次';
   const game = (
     <GameView
       layout={landscape ? 'landscape' : 'stack'}
@@ -107,7 +107,7 @@ export default function VsComputer() {
       subtitle={subtitle}
       onBack={() => (router.canGoBack() ? router.back() : router.replace('/'))}
       mySide={1}
-      names={{ 1: me, 2: `Computer (${LEVEL_NAME[level]})` }}
+      names={{ 1: me, 2: `电脑（${LEVEL_NAME[level]}）` }}
       hp={duel.hp}
       shield={duel.shield}
       items={duel.items}
@@ -119,7 +119,7 @@ export default function VsComputer() {
       playing={playing}
       onPlayed={onPlayed}
       onThrow={(a, p, item) => play(1, a, p, item)}
-      banner={winner ? null : turn === 1 ? 'Your turn: press, pull back and let go to throw' : 'The computer is aiming…'}
+      banner={winner ? null : turn === 1 ? '轮到你了：在画面上按住往后拉，松手扔出' : '电脑正在瞄准…'}
       maxWidth={900}
     />
   );
@@ -135,9 +135,9 @@ export default function VsComputer() {
         </ScrollView>
       )}
       {winner && (
-        <ResultOverlay win={winner === 1} title={winner === 1 ? 'You win!' : 'The computer wins'} detail={synced}>
-          <Button title="Play again" onPress={restart} />
-          <Button title="Back to home" kind="secondary" onPress={() => router.back()} />
+        <ResultOverlay win={winner === 1} title={winner === 1 ? '你赢了！' : '电脑赢了'} detail={synced}>
+          <Button title="再来一局" onPress={restart} />
+          <Button title="返回首页" kind="secondary" onPress={() => router.back()} />
         </ResultOverlay>
       )}
     </Backdrop>
