@@ -1,0 +1,6 @@
+# Added to the twin's image for checks/fidelity.sh (checked on PyPI on 2026-12-10). PyArrow reads the Parquet files of
+# the recorded pushes; it has no dependencies of its own. The hashes are PyPI's for the arm64 and x86_64 wheels, so a
+# mirror of PyPI (PIP_INDEX_URL in the Dockerfile) serves exactly these files or the build fails.
+pyarrow==26.0.1 \
+    --hash=sha256:6c18167774fb599d42444b7ac558a893d49e750fb14232b538955e6f0d1d51ea \
+    --hash=sha256:c718bf97a92a6dea97fd1062c3b9f9e2e83cb9cc926e752289fa4ffff41738f9

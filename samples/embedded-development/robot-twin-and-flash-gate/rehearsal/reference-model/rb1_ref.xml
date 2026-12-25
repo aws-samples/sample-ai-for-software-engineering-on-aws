@@ -1,0 +1,72 @@
+<!-- SPDX-License-Identifier: MIT-0 -->
+<!-- Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved. -->
+<!--
+  RB-1 for the reference model that produces the recorded pushes (build plan item 3B; facilitators only). Written
+  separately from the twin's twin/model/rb1.xml: its own geometry, contact, integrator and step, and the effects the twin
+  leaves out. Mass properties come from the fact entries of ../../knowledge/facts/; every other value says "design
+  choice". reference.py checks the fact values against the entries at start-up.
+
+  Frames: x forward, y left, z up [RB1-NOTES p.1 §0.4]. The body's origin is on the wheel axle. Tilt is the body's
+  pitch about +y, positive when the top leans forward.
+
+  The robot balances at 1.7 degrees (design choice, see README.md): its centre of mass sits COM-HEIGHT (0.090 m) from the
+  axle, 1.7 degrees behind the body's z axis: x = -0.090 sin(1.7 deg), z = 0.090 cos(1.7 deg).
+-->
+<mujoco model="rb1-reference">
+  <compiler angle="radian" inertiafromgeom="false"/>
+
+  <!-- Design choice: a 0.5 ms step (ten per 5 ms loop cycle) with the RK4 integrator, unlike the twin's 1 ms and
+       implicitfast, so that the two do not share a discretisation. -->
+  <option timestep="0.0005" integrator="RK4" gravity="0 0 -9.81"/>
+
+  <custom>
+    <numeric name="balance_angle_deg" data="1.7"/>
+  </custom>
+
+  <default>
+    <!-- Design choice: rubber tyre on a dry floor, friction 1.4 (the guard's torque needs at least about 1.0, see the
+         twin's README); a 4 ms contact time constant, critically damped. -->
+    <geom friction="1.4" solref="0.004 1" condim="3"/>
+  </default>
+
+  <worldbody>
+    <geom name="floor" type="plane" size="10 10 0.1"/>
+    <body name="body" pos="0 0 0.040">
+      <freejoint name="root"/>
+      <!-- MASS-BODY 1.40 kg; pitch inertia about the centre of mass BODY-INERTIA - MASS-BODY COM-HEIGHT^2 =
+           0.0147 - 1.40 x 0.0081 = 0.00336 kg m^2. Roll 0.0045 and yaw 0.0015 kg m^2: design choice. -->
+      <inertial pos="-0.00266988 0 0.08996039" mass="1.40" diaginertia="0.0045 0.00336 0.0015"/>
+      <!-- Design choice: the shell as two boxes, a lower one round the axle and the upper body to BODY-HEIGHT
+           (0.200 m above the floor, 0.160 m above the axle). They matter only once the robot falls. -->
+      <geom name="lower" type="box" pos="0 0 0.000" size="0.025 0.045 0.025"/>
+      <geom name="upper" type="box" pos="0 0 0.0925" size="0.028 0.052 0.0675"/>
+      <!-- IMU-MOUNT: 0.050 m above the axle on the body's axis. -->
+      <site name="imu" pos="0 0 0.050"/>
+      <body name="wheel_l" pos="0 0.070 0">
+        <!-- Static friction of the gearbox and bearings, design choice: a dry friction of 0.010 N m at each wheel
+             hinge (2.2 % of MOTOR-STALL), which also holds the wheel still below that torque. -->
+        <joint name="wheel_l" type="hinge" axis="0 1 0" frictionloss="0.010"/>
+        <!-- MASS-WHEEL 0.10 kg as a uniform disc of WHEEL-RADIUS: 8.0e-5 kg m^2 about the axle (the notes give no
+             wheel inertia; the firmware assumes a disc). The other axes: design choice. -->
+        <inertial pos="0 0 0" mass="0.10" diaginertia="4.4e-5 8.0e-5 4.4e-5"/>
+        <!-- WHEEL-RADIUS 0.040 m; width 0.024 m, design choice. -->
+        <geom name="tyre_l" type="cylinder" fromto="0 -0.012 0 0 0.012 0" size="0.040"/>
+      </body>
+      <body name="wheel_r" pos="0 -0.070 0">
+        <joint name="wheel_r" type="hinge" axis="0 1 0" frictionloss="0.010"/>
+        <inertial pos="0 0 0" mass="0.10" diaginertia="4.4e-5 8.0e-5 4.4e-5"/>
+        <geom name="tyre_r" type="cylinder" fromto="0 -0.012 0 0 0.012 0" size="0.040"/>
+      </body>
+    </body>
+  </worldbody>
+
+  <actuator>
+    <motor name="motor_l" joint="wheel_l" gear="1"/>
+    <motor name="motor_r" joint="wheel_r" gear="1"/>
+  </actuator>
+
+  <sensor>
+    <accelerometer name="accel" site="imu"/>
+    <gyro name="gyro" site="imu"/>
+  </sensor>
+</mujoco>

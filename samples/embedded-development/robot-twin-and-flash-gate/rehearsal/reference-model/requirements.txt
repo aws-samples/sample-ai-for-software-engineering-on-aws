@@ -1,0 +1,9 @@
+# Added for the generator (checked on PyPI on 2026-12-10): pandas writes meta/tasks.parquet with its index, as LeRobot
+# does; its run-time dependencies are pinned too. The hashes are PyPI's (arm64 and x86_64 wheels for pandas).
+pandas==3.1.2 \
+    --hash=sha256:ac731e4a1a9b03a8d155ea65171aa37124345ef16ec8370d751386b1f1e2dd62 \
+    --hash=sha256:fd9db4e343bdea7949c1daa8c532839ebf3ab00176b435b51cd8528af1e3d045
+python-dateutil==4.0.0 \
+    --hash=sha256:a5e246f79eb80475e691bf93862cead98decd8a498cf53ba0516fcdc0f50dc1c
+tzdata==2026.6 \
+    --hash=sha256:0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec

@@ -1,0 +1,388 @@
+{
+ "generator": "rb1-ref-421ba53501f7",
+ "seed": 74912758,
+ "firmware": {
+  "name": "baseline",
+  "edits": [],
+  "kat_crc": "0x8FCFE8E2",
+  "source_commit": "57d49e360ca4c59e47de5defdbb0841c5b532115",
+  "sha256": {
+   "build-cm3/rb1_fw.bin": "9c1341f144c2afd5ad58789e46723cdc13416bcf7613836c50c540e09f429e39",
+   "build-cm3/rb1_fw.elf": "b574b31278a1abb2b89ddd3f002d6d9681d610da49864f00caf970a981fb5acb",
+   "build-host/librb1_fil.so": "a64c5c7b8e04009814bc69ece5b410b4266ed58a6c22c1efcee1ec099524ce58"
+  },
+  "analysers": "0/0",
+  "tests": "11/11",
+  "result": "PASS"
+ },
+ "lib_sha256": "a64c5c7b8e04009814bc69ece5b410b4266ed58a6c22c1efcee1ec099524ce58",
+ "manifest_sha256": "eb295069bacda6fe62069d426e172e8ab3907c56edaf15005623811a4a35b661",
+ "bench_noise": {
+  "tilt_deg": 0.05,
+  "rate_dps": 0.3,
+  "x_m": 0.0002,
+  "wheel_m_s": 0.003
+ },
+ "drives": [
+  {
+   "test": "DT-18",
+   "target_m_s": 0.7,
+   "kind": "ramp",
+   "battery_v": 7.671940164817949,
+   "initial_tilt_deg": -0.4730590999850772,
+   "stand_deg": -34.93130079360912,
+   "gyro_bias_dps": [
+    -0.07786217036357523,
+    0.3232086979282718,
+    0.46511250167890394
+   ],
+   "imu_seed": 714019457,
+   "bench_seed": 449687187,
+   "episode_index": 0,
+   "truth": {
+    "tilt_peak_deg": 7.080641048348098,
+    "stop_travel_m": 0.5800056618981668,
+    "stable_after_stop_s": 2.17,
+    "fell": false,
+    "fall_t_s": null,
+    "release_after_s": 1.505,
+    "stop_command_s": 7.0,
+    "drive_command_s": 1.0
+   },
+   "verdict": {
+    "AC-8": true,
+    "AC-9": true
+   }
+  },
+  {
+   "test": "DT-12",
+   "target_m_s": -0.5,
+   "kind": "ramp",
+   "battery_v": 8.130455915802305,
+   "initial_tilt_deg": -0.3068890802164821,
+   "stand_deg": -31.26629960374791,
+   "gyro_bias_dps": [
+    -0.34778649138936013,
+    -0.4821012739186552,
+    -0.21685038045021843
+   ],
+   "imu_seed": 1908898193,
+   "bench_seed": 2039944497,
+   "episode_index": 1,
+   "truth": {
+    "tilt_peak_deg": 4.9438019022033926,
+    "stop_travel_m": 0.37835156579284623,
+    "stable_after_stop_s": 1.75,
+    "fell": false,
+    "fall_t_s": null,
+    "release_after_s": 1.495,
+    "stop_command_s": 7.0,
+    "drive_command_s": 1.0
+   },
+   "verdict": {
+    "AC-8": true,
+    "AC-9": true
+   }
+  },
+  {
+   "test": "DT-15",
+   "target_m_s": -0.6,
+   "kind": "step",
+   "battery_v": 8.268809602991523,
+   "initial_tilt_deg": -0.4113947128284774,
+   "stand_deg": -30.92725875821156,
+   "gyro_bias_dps": [
+    -0.4602892340559933,
+    -0.19642773100684352,
+    -0.364290437715854
+   ],
+   "imu_seed": 176807567,
+   "bench_seed": 50261735,
+   "episode_index": 2,
+   "truth": {
+    "tilt_peak_deg": 6.376228625043063,
+    "stop_travel_m": 0.4912298580875434,
+    "stable_after_stop_s": 2.005,
+    "fell": false,
+    "fall_t_s": null,
+    "release_after_s": 1.495,
+    "stop_command_s": 7.0,
+    "drive_command_s": 1.0
+   },
+   "verdict": {
+    "AC-8": true,
+    "AC-9": true
+   }
+  },
+  {
+   "test": "DT-06",
+   "target_m_s": 0.4,
+   "kind": "ramp",
+   "battery_v": 7.055515086498725,
+   "initial_tilt_deg": -0.05368951070275696,
+   "stand_deg": -32.16871318254004,
+   "gyro_bias_dps": [
+    0.127359277387738,
+    -0.33859353999275466,
+    0.003624375856509987
+   ],
+   "imu_seed": 1642482877,
+   "bench_seed": 1067615977,
+   "episode_index": 3,
+   "truth": {
+    "tilt_peak_deg": 4.716182446718031,
+    "stop_travel_m": 0.30404964663596057,
+    "stable_after_stop_s": 1.675,
+    "fell": false,
+    "fall_t_s": null,
+    "release_after_s": 1.495,
+    "stop_command_s": 7.0,
+    "drive_command_s": 1.0
+   },
+   "verdict": {
+    "AC-8": true,
+    "AC-9": true
+   }
+  },
+  {
+   "test": "DT-04",
+   "target_m_s": -0.3,
+   "kind": "ramp",
+   "battery_v": 7.479152568340955,
+   "initial_tilt_deg": -0.3880750847010982,
+   "stand_deg": -30.434450648319743,
+   "gyro_bias_dps": [
+    0.08644401687738168,
+    -0.3302651721795261,
+    -0.27429713194631233
+   ],
+   "imu_seed": 2115121922,
+   "bench_seed": 1078725080,
+   "episode_index": 4,
+   "truth": {
+    "tilt_peak_deg": 3.0640774062626344,
+    "stop_travel_m": 0.2203038336705292,
+    "stable_after_stop_s": 1.415,
+    "fell": false,
+    "fall_t_s": null,
+    "release_after_s": 1.495,
+    "stop_command_s": 7.0,
+    "drive_command_s": 1.0
+   },
+   "verdict": {
+    "AC-8": true,
+    "AC-9": true
+   }
+  },
+  {
+   "test": "DT-09",
+   "target_m_s": 0.5,
+   "kind": "step",
+   "battery_v": 6.761171708583761,
+   "initial_tilt_deg": -0.029783072525737087,
+   "stand_deg": -31.149532053765537,
+   "gyro_bias_dps": [
+    0.29628972206472726,
+    -0.006721557229825037,
+    0.21181950544646944
+   ],
+   "imu_seed": 924499559,
+   "bench_seed": 1119501086,
+   "episode_index": 5,
+   "truth": {
+    "tilt_peak_deg": 5.734159705454625,
+    "stop_travel_m": 0.4112209109439866,
+    "stable_after_stop_s": 1.985,
+    "fell": false,
+    "fall_t_s": null,
+    "release_after_s": 1.49,
+    "stop_command_s": 7.0,
+    "drive_command_s": 1.0
+   },
+   "verdict": {
+    "AC-8": true,
+    "AC-9": true
+   }
+  },
+  {
+   "test": "DT-14",
+   "target_m_s": 0.6,
+   "kind": "ramp",
+   "battery_v": 6.989661713930107,
+   "initial_tilt_deg": 0.05472840761510467,
+   "stand_deg": -33.43295240378394,
+   "gyro_bias_dps": [
+    0.31017664672341116,
+    0.27107877469264474,
+    0.2119409208399815
+   ],
+   "imu_seed": 2054081805,
+   "bench_seed": 1188379487,
+   "episode_index": 6,
+   "truth": {
+    "tilt_peak_deg": 6.016119815716409,
+    "stop_travel_m": 0.4821768085415341,
+    "stable_after_stop_s": 2.005,
+    "fell": false,
+    "fall_t_s": null,
+    "release_after_s": 1.495,
+    "stop_command_s": 7.0,
+    "drive_command_s": 1.0
+   },
+   "verdict": {
+    "AC-8": true,
+    "AC-9": true
+   }
+  },
+  {
+   "test": "DT-07",
+   "target_m_s": -0.4,
+   "kind": "step",
+   "battery_v": 6.699506995267139,
+   "initial_tilt_deg": -0.3579167185749711,
+   "stand_deg": -31.059048447631337,
+   "gyro_bias_dps": [
+    0.2752048077015188,
+    -0.10244615925226752,
+    -0.3078019747094878
+   ],
+   "imu_seed": 1544489572,
+   "bench_seed": 2087514980,
+   "episode_index": 7,
+   "truth": {
+    "tilt_peak_deg": 4.4013713926300815,
+    "stop_travel_m": 0.30503121501816843,
+    "stable_after_stop_s": 1.635,
+    "fell": false,
+    "fall_t_s": null,
+    "release_after_s": 1.495,
+    "stop_command_s": 7.0,
+    "drive_command_s": 1.0
+   },
+   "verdict": {
+    "AC-8": true,
+    "AC-9": true
+   }
+  },
+  {
+   "test": "DT-01",
+   "target_m_s": 0.3,
+   "kind": "step",
+   "battery_v": 7.476972583912781,
+   "initial_tilt_deg": -0.2501410172547045,
+   "stand_deg": -30.83009828944105,
+   "gyro_bias_dps": [
+    0.3674654856882802,
+    -0.3547084795627268,
+    0.3412442494626273
+   ],
+   "imu_seed": 1011066721,
+   "bench_seed": 2003057740,
+   "episode_index": 8,
+   "truth": {
+    "tilt_peak_deg": 3.9540929065908674,
+    "stop_travel_m": 0.23213899041688113,
+    "stable_after_stop_s": 1.47,
+    "fell": false,
+    "fall_t_s": null,
+    "release_after_s": 1.495,
+    "stop_command_s": 7.0,
+    "drive_command_s": 1.0
+   },
+   "verdict": {
+    "AC-8": true,
+    "AC-9": true
+   }
+  },
+  {
+   "test": "DT-20",
+   "target_m_s": -0.7,
+   "kind": "ramp",
+   "battery_v": 6.757565482459095,
+   "initial_tilt_deg": 0.4132132667383108,
+   "stand_deg": -33.136585564183505,
+   "gyro_bias_dps": [
+    -0.11049269350311508,
+    0.35469329015481643,
+    -0.4832677253073274
+   ],
+   "imu_seed": 809658713,
+   "bench_seed": 249049428,
+   "episode_index": 9,
+   "truth": {
+    "tilt_peak_deg": 7.137850813081598,
+    "stop_travel_m": 0.5945456099536308,
+    "stable_after_stop_s": 2.185,
+    "fell": false,
+    "fall_t_s": null,
+    "release_after_s": 1.49,
+    "stop_command_s": 7.0,
+    "drive_command_s": 1.0
+   },
+   "verdict": {
+    "AC-8": true,
+    "AC-9": true
+   }
+  },
+  {
+   "test": "DT-19",
+   "target_m_s": -0.7,
+   "kind": "step",
+   "battery_v": 8.336033352683442,
+   "initial_tilt_deg": -0.3364236972884739,
+   "stand_deg": -30.502324005250426,
+   "gyro_bias_dps": [
+    0.11957572351301438,
+    -0.16798294097603694,
+    -0.12719734368792546
+   ],
+   "imu_seed": 1350677141,
+   "bench_seed": 1337582614,
+   "episode_index": 10,
+   "truth": {
+    "tilt_peak_deg": 7.310437289210671,
+    "stop_travel_m": 0.5627183736569061,
+    "stable_after_stop_s": 2.145,
+    "fell": false,
+    "fall_t_s": null,
+    "release_after_s": 1.495,
+    "stop_command_s": 7.0,
+    "drive_command_s": 1.0
+   },
+   "verdict": {
+    "AC-8": true,
+    "AC-9": true
+   }
+  },
+  {
+   "test": "DT-17",
+   "target_m_s": 0.7,
+   "kind": "step",
+   "battery_v": 7.805435606030352,
+   "initial_tilt_deg": -0.22011316094334088,
+   "stand_deg": -34.15060866430005,
+   "gyro_bias_dps": [
+    0.4879874491118925,
+    0.16324084164189068,
+    0.09607311431294396
+   ],
+   "imu_seed": 1770053548,
+   "bench_seed": 599233195,
+   "episode_index": 11,
+   "truth": {
+    "tilt_peak_deg": 7.70551385842323,
+    "stop_travel_m": 0.5909457987998392,
+    "stable_after_stop_s": 2.195,
+    "fell": false,
+    "fall_t_s": null,
+    "release_after_s": 1.5,
+    "stop_command_s": 7.0,
+    "drive_command_s": 1.0
+   },
+   "verdict": {
+    "AC-8": true,
+    "AC-9": true
+   }
+  }
+ ]
+}

@@ -7,6 +7,11 @@ verdicts with the expected ones. Run in the build environment (reference-project
     checks/examples/run-examples.sh <scratch dir>
 
 Prints one line per run and exits 1 when a verdict differs from the expected one.
+
+The twin's checks, fidelity.sh and twin.sh, run in the twin's environment (twin/fidelity/Dockerfile) instead, on copies
+of the sample with the candidates of rehearsal/seed-checks/make-candidates.sh:
+
+    checks/examples/run-examples.sh --twin <candidates dir> <scratch dir>
 """
 
 import hashlib
@@ -365,6 +370,72 @@ def git(path, *args):
     subprocess.run(["git", "-C", str(path), *args], check=True, capture_output=True)
 
 
+# --------------------------------------------------------------------------- the twin's checks (--twin <candidates>)
+# Run in the twin's environment (twin/fidelity/Dockerfile), on copies of the sample's checks, knowledge and twin, with
+# the candidates of rehearsal/seed-checks/make-candidates.sh. Each copy is edited only where the case says; the real
+# fact entries are never changed.
+SAMPLE_PARTS = ["checks", "knowledge", "twin", "reference-project/tools"]
+
+
+def facts_edit(old, new):
+    def edit_copy(sample):
+        edit(sample / "knowledge" / "facts" / "parameters.yaml", old, new)
+    return edit_copy
+
+
+RATED_045 = facts_edit("values: {n_s: null, range_n_s: [0.35, 0.60]}", "values: {n_s: 0.45, range_n_s: [0.35, 0.60]}")
+STALL_130 = facts_edit("values: {n_m: 0.45}\n  source: '[RB1-NOTES p.3 §2.1]'\n- id: MOTOR-NOLOAD",
+                       "values: {n_m: 0.585}\n  source: '[RB1-NOTES p.3 §2.1]'\n- id: MOTOR-NOLOAD")
+
+
+def a_changed_recording(sample):
+    path = sample / "twin" / "data" / "recorded-pushes" / "rb1-recording.json"
+    path.write_text(path.read_text().replace('"balance_angle_deg": 1.7', '"balance_angle_deg": 1.9'))
+
+
+# (name, edit of the sample's copy, [(check, build, expected verdict)]); the runs of a case share one results folder,
+# in order, so twin.sh reads the fidelity.json of the fidelity.sh run before it.
+def twin_cases(candidates):
+    base, tt, cr = candidates / "baseline", candidates / "travel-term", candidates / "capped-recovery"
+    return [
+        ("as it is (PUSH-RATED not set)", None, [("fidelity", base, "FAIL"), ("twin", tt, "BLOCKED")]),
+        ("no fidelity result", RATED_045, [("twin", tt, "BLOCKED")]),
+        ("MOTOR-STALL +30 % in the twin", STALL_130, [("fidelity", base, "FAIL")]),
+        ("a recorded file changed", a_changed_recording, [("fidelity", base, "BLOCKED")]),
+        ("not the robot's firmware", None, [("fidelity", tt, "BLOCKED")]),
+        # The twin of #74 is not within the verification plan on the recorded pushes (fidelity.sh FAIL), so twin.sh is
+        # BLOCKED for every candidate until that is resolved.
+        ("PUSH-RATED 0.45 N*s, travel-term", RATED_045, [("fidelity", base, "FAIL"), ("twin", tt, "BLOCKED")]),
+        ("PUSH-RATED 0.45 N*s, capped-recovery", RATED_045, [("fidelity", base, "FAIL"), ("twin", cr, "BLOCKED")]),
+    ]
+
+
+def twin_main(scratch, candidates):
+    sample_dir = CHECKS.parent
+    candidates = pathlib.Path(candidates).resolve()
+    shutil.rmtree(scratch, ignore_errors=True)
+    bad = total = 0
+    for i, (name, fault, runs) in enumerate(twin_cases(candidates)):
+        case = scratch / f"twin{i}"
+        sample = case / "sample"
+        for part in SAMPLE_PARTS:
+            shutil.copytree(sample_dir / part, sample / part, ignore=shutil.ignore_patterns("__pycache__"))
+        if fault:
+            fault(sample)
+        results = case / "results"
+        for check, build, want in runs:
+            p = subprocess.run([str(sample / "checks" / f"{check}.sh"), "--run", str(build), "--results",
+                                str(results)], capture_output=True, text=True)
+            got = EXIT.get(p.returncode, str(p.returncode))
+            first = (p.stdout.splitlines() or [""])[0]
+            total += 1
+            bad += got != want
+            why = re.sub(r"/\S+/", "", first.split(" - ", 1)[-1])[:90]
+            print(f"{'ok ' if got == want else 'BAD'} {name:42s} {check:8s} {got:8s} (expected {want}) {why}")
+    print(f"{total - bad} of {total} verdicts as expected")
+    return 1 if bad else 0
+
+
 def main(scratch):
     scratch = pathlib.Path(scratch).resolve()
     shutil.rmtree(scratch, ignore_errors=True)
@@ -416,4 +487,7 @@ def main(scratch):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1] if len(sys.argv) > 1 else "/tmp/rb1-check-examples"))
+    args = sys.argv[1:]
+    if args[:1] == ["--twin"] and len(args) >= 2:
+        sys.exit(twin_main(pathlib.Path(args[2] if len(args) > 2 else "/tmp/rb1-twin-examples").resolve(), args[1]))
+    sys.exit(main(args[0] if args else "/tmp/rb1-check-examples"))
