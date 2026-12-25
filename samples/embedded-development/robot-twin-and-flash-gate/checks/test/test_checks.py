@@ -469,6 +469,82 @@ class Trace(Tmp):
         blocked, failed = check_trace.frozen_problems(k, record, ["requirement.md"], {})
         self.assertTrue(blocked and failed)
 
+    def test_the_freeze_covers_every_file_under_the_facts_and_tests_folders(self):
+        """After the freeze, a file added, removed or changed under knowledge/facts/ or knowledge/tests/ fails, also
+        one the record of limits.json's list alone does not name; a listed file not recorded leaves it blocked."""
+        k = self.tmp / "knowledge"
+        for name in ("requirement.md", "team-rules.md", "facts/rules.yaml", "tests/push-tests.yaml"):
+            (k / name).parent.mkdir(parents=True, exist_ok=True)
+            (k / name).write_text(f"{name}\n")
+        record = self.tmp / "frozen.json"
+
+        def freeze(names):
+            record.write_text(json.dumps({"status": "frozen", "approved": {"by": "p", "at": "t"},
+                                          "files": {n: c.sha256(k / n) for n in names}}))
+
+        def judge():
+            return check_trace.frozen_problems(k, record, ["requirement.md"], {}, ["facts/", "tests/"])
+
+        frozen = ["requirement.md", "facts/rules.yaml", "tests/push-tests.yaml"]
+        freeze(frozen)
+        self.assertEqual(judge(), ([], []))
+        for added in ("facts/site.yaml", "facts/.site.yaml", "tests/more/t.yaml", "facts/rules.yml"):
+            (k / added).parent.mkdir(parents=True, exist_ok=True)
+            (k / added).write_text("facts: []\n")
+            blocked, failed = judge()
+            self.assertEqual(len(failed), 1, (added, failed))
+            self.assertIn(f"{added} is not in checks/frozen.json", failed[0])
+            (k / added).unlink()
+        (k / "facts" / "link.yaml").symlink_to(k / "facts" / "rules.yaml")
+        self.assertEqual(len(judge()[1]), 1)
+        (k / "facts" / "link.yaml").unlink()
+        (k / "tests" / "push-tests.yaml").unlink()
+        failed = judge()[1]
+        self.assertEqual(len(failed), 1, failed)
+        self.assertIn("tests/push-tests.yaml was frozen and is no longer there", failed[0])
+        (k / "tests" / "push-tests.yaml").write_text("changed\n")
+        self.assertIn("tests/push-tests.yaml changed after it was frozen", judge()[1][0])
+        (k / "tests" / "push-tests.yaml").write_text("tests/push-tests.yaml\n")
+        freeze(["requirement.md", "facts/rules.yaml"])  # a record of the listed files only
+        self.assertIn("tests/push-tests.yaml is not in checks/frozen.json", judge()[1][0])
+        freeze(["facts/rules.yaml", "tests/push-tests.yaml"])
+        self.assertEqual(judge(), (["checks/frozen.json does not record requirement.md"], []))
+        freeze(frozen + ["team-rules.md"])
+        self.assertEqual(judge(), (["checks/frozen.json records team-rules.md, which is not a frozen file "
+                                    "(limits.json)"], []))
+        (k / "facts" / ".DS_Store").write_text("Finder\n")  # not frozen
+        self.assertEqual(judge(), (["checks/frozen.json records team-rules.md, which is not a frozen file "
+                                    "(limits.json)"], []))
+        for bad in ('{"status": "pending", "files": {}}', "[]", "not json", '{"status": "frozen", "files": []}'):
+            record.write_text(bad)  # not an approved freeze: blocked, and no file is "added after the freeze"
+            self.assertEqual(judge(), (["checks/frozen.json is not an approved freeze (status frozen, approved by "
+                                        "and at, files)"], []), bad)
+        lim = c.limits()
+        self.assertEqual(lim["frozen_folders"], ["facts/", "tests/"])
+        self.assertEqual(check_trace.frozen_names(SAMPLE / "knowledge", lim["frozen_files"], lim["frozen_folders"]),
+                         ["facts/parameters.yaml", "facts/rules.yaml", "requirement.md", "tests/drive-tests.yaml",
+                          "tests/push-tests.yaml"])
+
+    def test_a_fact_defined_twice_fails(self):
+        facts = self.tmp / "facts"
+        facts.mkdir()
+        (facts / "rules.yaml").write_text("facts:\n- id: TRAVEL-LIMIT\n  values: {m: 0.15}\n")
+        self.assertEqual(check_trace.duplicate_fact_problems(facts), [])
+        (facts / "site.yaml").write_text("facts:\n- id: TRAVEL-LIMIT\n  values: {m: 0.30}\n")
+        self.assertEqual(check_trace.duplicate_fact_problems(facts),
+                         ["fact TRAVEL-LIMIT is defined 2 times (facts/rules.yaml, facts/site.yaml); each fact has "
+                          "one entry"])
+        self.assertEqual(check_trace.duplicate_fact_problems(SAMPLE / "knowledge" / "facts"), [])
+
+    def test_the_drive_tests_refer_to_facts(self):
+        text = (SAMPLE / "knowledge" / "tests" / "drive-tests.yaml").read_text()
+        judge = lambda x: check_trace.push_test_problems(x, c.facts(), "drive-tests.yaml",  # noqa: E731
+                                                         check_trace.DRIVE_TEST_REFS)
+        self.assertEqual(judge(text), [])
+        p = judge(text.replace("max_tilt_deg: {fact: DRIVE-TILT}", "max_tilt_deg: 20"))
+        self.assertEqual(len(p), 1, p)
+        self.assertIn("tests/drive-tests.yaml pass.max_tilt_deg: must be a {fact: …} reference", p[0])
+
 
 class Fall(Tmp):
     """"Fall" means the same in the requirement, the push and drive tests, the firmware and the twin."""

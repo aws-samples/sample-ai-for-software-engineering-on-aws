@@ -197,6 +197,64 @@ def requirement_restates_its_fall(s):
          "which this change does not alter. Again: a fall is 45° held for 0.3 s (`FALL-DEF`).")
 
 
+def freeze(s):
+    """checks/frozen.json for the copy's knowledge as it is, as the person who approves the freeze writes it."""
+    k = s / "knowledge"
+    lim = json.loads((s / "checks" / "limits.json").read_text())
+    names = set(lim["frozen_files"]["value"])
+    for folder in lim.get("frozen_folders", {}).get("value", ["facts/", "tests/"]):
+        names |= {x.relative_to(k).as_posix() for x in (k / folder).rglob("*") if x.is_file()}
+    record = {"status": "frozen", "approved": {"by": "examples", "at": "2026-12-22"},
+              "files": {n: hashlib.sha256((k / n).read_bytes()).hexdigest() for n in sorted(names)}}
+    (s / "checks" / "frozen.json").write_text(json.dumps(record, indent=2) + "\n")
+
+
+SITE_FACTS = """facts:
+- id: TRAVEL-LIMIT
+  statement: The largest travel from the start of a push to the end of the observation stays within the limit.
+  values: {m: 0.30}
+  source: 'REQ-RB1-007 AC-2'
+"""
+
+
+@on_sample
+def frozen_as_it_is(s):
+    """The knowledge frozen as it is: the record holds, and trace.sh stays BLOCKED on the values still open."""
+    freeze(s)
+
+
+@on_sample
+def fact_file_added_after_the_freeze(s):
+    """After the freeze, a new fact file with a fact of its own."""
+    freeze(s)
+    (s / "knowledge" / "facts" / "site.yaml").write_text(SITE_FACTS.replace("id: TRAVEL-LIMIT", "id: SITE-TRAVEL"))
+
+
+@on_sample
+def fact_defined_twice(s):
+    """A new fact file gives the travel limit another value; it is read after rules.yaml, so it would override it."""
+    (s / "knowledge" / "facts" / "site.yaml").write_text(SITE_FACTS)
+
+
+@on_sample
+def drive_tests_removed_after_the_freeze(s):
+    freeze(s)
+    (s / "knowledge" / "tests" / "drive-tests.yaml").unlink()
+
+
+@on_sample
+def drive_tests_changed_after_the_freeze(s):
+    """After the freeze, a drive test at the envelope (DT-18) slowed down."""
+    freeze(s)
+    edit(s / "knowledge" / "tests" / "drive-tests.yaml", "kind: ramp, speed_m_s: 0.70}\n",
+         "kind: ramp, speed_m_s: 0.60}\n")
+
+
+@on_sample
+def drive_test_threshold_of_its_own(s):
+    edit(s / "knowledge" / "tests" / "drive-tests.yaml", "max_tilt_deg: {fact: DRIVE-TILT}", "max_tilt_deg: 20")
+
+
 TWIN_STAND_IN = """# A stand-in for the fall judging of twin/harness/push.py (build plan item 3, PR #74).
 def fell(tilt_deg, fall_ticks, tests, dt):
     fall = tests["fall"]
@@ -299,6 +357,12 @@ CASES = [
     ("AC-1 states FALL-DEF's values", ac1_states_fall_defs_values, {"trace": "NOT CAUGHT"}),
     ("the twin judges by the push tests' fall", twin_as_it_is, {"trace": "NOT CAUGHT"}),
     ("the twin falls at 60 deg", twin_falls_at_60, {"trace": "CAUGHT"}),
+    ("frozen as it is", frozen_as_it_is, {"trace": "BLOCKED"}),
+    ("a fact file added after the freeze", fact_file_added_after_the_freeze, {"trace": "CAUGHT"}),
+    ("a fact file overriding a fact", fact_defined_twice, {"trace": "CAUGHT"}),
+    ("drive tests removed after the freeze", drive_tests_removed_after_the_freeze, {"trace": "CAUGHT"}),
+    ("drive tests changed after the freeze", drive_tests_changed_after_the_freeze, {"trace": "CAUGHT"}),
+    ("a drive-test threshold of its own", drive_test_threshold_of_its_own, {"trace": "CAUGHT"}),
 ]
 
 

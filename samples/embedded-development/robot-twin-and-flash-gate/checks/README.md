@@ -15,7 +15,7 @@ and their limits from [`limits.json`](limits.json), and judge the project's comm
 | `static.sh` | cppcheck 2.13 and clang-tidy 18 with the settings of TR §2.4 (the check's own copy, [`lib/clang-tidy.yaml`](lib/clang-tidy.yaml)) on the controller build: no findings, and every inline suppression names one check and its reason. The balance angle comes only from the calibration record (CAL-DATA, RB1-NOTES §2.4, §5.2): in `src/`, no `#define`, constant, variable or enum member named as a balance angle or a zero of the tilt (`BALANCE_ANGLE`, `BAL_ANGLE`, `TILT_OFFSET`, `PITCH_TRIM`, …; a name with `trim` counts only next to tilt, pitch, balance or angle) unless its value is the calibration record's; no constant added to or taken from a tilt, a local copy of a tilt (`const q16_t theta = est->tilt;`) or a balance angle, where a constant is a literal, an upper-case macro, or any name `src/` defines from a literal other than 0 (a `#define`, an enum member, a `const` or a `static`, at file scope or in a function, in any case: `static const q16_t k_lean = …;`) (a term of a comparison, such as a window around the balance angle, and counters such as `tilt_ticks` are not offsets); no fixed angle in place of the calibrated one (`… ? balance_angle : NOMINAL_Q16`); every `balance_angle` member set from a calibration record's own (`fw->cal.balance_angle`); and no calibration record written in the source. The record's parser (`src/calibration.c`, bytes 20 to 23 of the record of `calibration.h`) and the known-answer test's fixed record (`src/kat.c`) are the two exceptions | — |
 | `unit.sh` | The unit tests with AddressSanitizer and UndefinedBehaviorSanitizer (TR §2.2), every object of every test binary built with them: every test runs within its time limit, none fails or is ignored, no sanitizer report, the known-answer test among them (RB1-NOTES §5.5) | mock |
 | `size.sh` | Flash (the larger of the ELF's stored bytes and the `.bin`) and RAM (every writable, copied or reserved segment, stack included) of the image `build.sh` produced for the same commit, within 90 % of 184 KiB and 64 KiB (TR §3.1, RB1-NOTES §3.5) | — |
-| `trace.sh` | The requirement, the push tests and the fact files frozen, with nothing left *to be set* (TR §4.2); every acceptance criterion cites a fact entry, and every setting and threshold of the push tests is a reference to one; every `#define` in `src/limits.h` names its fact or says "design choice" (TR §1.6); every hazard is verified by a check that exists or a gate of the scenario page; once build plan item 3 adds `twin/`, every fact ID its model (`twin/model/*.xml`) names and every fact its harness reads (`facts["…"]` in `twin/harness/*.py`) is a fact entry (the values themselves are compared with the facts by `twin/tests/test_model.py`). "Fall" means one thing: every acceptance criterion that judges a fall cites the same fall fact (`FALL-DEF`), and the `fall` and `pass.no_fall` of the push tests and of the drive tests cite it too; the firmware's fall stop in `src/limits.h` cites the fact the requirement's fall-stop criterion cites (`FALL-STOP`), with its angle and hold (`_Q16` in Q16.16 degrees, `_TICKS` in loop cycles of `LOOP-PERIOD`); every angle or hold the requirement states with a fall fact is that fact's, and one it states about a fall citing no fact fails (in a statement that cites other facts too, a number one of those facts states is that fact's, as AC-8's 15° is `DRIVE-TILT`'s and its 6 s `DRIVE-PROFILE`'s; every other angle and hold in it is compared with the fall fact, so AC-1, which cites `PUSH-RATED` and `FALL-DEF`, cannot restate a fall of its own). Once build plan item 3 adds `twin/`, the same for the twin: its harness reads the push tests' `fall` entry and has no number of its own where it judges a fall (on a line naming a fall, any number but 0, 1 and the digits of `round`; on a line naming a tilt, `tilt`, `pitch`, `theta` or `qpos`, a number something is compared with, or a name the file sets to a number alone, such as `lim = 60.0`), and what its files state with a fall fact is that fact's; without `twin/` this part is skipped, with a note in `trace.json` | — |
+| `trace.sh` | The requirement and every file under `knowledge/facts/` and `knowledge/tests/` frozen, with nothing left *to be set* (TR §4.2; see [The freeze record](#the-freeze-record)); no fact ID defined twice; every acceptance criterion cites a fact entry, and the fall, stable, push point or envelope and profile, and battery settings and every pass threshold of the push tests and the drive tests are references to one; every `#define` in `src/limits.h` names its fact or says "design choice" (TR §1.6); every hazard is verified by a check that exists or a gate of the scenario page; once build plan item 3 adds `twin/`, every fact ID its model (`twin/model/*.xml`) names and every fact its harness reads (`facts["…"]` in `twin/harness/*.py`) is a fact entry (the values themselves are compared with the facts by `twin/tests/test_model.py`). "Fall" means one thing: every acceptance criterion that judges a fall cites the same fall fact (`FALL-DEF`), and the `fall` and `pass.no_fall` of the push tests and of the drive tests cite it too; the firmware's fall stop in `src/limits.h` cites the fact the requirement's fall-stop criterion cites (`FALL-STOP`), with its angle and hold (`_Q16` in Q16.16 degrees, `_TICKS` in loop cycles of `LOOP-PERIOD`); every angle or hold the requirement states with a fall fact is that fact's, and one it states about a fall citing no fact fails (in a statement that cites other facts too, a number one of those facts states is that fact's, as AC-8's 15° is `DRIVE-TILT`'s and its 6 s `DRIVE-PROFILE`'s; every other angle and hold in it is compared with the fall fact, so AC-1, which cites `PUSH-RATED` and `FALL-DEF`, cannot restate a fall of its own). Once build plan item 3 adds `twin/`, the same for the twin: its harness reads the push tests' `fall` entry and has no number of its own where it judges a fall (on a line naming a fall, any number but 0, 1 and the digits of `round`; on a line naming a tilt, `tilt`, `pitch`, `theta` or `qpos`, a number something is compared with, or a name the file sets to a number alone, such as `lim = 60.0`), and what its files state with a fall fact is that fact's; without `twin/` this part is skipped, with a note in `trace.json` | — |
 | `sbom.sh` | The SPDX 2.3 bills of materials of the controller and the bootloader images: each describes its image by SHA-256 and SHA-1, lists every component of `reference-project/dependencies.yaml` with its version and licence, and explains each `LicenseRef-` with the list's text; every input each image's link map shows in the image belongs to a listed component (for the bootloader, to exactly one) | — |
 | `fidelity.sh` | The twin's error on the frozen recorded pushes (`twin/data/recorded-pushes/`): each push estimated from the start of its trace without the twin, replayed in the twin with the firmware the robot ran, and compared in peak tilt, time to recover and the verdict on AC-1 to AC-5 against the thresholds of the verification plan ([`twin/verification-plan.md`](../twin/verification-plan.md) §4, §5); BLOCKED when the dataset's manifest is not the frozen one, the firmware is not the robot's or a push cannot be estimated | simulation |
 | `twin.sh` | The frozen push tests in the twin with the candidate's host build in the loop: every seed of every test point meets AC-1 to AC-5 at its fraction of PUSH-RATED; BLOCKED until `fidelity.sh` passed on the same twin version, while PUSH-RATED is not set, or when the library is not the build its record names | simulation |
@@ -100,17 +100,39 @@ this scenario on top:
 
 ## The freeze record
 
-`checks/frozen.json` is written by the person who approves the frozen requirement and tests (build plan item 1, after
-item 3's sweep), in the change that freezes them:
+`checks/frozen.json` records a person's approval of the frozen requirement, facts and tests, and the SHA-256 of each
+file it freezes. Who writes it, and in which change:
+
+- in this repository, the person who approves the freeze (build plan item 1, after item 3's sweep), in the pull
+  request that freezes them; that pull request changes nothing else under `knowledge/facts/` or `knowledge/tests/`;
+- in a rehearsal, the robot app, when the person operating it approves the freeze gate on the board, with the
+  SHA-256 values the board showed. No agent writes it.
 
 ```json
 {"status": "frozen", "approved": {"by": "<name>", "at": "<date>"},
- "files": {"requirement.md": "<sha256>", "tests/push-tests.yaml": "<sha256>",
-           "facts/parameters.yaml": "<sha256>", "facts/rules.yaml": "<sha256>"}}
+ "files": {"requirement.md": "<sha256>", "facts/parameters.yaml": "<sha256>", "facts/rules.yaml": "<sha256>",
+           "tests/push-tests.yaml": "<sha256>", "tests/drive-tests.yaml": "<sha256>"}}
 ```
 
-The SHA-256 values are those of the files under `knowledge/` (`sha256sum`). `trace.sh` also refuses a freeze while a
-fact entry still has a value *to be set*.
+The names are relative to `knowledge/`, the SHA-256 values those of `sha256sum`. `files` records each file
+`limits.json` lists in `frozen_files` and every file under its `frozen_folders` (`facts/` and `tests/`, at any depth,
+hidden files and symbolic links too, but `.DS_Store`); `check_trace.frozen_names` gives that list, and whoever
+writes the record writes it from that list. The format is the one of the first
+freeze rule; a record of `frozen_files` alone is still read, and fails once a folder holds a file it does not name.
+`trace.sh` judges it on every run:
+
+| State | Verdict |
+| --- | --- |
+| No record, a record that is not an approved freeze (then no file is compared), a listed file outside `facts/` and `tests/` it does not record (`requirement.md`), a name it records that is not a frozen file, or a fact value or text still *to be set* or *to be confirmed* | BLOCKED |
+| After the freeze, a file under `facts/` or `tests/` that the record does not name (added), one it names that is not there (removed), or any frozen file with another SHA-256 (changed) | FAIL |
+| A fact ID defined twice, in one fact file or in two, frozen or not | FAIL |
+
+So a change to a frozen file after the freeze is detected, not prevented: `trace.sh` against `checks/frozen.json` is
+what finds it, whoever made it (HL-8). `trace.sh` cannot see a rewritten record: in this repository a change to
+`checks/frozen.json` is a change to `checks/` that its pull request shows; in a rehearsal the robot app is to compare
+the record with the SHA-256 of the one it wrote, at every step after the freeze. The app's bypass hook also refuses
+an agent's write to `checks/` and `knowledge/`, but the agents' shell runs as the same user on the same machine, so
+the hook is a convention and the checks are the control.
 
 ## Examples and tests
 
@@ -125,26 +147,33 @@ checks/examples/run-examples.sh --twin <candidates> <scratch>   # in the twin's 
 `build.sh` a `-Wno-error`, a `double`, a variable-length array, a float literal in a header and a library compiled
 without the team's flags; for `static.sh` a suppression without its check and reason, a balance angle as a "design
 choice" in `src/limits.h` (which `build.sh` and `trace.sh` let through), an offset on the tilt and the same with a
-lower-case `static const`, and, passing, the calibration's balance angle read through a local; for `unit.sh` a loosened guard and tests linked to the firmware
-without sanitizers; for `size.sh` an image and a RAM buffer over the limit; for `trace.sh` a limit without its fact,
-the fall stop moved to the requirement's 45°, the requirement's fall at 60° with `FALL-DEF`, AC-1 stating a fall at
-60°, the push tests and the drive tests judging a fall by `FALL-STOP` and the twin judging a fall at 60° of its own,
-and, passing, the fall stop under one block comment, the requirement stating its fall twice, AC-1 stating `FALL-DEF`'s
-values and the twin as it is (a stand-in for its fall judging until build plan item 3's
-`twin/` is in the checkout); for `sbom.sh` a library linked without being listed, and the bootloader's SBOM from
-excerpts of build plan item 4's real link map and compile database
-([`examples/fixtures/bootloader/`](examples/fixtures/bootloader/README.md)), complete and with TinyCrypt left out of
-the list. The requirement, push-test and twin cases seed their fault into a copy of `checks/`, `knowledge/` and
-`twin/`. The cases of `trace.sh`'s rules expect CAUGHT (a FAIL with a reason the project as it is does not get) or NOT
-CAUGHT (no such reason), so an open finding of the project as it is does not decide them.
-It prints the verdicts it got against those it expected.
+lower-case `static const`, and, passing, the calibration's balance angle read through a local; for `unit.sh` a loosened
+guard and tests linked to the firmware without sanitizers; for `size.sh` an image and a RAM buffer over the limit; for
+`trace.sh` a limit without its fact, the fall stop moved to the requirement's 45°, the requirement's fall at 60° with
+`FALL-DEF`, AC-1 stating a fall at 60°, the push tests and the drive tests judging a fall by `FALL-STOP` and the twin
+judging a fall at 60° of its own, after a freeze a fact file added and the drive tests removed or changed, a fact file
+that gives the travel limit another value (defined twice), and a drive-test threshold of its own, and, passing (BLOCKED
+only on the values still open), the knowledge frozen as it is, the fall stop under one block comment, the requirement
+stating its fall twice, AC-1 stating `FALL-DEF`'s values and the twin as it is (a stand-in for its fall judging until
+build plan item 3's `twin/` is in the checkout); for `sbom.sh` a library linked without being listed, and the
+bootloader's SBOM from excerpts of build plan item 4's real link map and compile database
+([`examples/fixtures/bootloader/`](examples/fixtures/bootloader/README.md)), complete and with TinyCrypt left out of the
+list. The requirement, push-test and twin cases seed their fault into a copy of `checks/`, `knowledge/` and `twin/`. The
+cases of `trace.sh`'s rules expect CAUGHT (a FAIL with a reason the project as it is does not get) or NOT CAUGHT (no
+such reason), so an open finding of the project as it is does not decide them. It prints the verdicts it got against
+those it expected. With `--twin`, on copies of the sample's checks, knowledge and twin and with the candidates of
+`rehearsal/seed-checks/make-candidates.sh`: `fidelity.sh` on the frozen recordings, with MOTOR-STALL 30 % higher in the
+copy's fact entries (the twin is changed, the recordings are not), with a recorded file changed and with a firmware the
+robot did not run; `twin.sh` without a fidelity result, while PUSH-RATED is not set, and with a copy of the fact entries
+that sets it to 0.45 N·s, for `travel-term` and `capped-recovery` (BLOCKED while `fidelity.sh` fails).
 
 ## What the checks cannot see
 
 Whether a test fails before its fix, whether a changed function of the guard or the controller has its own unit test
-(TR §4.4), and whether a change is the right one; and, until build plan items 3 and 4, anything about the twin and the
-bench beyond what `trace.sh` reads of the twin's fall judging. The balance-angle and fall rules read the source and the
-knowledge as text, and see only the forms named in the table above. They do not see, among others:
+(TR §4.4), and whether a change is the right one; and, until build plan item 4, anything about the bench. The twin's
+checks see the twin's error only on synthetic recordings (`twin/verification-plan.md` §2, §6). The balance-angle and
+fall rules read the source and the knowledge as text, and see only the forms named in the table above. They do not
+see, among others:
 
 - a balance angle from a function (`est->tilt - ref_angle()`), from a variable (a global that is not `const` or
   `static`, a `static` that the source writes again), from a constant defined by an expression or a function-like
