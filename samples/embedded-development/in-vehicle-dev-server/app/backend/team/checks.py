@@ -42,6 +42,11 @@ BENCH_TOOLS = ("doctor", "build", "start")  # the app runs doctor; build and sta
 ARCHES = ("arm64", "amd64")  # a check runner's image and platform per host architecture, as Docker names them
 MACHINE_ARCH = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "amd64", "amd64": "amd64"}  # from platform.machine()
 SYSROOT_AT = "/opt/cc1-sysroot"  # where the build container finds the CC-1 sysroot (the toolchain file's CMAKE_SYSROOT)
+# What a check's or the evidence page's container reads of the scenario folder, read-only, as mcp/build mounts it
+# (#92): the checks read only their own folder and the knowledge/ beside it (checks/lib/common.py). Never the whole
+# scenario folder: rehearsal/ holds the answer keys, and a check runs the project's code, which could read them and
+# return them in its log or results.
+CHECK_KNOWLEDGE = "knowledge"
 
 
 def _words(x: Any) -> bool:
@@ -175,6 +180,16 @@ def adopt_runner(old: Any, current: Any) -> Any:
         if {**old, "docker": words} == {k: v for k, v in current.items() if k != "sysroot"}:
             return current
     return old
+
+
+def check_dirs(script: str) -> list[tuple[str, bool]]:
+    """The read-only mounts of the scenario folder for the check (or evidence page) whose script is *script*: the
+    script's folder as it resolves (checks/: the scripts, lib/ and limits.json; common.py finds itself the same way)
+    and the knowledge/ beside it when that is a folder and not a link (as mcp/build's ``real_dir``)."""
+    folder = Path(script).resolve().parent
+    knowledge = folder.parent / CHECK_KNOWLEDGE
+    return [(str(folder), False)] + ([(str(knowledge), False)] if knowledge.is_dir() and not knowledge.is_symlink()
+                                     else [])
 
 
 def docker_command(runner: dict[str, Any], mounts: list[tuple[str, bool]], cmd: list[str],
@@ -386,7 +401,6 @@ async def run_checks(run_wt: Path, team: dict[str, Any], *, head: str, results: 
         if isinstance(argv, str):
             res = {"verdict": "USAGE", "reasons": [argv], "tier": None, "summary": "检查配置错误"}
         else:
-            sample = Path(check["command"][0]).resolve().parents[1]  # the scenario folder: the checks and the knowledge
             # a release check reads again every input the other checks recorded (the baseline too): it sees them all.
             # Each is mounted (and given) as it resolves now, so a symbolic link swapped after 设置 checked it
             # changes nothing; the baseline is checked again on that path right here, by the rules 设置 saves it by.
@@ -397,12 +411,18 @@ async def run_checks(run_wt: Path, team: dict[str, Any], *, head: str, results: 
                      if (k in check["args"] or check["when"] == "release") and v is not None
                      and not Path(v).resolve().is_relative_to(root.resolve()) and k != "project"}
             why = settings_mod.baseline_refused(str(extra["baseline"]), data_dir) if "baseline" in extra else ""
-            if why:
+            # only the baseline may lie outside runs/<run>: the app puts the triage and the run directory in it, and a
+            # link there that leads out (code an earlier check ran can write runs/<run>) could lead into rehearsal/
+            stray = [f"没跑：--{k} 指向 run 文件夹之外的 {p}" for k, p in extra.items() if k != "baseline"]
+            if stray:
+                res = {"verdict": "BLOCKED", "reasons": stray, "tier": None, "summary": "输入不在 run 文件夹里"}
+            elif why:
                 res = {"verdict": "BLOCKED", "reasons": [f"没跑：{why}。基线目录现在指向 {extra['baseline']}"],
                        "tier": None, "summary": "基线目录不能挂进容器"}
             else:
                 argv = check_argv(check, results, {**values, **extra})
-                mounts = [(str(sample), False), (str(root), True)] + [(str(p), False) for p in extra.values()]
+                mounts = [*check_dirs(check["command"][0]), (str(root), True),
+                          *[(str(p), False) for p in extra.values()]]
                 container = f"vstatd-check-{uuid.uuid4().hex[:12]}"
                 cmd = docker_command(runner, mounts, argv, name=container)
                 (results / f"{name}.cmd").write_text(shlex.join(cmd) + "\n", encoding="utf-8")
@@ -541,9 +561,8 @@ async def tests_first(run_wt: Path, team: dict[str, Any], *, base: str, head: st
 async def evidence_page(cmd: list[str], team: dict[str, Any], results: Path, triage: Path) -> Path | None:
     """checks/evidence-page.sh in the build container: ``<results>/evidence.md`` once written (exit 0), else None."""
     results = Path(results)
-    sample = Path(cmd[0]).resolve().parents[1]
     container = f"vstatd-evidence-{uuid.uuid4().hex[:12]}"
-    argv = docker_command(team["check_runner"], [(str(sample), False), (str(results.parents[1]), True)],
+    argv = docker_command(team["check_runner"], [*check_dirs(cmd[0]), (str(results.parents[1]), True)],
                           [*cmd, "--results", str(results), "--triage", str(triage)], name=container)
     rc, _ = await _exec(argv, results / "evidence-page.run.log", DEFAULT_TIMEOUT_S, container, team["check_runner"])
     page = results / "evidence.md"
