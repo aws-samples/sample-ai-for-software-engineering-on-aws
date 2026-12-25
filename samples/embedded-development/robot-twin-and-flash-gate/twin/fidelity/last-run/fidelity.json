@@ -10,16 +10,16 @@
       "sha256": "5106c584973bad36604c6711f319454129a444af1370cda7f0bc6db4bcab2b1b"
     },
     "library": {
-      "path": "/cand/baseline/build-host/librb1_fil.so",
+      "path": "/run-out/candidates/baseline/build-host/librb1_fil.so",
       "sha256": "a64c5c7b8e04009814bc69ece5b410b4266ed58a6c22c1efcee1ec099524ce58"
     },
     "build_record": {
-      "path": "/cand/baseline/candidate.json",
+      "path": "/run-out/candidates/baseline/candidate.json",
       "sha256": "76cea6353b1b1e896c944d5807bbee7669a78d68a80a5fd5983189e60342c759"
     }
   },
   "details": {
-    "twin_version": "rb1-twin-08f8c3fb4031",
+    "twin_version": "rb1-twin-14bae3fe2eb7",
     "method": "push-from-trace v1",
     "dataset_manifest_sha256": "5106c584973bad36604c6711f319454129a444af1370cda7f0bc6db4bcab2b1b",
     "firmware": {
@@ -652,7 +652,7 @@
     "episode 7: T1 peak tilt: twin 6.61 deg, recorded 6.00 deg (+10.3%, allowed 10%)"
   ],
   "tools": {},
-  "started": "2026-12-21T07:52:01Z",
-  "ended": "2026-12-21T07:52:08Z",
-  "summary": "twin rb1-twin-08f8c3fb4031: 11 of 12 pushes within [VP \u00a75]; largest peak tilt error 10.3%, time to recover 0.122 s, J_err 0.0573 N*s"
+  "started": "2026-12-25T03:55:21Z",
+  "ended": "2026-12-25T03:55:26Z",
+  "summary": "twin rb1-twin-14bae3fe2eb7: 11 of 12 pushes within [VP \u00a75]; largest peak tilt error 10.3%, time to recover 0.122 s, J_err 0.0573 N*s"
 }

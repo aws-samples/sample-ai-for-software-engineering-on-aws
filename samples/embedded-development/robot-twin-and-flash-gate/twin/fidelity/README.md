@@ -43,7 +43,10 @@ PyPI's SHA-256 of each wheel.
 `sha256:4264e00d4e1eb5814110f0b407f7bb770a021d66f0639a2978c0b65b30526728`), on commit `527a26a`, the freeze of the
 final validation set (verification plan §7, deviation 7 of §8). Twin `rb1-twin-08f8c3fb4031`; dataset manifest
 `5106c584…cab2b1b`; release firmware `baseline` of `57d49e3`, its host library built for arm64 (`a64c5c7b8e04…`).
-`last-run/fidelity.json` is the check's whole result.
+
+Reproduced on 2026-12-25 under twin **`rb1-twin-14bae3fe2eb7`**, the version of #74 as merged into `main`, with the
+same image, dataset and firmware (verification plan §8, deviation 8): every number below came out the same.
+`last-run/fidelity.json` is that run's whole result.
 
 **`checks/fidelity.sh`: FAIL.** 11 of 12 pushes meet §5. Episode 7, a push from the front of 0.465 N·s, misses T1:
 the twin's peak tilt is 6.61°, the recording's 6.00° (+10.3 %, 10 % allowed). T2: the largest error is 0.122 s
