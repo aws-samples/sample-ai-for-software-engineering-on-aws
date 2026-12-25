@@ -38,7 +38,7 @@
   "front",
   "back"
  ],
- "twin_version": "rb1-twin-08f8c3fb4031",
+ "twin_version": "rb1-twin-14bae3fe2eb7",
  "mujoco": "4.1.0",
  "candidates": {
   "baseline": {

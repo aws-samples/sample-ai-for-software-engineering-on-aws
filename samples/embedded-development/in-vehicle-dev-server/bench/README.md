@@ -97,6 +97,8 @@ format of [checks/README.md](../checks/README.md#run-and-baseline-directories), 
 - **One action at a time.** A second action is refused while one is running.
 - **Unknown after an interruption.** If `cc1.sh` fails or is killed during an action, the target is `unknown`. Only
   reads and a reconcile at the console are accepted until a person has checked it. Nothing is retried.
+- **Reconcile from unknown only.** It records `known` when QEMU runs and the target answers, `off` when QEMU does not
+  run, and refuses anything else. It writes under the state lock, and nothing if the target changed during its probe.
 - **The supply is the console's.** Only the console, or a scripted scenario (`console.py scenario <file>`), sets the
   voltage and KL15. The replayed `Vehicle.LowVoltageSystemState` does not change it (CC1-PN §8.2).
 - **Action record.** Every supply change, gate check, request, decision, action, target state change, reconcile and

@@ -465,14 +465,14 @@ export function TeamPick({ pick }: { pick: RoutePick | null }) {
       </div>
       {absent.some((r) => r.optional) && (
         <p className="kt-warn" data-testid="kt-pick-unhired">
-          <span title="可选岗位：交给团队时 Crew「代理」里没有这位成员，就不进这次的团队，它负责的部分保持模板原样">
-            {absent.filter((r) => r.optional).map((r) => r.title).join('、')}还没入职，这次不参与（在 Crew「代理」里加上 {absent.filter((r) => r.optional).map((r) => r.member).join('、')}，再交给团队就会带上它）
+          <span title="可选岗位：交给团队时 app 里没有这个 agent，就不进这次的团队，它负责的部分保持模板原样">
+            {absent.filter((r) => r.optional).map((r) => r.title).join('、')}还没入职，这次不参与（app 里加上 agent {absent.filter((r) => r.optional).map((r) => r.member).join('、')}，再交给团队就会带上它）
           </span>
         </p>
       )}
       {absent.some((r) => !r.optional) && (
         <p className="kt-warn">
-          <span title="没加的话，轮到它时会停下等，加上就自动开工">{absent.filter((r) => !r.optional).map((r) => r.title).join('、')}还没加入团队（在 Crew「代理」里加上 {absent.filter((r) => !r.optional).map((r) => r.member).join('、')}；没加的话轮到它时会停下等）</span>
+          <span title="没加的话，轮到它时会停下等，加上就自动开工">{absent.filter((r) => !r.optional).map((r) => r.title).join('、')}还没加入团队（app 里加上 agent {absent.filter((r) => !r.optional).map((r) => r.member).join('、')}；没加的话轮到它时会停下等）</span>
         </p>
       )}
       {pick.standards && pick.standards.length > 0 && (
@@ -960,7 +960,7 @@ const EXPERT_STATE = {
   used: { label: '已调用', hint: '编排器已经派它干过活' },
   team: { label: '待命', hint: '这支团队有它的任务，还没轮到' },
   none: { label: '不参与', hint: '这支团队没有它的任务，这次不会被激活' },
-  absent: { label: '未入职', hint: '这支团队要它，但 Crew 的「代理」里还没有这位成员：在代理页从模板加上（没加时用同名模板顶上）' },
+  absent: { label: '未入职', hint: '这支团队要它，但 app 里还没有这个 agent：重跑 setup.sh 注册（没注册时这个岗位等着）' },
 } as const
 
 /** All 14 experts AWS AI-DLC defines, in four states: at work, called, on the team but not its turn yet, or not on
@@ -971,7 +971,7 @@ export function ExpertStrip({ run }: { run: RunDetail }) {
   const custom = experts.filter((a) => a.custom).length
   const members = run.crew_members ? new Set(run.crew_members) : null
   const of = (key: string) => run.roles.filter((l) => l.status !== 'skipped' && l.aidlc_agent.split(',').map((x) => x.trim()).includes(key))
-  // a member added to the team's 「代理」 page that no role here calls on: shown too, as on the team with nothing to do
+  // an agent the app registered that no role here calls on: shown too, as on the team with nothing to do
   // (a company's own copy of an official expert, like luming-architect-agent, is that expert: not an extra)
   const extra = (run.crew_members ?? []).filter((m) => !experts.some((a) => a.key === m) && !officialOf(m) && !run.roles.some((l) => l.member === m))
   return (
@@ -982,7 +982,7 @@ export function ExpertStrip({ run }: { run: RunDetail }) {
       <ul className="kt-experts-list">
         {experts.map((a) => {
           const lanes = of(a.key)
-          // a role whose Crew member is not on the 「代理」 page (not added yet): its session boots the template instead
+          // a role whose agent the app has not registered (not added yet): it waits until it is
           const absent = members !== null && lanes.some((l) => l.member && !members.has(l.member))
           const state = busy.has(a.key) ? 'busy' : used.has(a.key) ? 'used' : team.has(a.key) ? (absent ? 'absent' : 'team') : 'none'
           const n = lanes.length
@@ -998,7 +998,7 @@ export function ExpertStrip({ run }: { run: RunDetail }) {
           )
         })}
         {extra.map((m) => (
-          <li key={m} className="kt-expert is-none is-custom is-joined" data-state="joined" title={`${m}：已加入团队（Crew「代理」里有），这次的需求没有它的任务`}>
+          <li key={m} className="kt-expert is-none is-custom is-joined" data-state="joined" title={`${m}：已加入团队（app 里有这个 agent），这次的需求没有它的任务`}>
             <b>{m.replace(/-agent$/, '')}</b>
             <small>已入职</small>
           </li>

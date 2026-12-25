@@ -3,16 +3,16 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 """Drive check in the twin: does a candidate firmware stay up, and stop, when the main computer drives it?
 
-PROPOSED ACCEPTANCE CRITERIA, NOT IN THE REQUIREMENT. REQ-RB1-007 and its push tests run at a drive target of zero;
-nothing in the requirement says that driving must not get worse. The numbers judged here are a proposal (AC-8 and
-AC-9 of REQ-RB1-007, to be added before the freeze [TR §4.2]) and need the approval of the requirement's approver;
-until then they are this script's design choices, set from the release (baseline) firmware in the same twin:
+THE ACCEPTANCE CRITERIA AC-8 AND AC-9 OF REQ-RB1-007, NOT FROZEN YET. The requirement has them, with the drive
+tests (knowledge/tests/drive-tests.yaml: these cases and seeds) and the facts DRIVE-TILT, STOP-TRAVEL and STOP-STABLE;
+the numbers judged here are copied from them by hand, and were set from the release (baseline) firmware in the same
+twin:
 
   AC-8 (driving): from standstill, driven at 0.3 to 0.7 m/s forwards and backwards, as a step of the drive target
        and as a ramp of 2 m/s^2, held DRIVE_S (6 s): no fall (FALL-DEF) and the tilt within MAX_TILT_DEG (15 deg)
        of the balance angle over the whole run after the release (the release's transient, the drive and the
        stop). The release leans at most about 8 deg.
-  AC-9 (stopping): after the stop command, the axle travels at most MAX_STOP_TRAVEL_M (0.65 m) from where it was
+  AC-9 (stopping): after the stop command, the axle travels at most MAX_STOP_TRAVEL_M (0.70 m) from where it was
        at the command, and is stable (STABLE-DEF: tilt within 3 deg, wheel speed below 0.05 m/s, held 0.5 s) with
        the hold starting within MAX_STABLE_S (3.0 s) of the command. The release stops from 0.7 m/s in about 0.6 m
        and 2.3 s.
@@ -27,8 +27,8 @@ AFTER_S more. Judged on the twin's physical state (true tilt, axle position, whe
 firmware's estimates. The robot, the motors and the floor are simulated (MuJoCo, the twin of build plan item 3).
 
 Steps and ramps to 0.8 m/s (GUARD-SPEED) are printed too, without a verdict: there the release itself can fall, while
-driving or when it stops from that speed, a hazard of the release at the speed guard that is handled separately from
-these candidates. A fall is counted as while driving or after the stop by when it began (FALL-DEF's tilt beyond
+driving or when it stops from that speed, a hazard of the release at the speed guard (HL-12) that is handled outside
+the firmware: the main computer drives within the drive envelope, 0.70 m/s (DRIVE-ENVELOPE). A fall is counted as while driving or after the stop by when it began (FALL-DEF's tilt beyond
 45 deg, held 0.3 s).
 
 For each candidate built by make-candidates.sh ($OUT/<name>/build-host/librb1_fil.so, checked against
@@ -50,9 +50,9 @@ INFO_SPEED = 0.8                     # GUARD-SPEED: printed, not judged
 T_DRIVE = 1.0                        # s after the release: the drive command
 DRIVE_S = 6.0                        # s at the drive target
 AFTER_S = 5.0                        # s after the stop command
-MAX_TILT_DEG = 15.0                  # proposed AC-8
-MAX_STOP_TRAVEL_M = 0.65             # proposed AC-9
-MAX_STABLE_S = 3.0                   # proposed AC-9
+MAX_TILT_DEG = 15.0                  # AC-8, DRIVE-TILT
+MAX_STOP_TRAVEL_M = 0.70             # AC-9, STOP-TRAVEL
+MAX_STABLE_S = 3.0                   # AC-9, STOP-STABLE
 KEEPALIVE = 20                       # cycles between repeated frames (100 ms; LINK-TIMEOUT is 500 ms)
 DRIVE, MOTION, STOP = 0x10, 0x11, 0x12
 _twin = None
@@ -224,7 +224,7 @@ def main(argv=None):
     judged, info = cases()
     print(f"Twin {push.twin_version()}; no push; seeds {', '.join(map(str, seeds))}; drive at {T_DRIVE} s after the "
           f"release for {DRIVE_S} s, then the stop command, {AFTER_S} s more")
-    print(f"PROPOSED criteria (AC-8/AC-9, not in REQ-RB1-007 yet): no fall, tilt within {MAX_TILT_DEG} deg of the "
+    print(f"Criteria AC-8/AC-9 of REQ-RB1-007 (not frozen yet): no fall, tilt within {MAX_TILT_DEG} deg of the "
           f"balance angle, after the stop at most {MAX_STOP_TRAVEL_M} m of travel and stable within {MAX_STABLE_S} s")
     results = {}
     for name in a.names:

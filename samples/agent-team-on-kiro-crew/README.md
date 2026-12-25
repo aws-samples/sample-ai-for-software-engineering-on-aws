@@ -1,29 +1,49 @@
 # AI-DLC agent team on Kiro Crew
 
-AI coding assistants make one engineer faster at writing code. This sample makes the organization deliver several
-times as much, end to end: a team of AI-DLC expert agents takes each requirement to a tested, reviewed release, while
-people make the decisions.
+## Scenario
 
-- **3.1 times the deliveries** with the same 60 people in 12 weeks.
-- **A large requirement in 6.8 days instead of 29.8**; new features reach users 8.8 days earlier on average.
-- **44 % fewer defects after release.**
+A developer has a requirement and wants it back tested, reviewed and deployed, without writing every step. The
+developer hands one sentence to a team of AI-DLC expert agents on their own Mac; the team takes it through the
+[AI-DLC](https://github.com/awslabs/aidlc-workflows) phases, and the developer decides at the gates and signs off
+the release.
 
-These are simulated figures from the sample's CTO view
-([how they are computed](#so-what-several-times-the-delivery-end-to-end)). In real runs, 8 agents took a promotion
-feature from a one-sentence requirement to a deployment on the Mac in 13 to 20 minutes and passed all 40 checks
-before a person approved the release.
+What you see: a live board where each agent is a box, the roles working in parallel on their own branches, the
+company's checks on a test wall turning from failing to passing, two gates where the person approves, and the
+site the team built at the end.
 
-**How:** a Kiro Crew app runs the [AI-DLC](https://github.com/awslabs/aidlc-workflows) phases with a person deciding
-at the gates. Each role is one of the 14 AI-DLC expert agents and the roles work in parallel; the company's
-standards sit in a knowledge base and in checks the agents cannot change. [More](#how-ai-dlc-a-knowledge-base-and-a-team-of-agents)
+This is Level 2 of the [three levels](../../README.md#three-levels): one person directs one agent team. To run such
+a team on machines in your own AWS account under an administrator's control, see
+[Trusted agent team on Kiro Crew](../trusted-agent-team-on-kiro-crew/). How an organization runs many teams as
+production lines is Level 3, the [Software Factory on Kiro Crew](../software-factory-on-kiro-crew/) sample.
 
-![The CTO view on the simulated organization: four cards for more, faster, cheaper and steadier, and deliveries per week before and after](docs/images/cto-view.jpg)
+## Why it helps
 
-*The CTO view (模拟企业 · 含实测: the simulated organization, with the measured runs added).*
+Measured on single deliveries (October 2026, from the run records the app keeps, `run.json` and `events.jsonl`;
+[details](#so-what-one-person-one-team-one-delivery)):
+
+- **Faster delivery: 13 and 20 minutes from requirement to deployment** for a promotion feature with 8 agents, of
+  which 6 and 11 minutes were the person deciding at 2 gates.
+- **The quality bar holds: 40 of 40 checks passed** before the person approved the release, 28 of them issued by
+  the company and unchangeable by the agents; failures went back to their owners on their own.
+- **Visible cost: 34 to 51 credits per delivery**, per agent. A new internal web page with 13 agents took 67
+  minutes and passed 26 of 26 checks.
+
+**How:** a Kiro Crew app runs the AI-DLC phases with a person deciding at the gates. Each role is one of the 14 AI-DLC
+expert agents, shipped with the app, and the roles work in parallel; the company's standards sit in a knowledge base
+and in checks the agents cannot change. [More](#how-ai-dlc-a-knowledge-base-and-a-team-of-agents)
+
+## AWS services
+
+| Service | What it is used for | Required or optional |
+| --- | --- | --- |
+| [Kiro Crew](https://kiro.dev/docs/crew/) | Runs the app, the agent team's sessions and the knowledge base the agents look up | Required |
+| [Kiro enterprise management](https://kiro.dev/blog/enterprise-management/) | Sets the models, MCP servers, tools and spend allowed for the team | Optional |
+
+The sample creates no AWS resources: the team deploys what it builds on your Mac. Agent sessions use Kiro credits.
 
 ## Quick start
 
-**You need** a Mac, [Kiro Crew](https://kiro.dev/docs/crew/) 0.8 or newer (open, signed in, with credits) and
+**You need** a Mac, [Kiro Crew](https://kiro.dev/docs/crew/) 0.16 or newer (open, signed in, with credits) and
 Node.js 22 or newer.
 
 **1. Install** (about 10 minutes):
@@ -56,51 +76,22 @@ early development, and its board is in Simplified Chinese.
 
 Read on:
 
-- [So what: several times the delivery, end to end](#so-what-several-times-the-delivery-end-to-end)
+- [So what: one person, one team, one delivery](#so-what-one-person-one-team-one-delivery)
 - [How: AI-DLC, a knowledge base and a team of agents](#how-ai-dlc-a-knowledge-base-and-a-team-of-agents)
 - [Why Kiro Crew](#why-kiro-crew)
+- [A Crew Bot for one person's team](#a-crew-bot-for-one-persons-team)
 - Reference: [Install and run in detail](#install-and-run-in-detail) · [Guardrails](#guardrails) · [Use it with your own team](#use-it-with-your-own-team) · [The example](#the-example) · [Layout](#layout) · [Develop and test](#develop-and-test) · [Known limitations](#known-limitations)
 
-## So what: several times the delivery, end to end
+## So what: one person, one team, one delivery
 
-How fast an organization delivers is not decided by how fast its engineers write code. It is decided elsewhere: by
-how long a requirement waits to be clarified, how many decisions wait for someone, how much work comes back from
+Most of the time a requirement takes to reach users passes between the coding: how long the requirement waits to be
+clarified, how many decisions wait for someone, how much work comes back from
 testing, review and release approval, and how much of the company's own rules has to be checked by hand. This sample
-moves the work between those points to a team of agents and keeps people on the decisions, so that the same people
-deliver several times as much, and sooner, without more defects reaching users.
-
-### What it adds up to for an organization (simulated)
-
-The app's CTO view ships with a simulated development organization: 60 people in 5 business lines, with 12 weeks
-of deliveries before the agent team and 12 weeks after. A new installation opens on these figures. They are
-simulated, to show what the sample measures and the effect it is built to make visible; they are not results.
-
-| Outcome | 12 weeks before | 12 weeks after | Change |
-| --- | --- | --- | --- |
-| **Efficiency**: deliveries, same 60 people | 445 | 1,359 | 3.1 times, from 37 to 113 a week |
-| **Efficiency**: cycle time from issue to release, large / medium / small | 29.8 / 9.9 / 2.0 days | 6.8 / 2.5 / 0.8 days | large requirements about 4 times faster |
-| **Revenue**: new applications and features released | | 489, each 8.8 days earlier on average | value = 489 × 8.8 days × gross margin per day; at CNY 1,000 a day each, about CNY 4.3 million in the 12 weeks |
-| **Cost**: per person-day of work delivered | CNY 2,000 | CNY 452 | 77 % lower, about CNY 6.9 million less development spend in the 12 weeks |
-| **Quality**: defects reported after release, per 100 new applications and features | 10.9 | 6.1 | 44 % fewer; the measured runs also show what was caught before release, and the risks people noted when they sent work back |
-
-How the CTO view computes them (the values are in `app/cto/history.json`, made by `app/scripts/cto_history.py`):
-a delivery counts once a person has signed it off; cycle time runs from the issue's creation to the release; the
-work a delivery is worth is 1, 5 or 30 person-days for a small, medium or large one, and the people's own effort
-with the agent team is 0.25, 1 or 7 person-days; cost per person-day of work is (people's person-days × CNY 2,000 +
-agent subscriptions at USD 40 per person per month) ÷ the person-days of work delivered. The view does not guess
-revenue: you enter the gross margin a new application or feature brings per day, and it multiplies. A defect
-reported after release is a fix that links back to what it fixes; a measured run has had no time after release
-yet, so it is not counted in the defect rate.
-
-The CTO view at the top of this page also counts seven runs that had been signed off on the machine, so its totals
-are slightly higher than the table. Its 更稳 (steadier) card shows what those runs caught before release (checks,
-review, people) and the largest risk a person noted at a gate: a promotion plan whose price-protection refunds were
-over the approval limit, sent back and cut by CNY 206,100.
+hands the work between those points to a team of agents and keeps the person on the decisions.
 
 ### What one delivery takes (measured)
 
-The simulated organization is built around what single deliveries take in real runs. Measured in October 2026,
-from the run records the app keeps for each run (`run.json` and `events.jsonl`):
+Measured in October 2026, from the run records the app keeps for each run (`run.json` and `events.jsonl`):
 
 | Run | Team | Requirement to deployed | Of which waiting for a person | Credits | Checks passed at release | Sent back before release |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -108,6 +99,10 @@ from the run records the app keeps for each run (`run.json` and `events.jsonl`):
 | 2 | Promotion feature, 8 agents | 20 min | 11 min at 2 gates | 36 | 40/40 (28 issued by the company) | 3, by the checks: two failing acceptance tests went to their developers, and a wrong test went back to the tester |
 | 3 | New internal web page, 13 agents | 67 min | 27 min at 2 gates | 48 | 26/26 (8 issued by the company) | 1, by the checks |
 | 4 | New internal web page, 13 agents | — (a gate waited overnight) | — | 51 | 26/26 (8 issued by the company) | 3, by the checks; 2 rounds of discussion at the gates |
+
+Re-run on Kiro Crew 0.16.1 in December 2026, with a script approving each gate within about a minute of it opening:
+the promotion feature, 8 agents, took 7 min 32 s from requirement to deployment, used 19.5 credits and passed 42 of
+42 checks.
 
 - **Speed.** For the promotion feature, the eight agents needed about 7 to 10 minutes of the elapsed time; the
   rest was a person deciding at a gate. The time a delivery takes becomes mostly the time people need to decide.
@@ -240,11 +235,11 @@ an app platform. The sample is a Kiro Crew app, and leans on what Kiro Crew alre
 | --- | --- |
 | A place for the orchestrator and the board to run | The [App Kit](https://kiro.dev/docs/crew/apps/): an app can contribute agents, skills, MCP servers, scheduled jobs, dashboard pages and backend processes. This app is a Python backend that Kiro Crew loads and a React page in the Kiro Crew window, installed from a folder |
 | One working agent per role | Chat sessions with the model, tools and MCP servers of a [custom agent](https://kiro.dev/docs/crew/capabilities/). The app opens them through Kiro Crew's local API; you can open any role's session, read it and step in |
-| A team that is defined, not coded | Members (Customize → Teammates) in a workspace. Each AI-DLC expert is a member built from its official definition; adding or removing a member changes who can join a run |
+| A team that is defined, not coded | Agents an app ships (`agents` in `app.json`). Each AI-DLC expert is an agent built from its official definition; Kiro Crew registers the agents while the app is enabled and removes them with it, and a run takes the ones that are there |
 | Company standards the agents cite | [Knowledge](https://kiro.dev/docs/crew/features/): a local folder becomes an indexed source, and the agents search it and cite the rule they followed |
 | Getting better over time | [Memory](https://kiro.dev/docs/crew/features/) that builds from conversations (preferences, history, lessons and semantic facts) and stays visible and editable |
-| Control over what the app may do | Third-party apps are off until trusted; an app acts on sessions only after you grant it; the app asks only for the API routes it uses (`app.json`) |
-| An open app ecosystem | Apps work side by side: Agent Worlds, another app that comes with Kiro Crew, shows this app's agents at their desks with no integration code |
+| Control over what the app may do | Third-party apps are off until trusted; an app acts on sessions only after you grant it; the app asks only for the API routes it uses (`app.json`), with a token Kiro Crew hands it, never its secret |
+| An open app ecosystem | Apps work side by side: Agent Worlds, another Kiro Crew app, shows this app's agents at their desks with no integration code |
 
 Because the app talks to Kiro Crew only through its local API, it needs no change to Kiro Crew, and the same app
 works wherever Kiro Crew runs.
@@ -254,13 +249,36 @@ works wherever Kiro Crew runs.
 *Agent Worlds, another Kiro Crew app, during the same run: it picks up this app's agents by itself, one desk per
 agent.*
 
+## A Crew Bot for one person's team
+
+The app is one way to run a team: the team file fixes the roles, the gates and the checks. The other way needs no
+app. A [Kiro Crew Bot](https://kiro.dev/docs/crew/) is an assistant you keep, with its own memory; given a ticket, it
+splits the work across worker sessions that run at the same time, checks what they bring back, asks you before
+anything irreversible, and keeps what you correct as a lesson for the next ticket.
+[examples/anycompany-checkout/](examples/anycompany-checkout/) shows this in four messages on a small checkout
+service: two workers in parallel, one approval before `main`, one correction saved, and the next ticket following it
+unasked.
+
+| | The app (this sample) | A Crew Bot ([the example](examples/anycompany-checkout/)) |
+| --- | --- | --- |
+| How the team is set | A team file: roles, dependencies, write scopes, gates, checks | The Bot plans from the ticket; you say how to split it |
+| Where the person decides | At the gates the team file names, and at sign-off | Where the Bot asks, and anywhere you step into a worker's session |
+| What carries over to the next run | The company's standards in the knowledge base and its checks | The Bot's lessons and memory |
+| Suits | A delivery flow a company repeats and wants checked the same way each time | A team habit one person is still shaping |
+
+The person is still the only control inside the team. How a company runs such teams on its own machines and sets
+their limits with one [Kiro enterprise management](https://kiro.dev/blog/enterprise-management/) policy is the
+[Trusted agent team on Kiro Crew](../trusted-agent-team-on-kiro-crew/) sample; a policy narrows what an agent may do
+and does not replace the human gates or the company checks above.
+
 ## Install and run in detail
 
 ### Prerequisites
 
 - A Mac with macOS. The scripts and the app have been tested on macOS on Apple silicon only.
-- [Kiro Crew](https://kiro.dev/docs/crew/) 0.8.0 or newer, running and signed in, with credits on the account. The
-  sample has been run end to end on Kiro Crew 0.8.0.9, 0.9.0.4 and 0.11.2.
+- [Kiro Crew](https://kiro.dev/docs/crew/) 0.16 or newer, running and signed in, with credits on the account. This
+  version of the sample has been run end to end on Kiro Crew 0.16.1; earlier versions ran on 0.8.0.9, 0.9.0.4 and
+  0.11.2.
 - Node.js 22 or newer, git and python3 (`xcode-select --install` provides git and python3).
 - Network access to registry.npmjs.org for the board's build dependencies (about 100 MB).
 
@@ -275,14 +293,15 @@ bash setup.sh
 `setup.sh` takes about 10 minutes and is safe to re-run. It:
 
 1. checks the prerequisites and that Kiro Crew is running;
-2. builds the board, installs the app into Kiro Crew and adds it to Kiro Crew's trusted apps (this one app only).
+2. builds the board and the team's 15 agents (from `vendor/aidlc-workflows/agents/`), installs the app into Kiro Crew
+   and adds it to Kiro Crew's trusted apps (this one app only). Kiro Crew registers the agents while the app is
+   enabled.
    It asks once whether the app may auto-approve the sessions it opens (see [Guardrails](#guardrails)). If Kiro Crew
    keeps its trusted apps in a local configuration file that the API cannot change, setup says so: add `aidlc-team`
    to the trusted apps in Kiro Crew's settings and run `setup.sh` again;
-3. installs the example: files under `~/workplace/taoyuan/`, 15 agent templates in `~/.kiro/agents/`
-   (`<member>-template.json`, since Kiro Crew 0.11 does not let a member share its template's name), a Kiro Crew
-   workspace, 15 members and a knowledge source. What exists already is kept; an agent template with the same name
-   and other content is backed up to `~/.kiro/agents/.aidlc-team-sample-backup/` before it is replaced;
+3. installs the example: files under `~/workplace/taoyuan/` and a Kiro Crew knowledge source. What exists already is
+   kept. Setup stops if `~/.kiro/agents/` holds an agent file named like one of the team's agents (an install of this
+   sample on Kiro Crew 0.8 or 0.9 wrote them): two agents of one name would make Kiro Crew run neither;
 4. waits until Kiro Crew has indexed the knowledge source.
 
 Keep the folder where it is after setup: Kiro Crew installs the app from it.
@@ -308,15 +327,12 @@ Keep the folder where it is after setup: Kiro Crew installs the app from it.
 The sample creates no AWS resources. A run costs Kiro Crew credits for the agents' sessions (see
 [Kiro pricing](https://kiro.dev/pricing/)); the measured runs above used 34 to 51 credits each.
 
-### See what it adds up to
+### See every delivery
 
-- **Revenue from earlier releases.** In the CTO view, open 估算价值 (estimate value) and enter the gross margin a new
-  application or feature brings per day.
-- **Your own organization.** Replace `app/cto/history.json` with your own delivery history in the same format
-  (`app/scripts/cto_history.py` shows every field), set your day rate and subscription cost in its `meta`, and keep
-  signing off the deliveries your teams run through the agent team. The same three cards then compare your own
-  period before with your period after.
-- **Your own team and standards.** See [Use it with your own team](#use-it-with-your-own-team).
+The app's CTO view (CTO 视图) lists every signed-off delivery with its delivery detail. It opens on a synthetic
+history (`app/cto/history.json`, made by `app/scripts/cto_history.py`), so that the view is not empty on a new
+installation; the deliveries you sign off join it marked 实测 (measured). Measuring an organization that runs many
+teams is the subject of the [Software Factory on Kiro Crew](../software-factory-on-kiro-crew/) sample.
 
 ### Remove it
 
@@ -325,10 +341,10 @@ bash cleanup.sh --dry-run   # list what will be removed
 bash cleanup.sh             # remove it: type "remove" to confirm
 ```
 
-It removes only what `setup.sh` recorded as created in `.install-state.json`: the app (stopping any site it
-deployed), the sessions of finished runs, the app's data and the run repositories in `~/workplace/aidlc-team/`; the
-members, the workspace and the knowledge source; the agent templates, putting back any it replaced; and
-`~/workplace/taoyuan/`. Whatever existed before setup is left alone, and so is Kiro Crew itself.
+It removes only what `setup.sh` recorded as created in `.install-state.json`: the app with its agents (stopping any
+site it deployed), the sessions of finished runs, the app's data and the run repositories in
+`~/workplace/aidlc-team/`; the knowledge source; and `~/workplace/taoyuan/`. What an install of an earlier version
+recorded (members, a workspace, agent templates) goes too, and agent templates it replaced are put back. Whatever existed before setup is left alone, and so is Kiro Crew itself.
 
 ## Guardrails
 
@@ -371,8 +387,9 @@ What it does not enforce, and how to run it safely:
   reads it.
 - **A starter** in `app/starters/` is the project a run begins from. **A pack** in `app/packs/` holds the checks your
   company issues (`tests/enterprise/`), which the agents cannot change.
-- **Members**: each role runs as a Kiro Crew member. Create the members in Customize → Teammates, or adapt
-  `example/agents/make_templates.py`. A role marked `"optional": true` whose member does not exist sits the run out,
+- **Agents**: each role runs as one of the agents the app ships, named by the role's `member`.
+  `example/agents/make_templates.py` builds them (an agent's prompt, tools and description) and `app.json` lists them
+  under `agents`; add yours there. A role marked `"optional": true` whose agent is not registered sits the run out,
   and its checks do not run.
 - **Knowledge**: add a local folder as a Kiro Crew knowledge source and name it in the team file.
 
@@ -388,8 +405,8 @@ names, numbers and records in it are invented. `example/` holds:
   annual-party lottery rules, price and promotion compliance, margin and pricing, price protection) and
   descriptions of the data;
 - `data/`: products, 60 days of orders, a promotion plan, an employee list, prizes and a list of weak passwords;
-- `agents/make_templates.py`: builds the Kiro agent templates of the 15 members, the 14 AI-DLC experts and the
-  brand-motion expert the example adds.
+- `agents/make_templates.py`: builds the 15 agents the app ships, the 14 AI-DLC experts and the brand-motion expert
+  the example adds.
 
 The app's `starters/` (project templates), `packs/` (the checks the company issues) and `team/roster-taoyuan.json`
 (the development team the board shows) belong to the same example.
@@ -398,8 +415,9 @@ The app's `starters/` (project templates), `packs/` (the checks the company issu
 
 | Path | Contents |
 | --- | --- |
-| `app/` | The Kiro Crew app `aidlc-team`: orchestrator (`backend/`), board and CTO view (`ui/`), teams (`team/`), starter projects (`starters/`), company checks (`packs/`), tests. See [app/README.md](app/README.md) |
-| `example/` | The example information: knowledge base, data, member templates |
+| `app/` | The Kiro Crew app `aidlc-team`: orchestrator (`backend/`), board and CTO view (`ui/`), teams (`team/`), starter projects (`starters/`), company checks (`packs/`), tests; `agents/` is built by setup. See [app/README.md](app/README.md) |
+| `example/` | The example information: knowledge base, data, the script that builds the team's agents |
+| `examples/anycompany-checkout/` | A Crew Bot directing a small team on its own, with no app |
 | `vendor/aidlc-workflows/` | The 14 AI-DLC expert definitions, copied unmodified from awslabs/aidlc-workflows (MIT-0) |
 | `docs/images/` | The screenshots on this page |
 | `setup.sh`, `cleanup.sh`, `scripts/` | Install into Kiro Crew; remove what setup created (recorded in `.install-state.json`) |
@@ -419,8 +437,11 @@ cd ui && npm ci && npm run check   # board: type check, component tests, build
 - The board, the team definitions, the agents' briefs and the example data (including the READMEs of the starters
   and packs) are in Simplified Chinese.
 - macOS only; one run at a time.
-- Kiro Crew 0.9 renamed the members page to Customize → Teammates. Some hints on the board still call it 「代理」
-  (agents), the name in Kiro Crew 0.8.
+- The team's roles run as agents the app ships, not as Kiro Crew Bots: Kiro Crew 0.16 does not let an app's session
+  run as a Bot. They have no memory of their own between runs; what carries over is the knowledge base and the checks.
+- This version has been run end to end on Kiro Crew 0.16.1 on Linux, with the steps of `setup.sh` run one by one; on
+  a Mac it has not been re-run since Kiro Crew 0.11.2.
+- The sample has not been run under a Kiro enterprise management policy.
 - The orchestrator follows the AI-DLC phases and uses the official expert definitions; it does not run the AI-DLC
   workflow engine or its plugins.
 

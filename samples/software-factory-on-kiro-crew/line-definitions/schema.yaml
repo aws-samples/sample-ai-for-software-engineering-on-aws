@@ -1,0 +1,75 @@
+# Line definition schema. DRAFT: field names and values will change.
+#
+# One file per production line. Copy this file, fill in the values and remove the comments.
+# Values in angle brackets are placeholders.
+
+schema_version: 0.1-draft
+
+line:
+  id: <line-id>                    # lowercase, hyphenated, unique in the organization
+  name: <Line name>
+  description: <What the line delivers, in one sentence>
+  task_types: [feature, bug-fix]   # the kinds of task this line accepts
+
+owners:                            # by role; a real line names a person or group for each role
+  line_owner: <role or group>      # owns this file and the line's measures
+  product_owner: <role or group>   # decides at the requirements review point
+  domain_expert: <role or group>   # owns the line's knowledge and reviews written-back entries
+  engineers: [<role or group>]     # decide at the design review point; build the line itself
+  release_owner: <role or group>   # decides at the release review point
+
+intake:
+  board: <github-issues | jira | other>
+  project: <board project or repository>
+  label: <label that routes a task to this line>
+
+knowledge:
+  sources:                         # what the agents read before they work
+    - <name of a knowledge source>
+  write_back: <knowledge source that receives new entries>
+  reviewer: domain_expert          # who approves written-back entries
+
+changes:
+  repositories:                    # what the agents may change
+    - <organization/repository>
+  pipelines:                       # build and release pipelines the line uses
+    - <pipeline name>
+
+loops:
+  requirement:
+    stages:                        # each stage: an agent does the work, a judge checks it
+      - {name: clarify, judge: entry-check}
+      - {name: draft,   judge: step-check}
+      - {name: align,   review_point: requirements}
+  build:
+    stages:
+      - {name: spec,    judge: step-check, review_point: design}
+      - {name: build,   judge: step-check}
+      - {name: review,  judge: exit-check}
+      - {name: release, review_point: release}
+      - {name: retro,   judge: step-check}
+
+review_points:                     # every place a person decides, declared in advance
+  requirements: {decided_by: product_owner}
+  design:       {decided_by: engineers}
+  release:      {decided_by: release_owner}
+
+guardrails:
+  policy_profile: <name of the agent policy profile>   # models, MCP servers and tools the agents may use
+  identity: <name of the line's machine identity>      # separate from any person's account
+  always_ask:                      # actions that wait for a person, whatever else is declared
+    - release
+    - send-outside-organization
+    - delete-data
+    - change-permissions
+
+end_state: <merged | released>     # where the line's work ends
+
+limits:
+  parallel_runs: <number>          # runs at the same time; runs waiting for a person do not count
+  max_retries_per_stage: <number>  # then the stage stops and asks a person
+
+metrics:
+  run_record_version: <version>    # see ../metrics/README.md
+
+# TODO(@xg-gh-25): align field names, stage names and review point names with your team's schema.

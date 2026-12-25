@@ -1,4 +1,4 @@
-twin rb1-twin-08f8c3fb4031 (MuJoCo 4.1.0), candidate baseline, librb1_fil sha256 a64c5c7b8e04009814bc69ece5b410b4266ed58a6c22c1efcee1ec099524ce58, push tests 1.0, rated 0.45 N*s
+twin rb1-twin-14bae3fe2eb7 (MuJoCo 4.1.0), candidate baseline, librb1_fil sha256 a64c5c7b8e04009814bc69ece5b410b4266ed58a6c22c1efcee1ec099524ce58, push tests 1.0, rated 0.45 N*s
 PT-01 front 0.225 N*s seed 1: FAIL AC-2 (travel 0.175 m, stable after 1.15 s, peak tilt 3.7 deg from balance, speed cmd 0.305 m/s, torque cmd 0.145 N*m)
 PT-01 front 0.225 N*s seed 2: FAIL AC-2 (travel 0.169 m, stable after 1.02 s, peak tilt 3.8 deg from balance, speed cmd 0.311 m/s, torque cmd 0.152 N*m)
 PT-01 front 0.225 N*s seed 3: FAIL AC-2 (travel 0.177 m, stable after 1.10 s, peak tilt 3.7 deg from balance, speed cmd 0.307 m/s, torque cmd 0.133 N*m)

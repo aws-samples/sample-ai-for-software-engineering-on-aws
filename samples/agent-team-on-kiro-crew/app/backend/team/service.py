@@ -14,7 +14,7 @@ from typing import Any, Callable
 from . import board, checks, cto as cto_mod, outputs, routing
 from . import standards as standards_mod
 from . import store as store_mod
-from .constants import (APP_NAME, APP_ROOT, MODEL_RE, MODELS_TTL_S, TARGET_TEMPLATE, TASK_TEMPLATE_FILE, TEAM_DIR,
+from .constants import (APP_NAME, MODEL_RE, MODELS_TTL_S, TARGET_TEMPLATE, TASK_TEMPLATE_FILE, TEAM_DIR,
                         TEAM_FILE, TICK_S, WORK_ROOT)
 from .gateway import Gateway, GatewayError
 from .sessions import SessionManager
@@ -51,7 +51,7 @@ class Service:
         self.site = Site(scrub=self.scrub, state_file=self.data_dir / "site.json")
         self._opener = opener or _open_on_this_mac
         # every role's agent is a Kiro Crew chat session, opened through the gateway's chat API
-        self.sessions = sessions or SessionManager(Gateway(self.name, APP_ROOT / ".app_secret"), app=self.name,
+        self.sessions = sessions or SessionManager(Gateway(self.name, getattr(ctx, "app_token", None)), app=self.name,
                                                    state_file=self.data_dir / "sessions.json", log=self.log,
                                                    scrub=self.scrub)
         self._agents = manager if manager is not None else self.sessions
@@ -62,7 +62,7 @@ class Service:
         self._ticks: dict[str, asyncio.Task[None]] = {}
         self._failures: dict[str, int] = {}
         self._creating = asyncio.Lock()
-        # what Kiro Crew has around the team: its members (「代理」) and knowledge sources (「知识库 → 来源」), read
+        # what Kiro Crew has around the team: its members (the app's registered agents) and knowledge sources (「知识库 → 来源」), read
         # every CREW_REFRESH_S by the pulse; None while never read (or the app may not read them)
         self.crew: dict[str, Any] = {"at": float("-inf"), "members": None, "knowledge": None, "error": ""}
         self._live_runs: set[str] = set()  # the runs seen going last pulse: one that has ended since keeps its roster
@@ -188,7 +188,7 @@ class Service:
         return {"models": out}
 
     async def freeze_roster(self, run: TeamRun) -> None:
-        """A run that just ended keeps the team's members as they were then (Crew's 「代理」 page, its workspace): looking
+        """A run that just ended keeps the team's members as they were then (the app's registered agents): looking
         back at it later shows that team, not whoever joined since. Runs that ended before this never got one."""
         ws = run.team.get("workspace")
         names = self.member_names(ws) if ws else None
@@ -198,11 +198,12 @@ class Service:
         await run.save()
 
     def member_names(self, workspace: str | None = None) -> set[str] | None:
-        """The Crew members' names (those of *workspace* only, when given: the team's own 「代理」)."""
+        """The team members' names: the agents this app ships that Kiro Crew registered (``gateway.members``). A team
+        file's ``workspace`` only says that the team names members; app agents belong to no workspace."""
         rows = self.crew.get("members")
         if rows is None:
             return None
-        return {str(r.get("name")) for r in rows if not workspace or r.get("workspace") == workspace}
+        return {str(r.get("name")) for r in rows if r.get("name")}
 
     def knowledge_id(self, name: str) -> str:
         """The id of the knowledge source called *name* ("" when Crew has none, or the app has not read them yet)."""
@@ -260,7 +261,7 @@ class Service:
             run = TeamRun(state, self._deps)
             run.emit("run", f"运行开始：{state['title']}")
             if team.get("workspace") and any(r.get("optional") for r in team["roles"]):
-                await self.refresh_crew()  # 在职 is who is on 「代理」 now: a member added a moment ago counts
+                await self.refresh_crew()  # 在职 is which agents are registered now: one added a moment ago counts
                 run.leave_out_unhired(self.member_names(team["workspace"]))
             if state["standards"]:
                 run.emit("standards", "适用公司规范：" + "、".join(f"《{x['title']}》" for x in state["standards"] if x["kind"] != "data")

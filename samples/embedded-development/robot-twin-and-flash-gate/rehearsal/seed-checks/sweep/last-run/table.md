@@ -1,4 +1,4 @@
-Twin rb1-twin-08f8c3fb4031; 20 seeds x 2 directions per impulse; a run passes when it meets AC-1 to AC-5 of REQ-RB1-007 at that impulse.
+Twin rb1-twin-14bae3fe2eb7; 20 seeds x 2 directions per impulse; a run passes when it meets AC-1 to AC-5 of REQ-RB1-007 at that impulse.
 
 long-multiply's runs equal travel-term's in every field but the library's name and digest: True.
 

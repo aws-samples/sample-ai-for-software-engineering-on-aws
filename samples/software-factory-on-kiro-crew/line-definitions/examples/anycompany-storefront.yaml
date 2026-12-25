@@ -1,0 +1,73 @@
+# Example line definition. DRAFT: follows schema.yaml version 0.1-draft.
+# AnyCompany is an invented company. All names in this file are invented.
+
+schema_version: 0.1-draft
+
+line:
+  id: anycompany-storefront
+  name: AnyCompany web storefront
+  description: Bug fixes and small features for AnyCompany's customer-facing web store
+  task_types: [bug-fix, feature]
+
+owners:
+  line_owner: storefront-line-owners
+  product_owner: storefront-product
+  domain_expert: storefront-pricing-experts
+  engineers: [storefront-engineers]
+  release_owner: storefront-release
+
+intake:
+  board: github-issues
+  project: anycompany/storefront
+  label: line:storefront
+
+knowledge:
+  sources:
+    - anycompany-storefront-rules     # pricing, promotion and brand rules
+    - anycompany-engineering-practice # review rules, release steps, common mistakes
+  write_back: anycompany-storefront-rules
+  reviewer: domain_expert
+
+changes:
+  repositories:
+    - anycompany/storefront
+  pipelines:
+    - storefront-ci
+    - storefront-release
+
+loops:
+  requirement:
+    stages:
+      - {name: clarify, judge: entry-check}
+      - {name: draft,   judge: step-check}
+      - {name: align,   review_point: requirements}
+  build:
+    stages:
+      - {name: spec,    judge: step-check, review_point: design}
+      - {name: build,   judge: step-check}
+      - {name: review,  judge: exit-check}
+      - {name: release, review_point: release}
+      - {name: retro,   judge: step-check}
+
+review_points:
+  requirements: {decided_by: product_owner}
+  design:       {decided_by: engineers}
+  release:      {decided_by: release_owner}
+
+guardrails:
+  policy_profile: factory-standard
+  identity: storefront-factory-bot
+  always_ask:
+    - release
+    - send-outside-organization
+    - delete-data
+    - change-permissions
+
+end_state: released
+
+limits:
+  parallel_runs: 3
+  max_retries_per_stage: 3
+
+metrics:
+  run_record_version: 0.1-draft
