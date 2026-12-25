@@ -36,7 +36,8 @@ project=${UPLOAD/:upload:/:project:}
 project=${project%/*}
 
 # From here on the phone costs money, so every way out of this script ends the session.
-trap '"$here/stop.sh"' EXIT
+# Pressing Ctrl+C again must not interrupt that.
+trap 'trap "" INT TERM HUP; "$here/stop.sh"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM HUP
 echo "Starting a session on $DEVICE_NAME. Billing starts now."

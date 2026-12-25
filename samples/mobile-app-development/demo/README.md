@@ -82,7 +82,7 @@ from the game's backend. It has no npm dependencies.
 | `DEVICE_NAME` | `Google Pixel 9` | Phone to use, by its Device Farm name. It needs Android 9 or later. |
 | `ADB_PORT` | `5038` | Local port for Device Connect. The default leaves your own `adb` server on 5037 alone. |
 | `VIEWER_PORT` | `8090` | Port of the page. |
-| `BIT_RATE`, `SCALE` | `4M`, `0.5` | Video bit rate, and picture size relative to the phone's screen. |
+| `BIT_RATE`, `SCALE` | `4000000`, `0.5` | Video bits per second to start with, and picture size relative to the phone's screen. On a slow network the server lowers the bit rate by itself, so that the picture stays close to live. |
 
 ## Good to know
 

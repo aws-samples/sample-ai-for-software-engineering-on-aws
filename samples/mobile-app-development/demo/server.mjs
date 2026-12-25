@@ -21,7 +21,10 @@ const ADB = process.env.ADB ?? 'adb';
 const ADB_PORT = process.env.ADB_PORT ?? '5038'; // port of the Device Connect bridge
 const APP_URL = (process.env.APP_URL ?? '').replace(/\/$/, ''); // the game's backend on AWS Amplify
 const PIPELINE_URL = process.env.PIPELINE_URL ?? ''; // link to the release pipeline in the AWS console
-const BIT_RATE = process.env.BIT_RATE ?? '4M';
+const BIT_RATE = Number(process.env.BIT_RATE ?? 4_000_000); // bits per second to start with
+const MIN_BIT_RATE = 500_000;
+const MAX_DELAY_MS = 1500; // when the picture is later than this, lower the bit rate
+const CLOCK = Buffer.from('@@clock:'); // see record()
 const SCALE = Number(process.env.SCALE ?? 0.5); // stream at half the phone's resolution
 const MAX_BACKLOG = 1024 * 1024; // bytes waiting for one slow page before it starts skipping frames
 const MAX_INPUT = 64 * 1024; // bytes in one batch of pointer events
@@ -58,6 +61,10 @@ class Phone {
   prefix = [];
   quiet = null; // timer that sends the last frame of a still screen
   flushed = false;
+  bitRate = BIT_RATE;
+  held = Buffer.alloc(0); // the start of a clock mark whose rest has not arrived
+  clockOffset = Infinity; // this computer's clock minus the phone's, plus the fastest delivery seen
+  late = 0; // clock marks in a row that arrived too late
   shell = null;
   proc = null;
   lastRestart = 0;
@@ -106,11 +113,18 @@ class Phone {
       // Phone video encoders want both sides in multiples of 16 (970 px wide fails on a Pixel 9).
       const w = Math.round((this.width * SCALE) / 16) * 16;
       const h = Math.round((this.height * SCALE) / 16) * 16;
-      const p = spawn(ADB, adbArgs(['exec-out', 'screenrecord', '--output-format=h264', `--size=${w}x${h}`, `--bit-rate=${BIT_RATE}`, '--time-limit=0', '-']));
+      // On a slow network the video piles up on its way, and the picture falls further and further behind.
+      // To notice that, the phone writes its clock into the stream twice a second; see takeClocks().
+      const clock = `while printf '${CLOCK}%s@@' "$EPOCHREALTIME"; do sleep 0.5; done`;
+      const video = `screenrecord --output-format=h264 --size=${w}x${h} --bit-rate=${this.bitRate} --time-limit=0 -`;
+      const p = spawn(ADB, adbArgs(['exec-out', `${clock} & exec ${video}`]));
       this.proc = p;
       this.state = 'live';
-      log(`streaming ${this.model} at ${w}x${h}`);
-      p.stdout.on('data', (chunk) => this.feed(chunk));
+      log(`streaming ${this.model} at ${w}x${h}, ${this.bitRate / 1e6} Mbit/s`);
+      p.stdout.on('data', (chunk) => {
+        const picture = this.takeClocks(chunk);
+        if (picture.length) this.feed(picture);
+      });
       p.stderr.on('data', (d) => log(`screenrecord: ${String(d).trim()}`));
       p.on('error', reject);
       p.on('close', () => {
@@ -119,10 +133,51 @@ class Phone {
         this.flushed = false;
         this.state = 'connecting';
         this.buf = Buffer.alloc(0);
+        this.held = Buffer.alloc(0);
         this.prefix = [];
         resolve();
       });
     });
+  }
+
+  // Removes the phone's clock marks from the stream, wherever they landed in it, and returns the rest.
+  takeClocks(chunk) {
+    let data = this.held.length ? Buffer.concat([this.held, chunk]) : chunk;
+    this.held = Buffer.alloc(0);
+    const picture = [];
+    for (;;) {
+      const at = data.indexOf(CLOCK);
+      if (at < 0) break;
+      picture.push(data.subarray(0, at));
+      const end = data.indexOf('@@', at + CLOCK.length);
+      if (end < 0) {
+        this.held = data.subarray(at);
+        return Buffer.concat(picture);
+      }
+      this.checkDelay(Number(data.toString('latin1', at + CLOCK.length, end)) * 1000);
+      data = data.subarray(end + 2);
+    }
+    // The chunk may end in the middle of the mark's first bytes.
+    let n = Math.min(CLOCK.length - 1, data.length);
+    while (n > 0 && !data.subarray(data.length - n).equals(CLOCK.subarray(0, n))) n--;
+    this.held = data.subarray(data.length - n);
+    picture.push(data.subarray(0, data.length - n));
+    return Buffer.concat(picture);
+  }
+
+  checkDelay(phoneTime) {
+    if (!(phoneTime > 0)) return;
+    const offset = Date.now() - phoneTime;
+    this.clockOffset = Math.min(this.clockOffset, offset);
+    const delay = offset - this.clockOffset;
+    // At the lowest bit rate a restart cannot help for long, so do it less often.
+    const limit = this.bitRate > MIN_BIT_RATE ? MAX_DELAY_MS : 2 * MAX_DELAY_MS;
+    this.late = delay > limit ? this.late + 1 : 0;
+    // A restart drops everything that has piled up.
+    if (this.late < 2 || !this.requestKeyFrame()) return;
+    this.late = 0;
+    this.bitRate = Math.max(MIN_BIT_RATE, Math.round(this.bitRate / 2));
+    log(`the picture is ${(delay / 1000).toFixed(1)} s late; continuing at ${this.bitRate / 1e6} Mbit/s`);
   }
 
   // Splits the Annex B byte stream into NAL units. A unit is complete when the next start code arrives.
