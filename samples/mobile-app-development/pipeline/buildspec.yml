@@ -36,6 +36,7 @@ phases:
       - cp android/app/build/outputs/apk/release/app-release.apk out/app.apk
       - cp android/app/build/outputs/bundle/release/app-release.aab out/app.aab
       - bash release/pipeline/run-checks.sh out/app.aab out/app.apk
+      - if [ -n "$DEVICE_FARM_PROJECT" ]; then bash release/pipeline/upload-to-device-farm.sh out/app.apk "$DEVICE_FARM_PROJECT"; fi
     finally:
       - rm -f /tmp/upload.p12 /tmp/keystore-secret.json
       - unset UPLOAD_KEYSTORE UPLOAD_KEYSTORE_PASSWORD UPLOAD_KEY_ALIAS

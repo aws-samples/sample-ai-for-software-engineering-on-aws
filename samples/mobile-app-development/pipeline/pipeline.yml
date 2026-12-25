@@ -9,6 +9,13 @@ Parameters:
   KeystoreSecretArn:
     Type: String
     Description: The Secrets Manager secret that create-upload-key.sh created.
+  DeviceFarmProjectArn:
+    Type: String
+    Default: ""
+    Description: Optional. A Device Farm project that gets every APK that passed the Google Play rules, to try it on a real phone.
+
+Conditions:
+  UseDeviceFarm: !Not [!Equals [!Ref DeviceFarmProjectArn, ""]]
 
 Resources:
   Bucket:
@@ -49,6 +56,14 @@ Resources:
               - { Effect: Allow, Action: [s3:GetBucketLocation, s3:ListBucket], Resource: !GetAtt Bucket.Arn }
               - { Effect: Allow, Action: [logs:CreateLogStream, logs:PutLogEvents], Resource: !GetAtt CheckLogs.Arn }
               - { Effect: Allow, Action: secretsmanager:GetSecretValue, Resource: !Ref KeystoreSecretArn }
+              - !If
+                - UseDeviceFarm
+                - Effect: Allow
+                  Action: [devicefarm:CreateUpload, devicefarm:GetUpload]
+                  Resource:
+                    - !Ref DeviceFarmProjectArn
+                    - !Sub ["arn:${AWS::Partition}:devicefarm:us-west-2:${AWS::AccountId}:upload:${Id}/*", { Id: !Select [6, !Split [":", !Ref DeviceFarmProjectArn]] }]
+                - !Ref AWS::NoValue
 
   ArchiveRole: # cannot read the upload key
     Type: AWS::IAM::Role
@@ -82,6 +97,7 @@ Resources:
           - { Name: CHECK_URL, Value: !Ref AppServerUrl }
           - { Name: RELEASE_BUCKET, Value: !Ref Bucket }
           - { Name: KEYSTORE_SECRET_ARN, Value: !Ref KeystoreSecretArn }
+          - { Name: DEVICE_FARM_PROJECT, Value: !Ref DeviceFarmProjectArn }
 
   Archive:
     Type: AWS::CodeBuild::Project

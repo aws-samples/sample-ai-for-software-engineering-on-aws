@@ -62,7 +62,7 @@ passed all 8. Each build with its checks took 10 to 13 minutes. This is a single
 | [AWS Secrets Manager](https://aws.amazon.com/secrets-manager/) | Holds the Android upload key | Required for the pipeline |
 | [Amazon S3](https://aws.amazon.com/s3/) | Source, build output and check reports | Required for the pipeline |
 | [AWS Amplify](https://aws.amazon.com/amplify/) | The backend of the reference app: server, data and sign-in | Planned, with the reference app |
-| [AWS Device Farm](https://aws.amazon.com/device-farm/) | Trying the build on a real phone | Optional (planned) |
+| [AWS Device Farm](https://aws.amazon.com/device-farm/) | Trying the build on a real phone before the approval | Optional |
 | [Amazon EC2 Mac instances](https://aws.amazon.com/ec2/instance-types/mac/) | Builds for an iOS version of the app | Optional (planned) |
 
 ## How
@@ -165,6 +165,10 @@ aws cloudformation deploy --stack-name mobile-release --template-file release/pi
 BUCKET=$(aws cloudformation describe-stacks --stack-name mobile-release \
   --query "Stacks[0].Outputs[?OutputKey=='Bucket'].OutputValue" --output text)
 ```
+
+To try each build on a real phone before you approve it, create a project in AWS Device Farm and add its ARN to the
+command as `DeviceFarmProjectArn=...`. The pipeline then uploads every APK that passed the Google Play rules to that
+project, where you can open it in a remote access session.
 
 Release:
 
