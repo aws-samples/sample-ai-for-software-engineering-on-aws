@@ -41,7 +41,7 @@ flash path, never balance, interrupt timing or a real flash part.
 | Flash at address 0 | Flash offset 0 is `0x21000000`, so MCUboot jumps to `0x21010200` | The PSRAM's address |
 | An erased flash reads 0xff | The simulator is set to erase to 0xff (Zephyr's board default is 0x00); a new flash file is written as 0xff | A new file of zeros reads as a bad trailer |
 | — | The MPU is off in MCUboot (`CONFIG_ARM_MPU=n`) | So it can jump into the PSRAM |
-| The bootloader does not compare sequence numbers | The same: MCUboot's downgrade prevention is not turned on (`CONFIG_MCUBOOT_DOWNGRADE_PREVENTION=n`), and a hardware counter needs a trusted store; a test pins this. MCUboot 2.5.0 has downgrade prevention for swap using scratch too (`check_downgrade_prevention()` in `boot/bootutil/src/loader.c`, with the build number compared under `CONFIG_BOOT_VERSION_CMP_USE_BUILD_NUMBER`); RB1-NOTES rev 1.2 §5.4 (#86, not merged yet) has the bootloader refuse a lower sequence number; the bench turns it on in a pull request of its own once #86 is in | README, "Action gate" |
+| The bootloader refuses a lower sequence number [RB1-NOTES p.6 §5.4] | The same, by MCUboot's software downgrade prevention, which compares the image versions (see "Downgrade prevention" below); there is no hardware security counter | A hardware counter needs a trusted store the emulated board lacks (README, "Action gate") |
 
 The layout itself is the notes': calibration `0xC000` (4 KiB), primary slot `0x10000` and secondary slot `0x50000`
 (256 KiB, 64 sectors each), scratch `0x90000` (8 KiB, two sectors), 4 KiB sectors, a write block of 4 bytes.
@@ -53,7 +53,8 @@ SDK 1.0.1 (minimal, with only the `arm-zephyr-eabi` toolchain's Cortex-M3 librar
 SHA-256) and the west projects of `tools/mcuboot/west.yml` at their commits (Zephyr `41d10b59` = v4.5.0, MCUboot
 `725d63c9` = 2.5.0, cmsis_6 `1c1840af`; the image is about 1 GB). `tools/mcuboot/mcuboot.overlay` and
 `mcuboot.conf` set what the firmware relies on instead of leaving it to defaults: swap using scratch, ECDSA P-256 with
-TinyCrypt, 64 sectors, the primary slot checked at every start, no downgrade prevention, no encryption.
+TinyCrypt, 64 sectors, the primary slot checked at every start, downgrade prevention with the build number in the
+version compare, no encryption.
 
 ```bash
 # The test key (once), outside the repository. The folder is made first with mode 700: on Linux, Docker would
@@ -78,10 +79,28 @@ apt packages cmake, ninja-build and device-tree-compiler and the `ubuntu:24.04` 
 
 | | Value |
 | --- | --- |
-| `bootloader.bin` | 38,276 bytes of the 49,152-byte (48 KiB) partition, 77.9 %; `text` 38,072 B, `data` 204 B |
+| `bootloader.bin` | 38,432 bytes of the 49,152-byte (48 KiB) partition, 78.2 %; `text` 38,228 B, `data` 204 B |
 | Crypto library | TinyCrypt, MCUboot's copy in `ext/tinycrypt` (`CONFIG_BOOT_ECDSA_TINYCRYPT=y`), with MCUboot's copy of the Mbed TLS ASN.1 parser (`ext/mbedtls-asn1`) for the key and signature; no Mbed TLS or PSA crypto is linked |
 | RAM | 20,472 B of SSRAM2/3 (the 16 MiB simulator buffer is in the PSRAM and is not loaded) |
 | `BOOT_MAX_ALIGN` | 8, MCUboot's own value: `CONFIG_MCUBOOT_BOOT_MAX_ALIGN` exists only for applications that link MCUboot's bootutil library and overrides only values above 8, so it cannot be set in MCUboot's own build. The tests show the agreement instead: the firmware's image-ok at 24 bytes before the end of the slot is the byte MCUboot reads |
+
+### Downgrade prevention
+
+`CONFIG_MCUBOOT_DOWNGRADE_PREVENTION=y` with `CONFIG_BOOT_VERSION_CMP_USE_BUILD_NUMBER=y`. In MCUboot 2.5.0
+(`boot/bootutil/src/loader.c`), a test or a permanent swap first calls `check_downgrade_prevention()`, which compares
+the secondary slot's header version with the primary slot's (`boot_compare_version()` in
+`boot/bootutil/src/bootutil_loader.c`). When the new one is lower, MCUboot logs `Image 0 in slot 1 erased due to
+downgrade prevention`, erases the secondary slot, sets the swap type to none and starts the primary slot's image; the
+reset after that finds nothing to swap. An equal version passes. The swap back of an unconfirmed trial (`Swap type:
+revert`) is not compared, so a trial still goes back to the older image [RB1-NOTES p.6 §5.4]. The serial log still
+shows `Swap type: test` (or `perm`) for the refused image: that line is read before the check.
+
+The compare takes major, minor and revision first and the build number only when those are equal. Without
+`CONFIG_BOOT_VERSION_CMP_USE_BUILD_NUMBER` it ignores the build number. The bench signs every image
+`1.0.0+<sequence>`, so the sequence number decides; an image signed `1.1.0+2` would pass over `1.0.0+5`, and the
+boot-path tests show both cases. The check compares versions, not a security counter
+(`CONFIG_MCUBOOT_DOWNGRADE_PREVENTION_SECURITY_COUNTER` is off), and anything that can write the flash file can still
+write the primary slot: it protects the swap, not the flash.
 
 The components it links are in `reference-project/dependencies.yaml` under `bootloader`, and
 `board/tests/test_bootloader_sbom.py` checks them against the link map: MCUboot, TinyCrypt, the ASN.1 parser, Zephyr,
@@ -189,17 +208,19 @@ read from it, and the bench does not assume one.
 | `test_refuses_an_image_whose_signature_is_changed` | The ECDSA verification itself: the two key tests are refused at the key hash and the primary-slot test at the SHA-256; here only the last byte of the signature TLV (0x22) is changed, the SHA-256 and key hash TLVs stay valid, and MCUboot refuses it and keeps sequence 1 | pass | pass |
 | `test_a_confirmed_image_whose_self_test_fails_is_not_taken_as_passed` | `long-multiply` as the confirmed factory image: register 0x06 read at once is 0, but the check of a running image fails (0x40, the known-answer test) and the board, not on a trial, stays halted without a reset | pass | pass |
 | `test_board_refuses_a_bootloader_without_its_recorded_sha256` | `Board` refuses a `bootloader.bin` with one byte changed next to the record of the real one, and the real one against another expected SHA-256, before QEMU starts | pass | pass |
-| `test_accepts_a_lower_sequence_number_written_around_the_gate` | The known limit: `baseline` as sequence 2, validly signed, written straight into the file over `travel-term` sequence 5, is swapped in and kept. Only the flash gate (item 4, second part) refuses it | pass | pass |
+| `test_refuses_a_lower_sequence_number_written_around_the_gate` | `baseline` as sequence 2, validly signed, written straight into the file as a test image over `travel-term` sequence 5: MCUboot logs `erased due to downgrade prevention`, the secondary slot has no image header, the firmware reports sequence 5 over the link, confirmed, and after a reset `Swap type: none` and 5 again | pass | pass |
+| `test_refuses_a_lower_sequence_number_as_a_permanent_swap` | The same image signed with `--confirm` (`Swap type: perm`): refused the same way | pass | pass |
+| `test_takes_the_same_sequence_number` | `baseline` as sequence 5 over `travel-term` 5 is swapped in and confirms itself; the primary slot holds `baseline`'s build | pass | pass |
+| `test_compares_major_minor_revision_before_the_build_number` | `1.1.0+2` over `1.0.0+5` is swapped in and runs (sequence 2); `0.9.0+9` over `1.0.0+5` is refused | pass | pass |
 
-15 tests in 70 s on 8.2.2 (in the board image on an arm64 host) and 74 s on 11.1.3; every check of a running image
-now waits for 2 s of firmware time. Both versions behave the same in every test. Their monitors print `xp` addresses
-differently (8.2.2 pads them to 16 digits), which `board.py` reads either way.
+18 tests in 94.2 s on 8.2.2 (in the board image on an arm64 host) and 103.2 s on 11.1.3; every check of a running
+image now waits for 2 s of firmware time. Both versions behave the same in every test. Their monitors print `xp`
+addresses differently (8.2.2 pads them to 16 digits), which `board.py` reads either way.
 
 ### Not tested
 
 - Power loss in the middle of a swap, and MCUboot's recovery from it: the flash file has no power-loss model.
-- Encrypted images, downgrade prevention (not turned on, see "Differences from the robot notes"), a hardware security
-  counter, multiple images, serial recovery.
+- Encrypted images, a hardware security counter, multiple images, serial recovery.
 - Fault-injection hardening: it is off (`CONFIG_BOOT_FIH_PROFILE_OFF=y` in `bootloader.config`), and nothing here
   injects faults.
 - Sensors: the HAL's stand-ins give fixed IMU, encoder and battery values (see "What is real and what is not").
@@ -256,7 +277,7 @@ A plain JSON file, not SUIT's CBOR encoding, with a subset of the information mo
 | Field | RFC 9124 | Value |
 | --- | --- | --- |
 | `manifest-version` | §3.1 Version ID of the Manifest Structure (REQUIRED) | `1` |
-| `sequence-number` | §3.2 Monotonic Sequence Number | The build number in the image's MCUboot header (`imgtool sign --version 1.0.0+<sequence>`). RFC 9124 treats it as the manifest's number, not a firmware version; this bench makes the two one number. The floor is the image in the primary slot (the notes' "running image"), not every image the board ever held, so it drops after a revert or a `recover previous`. A lower number is refused; an equal one only for the same build (a re-flash) |
+| `sequence-number` | §3.2 Monotonic Sequence Number | The build number in the image's MCUboot header (`imgtool sign --version 1.0.0+<sequence>`). RFC 9124 treats it as the manifest's number, not a firmware version; this bench makes the two one number. The floor is the image in the primary slot (the notes' "running image"), not every image the board ever held, so it drops after a revert or a restored backup. A lower number is refused; an equal one only for the same build (a re-flash) |
 | `class-id` | §3.4 Class ID | A version 5 UUID in the name space of a vendor ID (itself a version 5 UUID of a DNS name), as §3.3 and §3.4 recommend; compared as an opaque value with the bench's `CLASS_ID` |
 | `payload-digest` | §3.13 Payload Digests | SHA-256 of the file the gate writes: the signed image as `imgtool sign --pad` gives it, the whole 256 KiB slot |
 | `payload-size` | §3.14 Size | 262144 |
@@ -404,23 +425,21 @@ record. The process's output is in `logs/<request id>.out`. This replaces the `r
 A tier of its own, started by a person at the console and approved by a request of its own, for its own digest. It
 is in `console.py`, not in the agents' module: `gate.py` has no recovery command and no function that approves.
 
-- `console.py recover previous`: the image in the secondary slot (after a confirmed swap, the previous one) is marked
-  for the next start, written back as `imgtool sign --pad` writes a test image (its image and TLVs, then 0xff, then the
-  trailer magic). MCUboot swaps it in as a trial and it confirms itself, or goes back. The approval is for its build
-  digest. The gate's sequence-number rule does not apply: going back is the point. But the image must be older than
-  the running one (a lower sequence number): after a revert the secondary slot holds the newer image that just
-  failed, and that one is refused.
 - `console.py recover backup --backup FILE`: the whole flash file from a backup, refused unless the action record
   has the backup with this SHA-256 (the file changed since, or the bench never made it), or if the backup's
   calibration area differs from the flash's [RB1-NOTES p.6 §5.1]. The approval is for the backup's SHA-256.
 
-The person types the digest prefix after these checks, so they are made again at the time of use, under the state
-lock that starts the recovery: the secondary slot (or the backup file) and the calibration area are what they were
-when the request was made, and the previous image is still older than the running one.
+There is no `recover previous` (#76 had one: it marked the older image in the secondary slot for the next start). The
+bootloader refuses that image (see "Downgrade prevention"), so the console refuses the command with that reason and
+makes no request. Going back to older code is a new release [RB1-NOTES p.6 §5.4]: the old code signed again with a
+higher sequence number and flashed through the gate, or a backup restored.
 
-Both write flash, so both need the flash's physical gate [RB1-NOTES p.7 §6.1] before the request and again right
-before the write, and the robot shows "flashing" with the motion switch held off while they run. Both stop QEMU, back
-up the flash first, read back what they wrote (a mismatch leaves the target `unknown`), start the board and record
+The person types the digest prefix after these checks, so they are made again at the time of use, under the state
+lock that starts the recovery: the backup file and the calibration area are what they were when the request was made.
+
+A recovery writes flash, so it needs the flash's physical gate [RB1-NOTES p.7 §6.1] before the request and again right
+before the write, and the robot shows "flashing" with the motion switch held off while it runs. It stops QEMU, backs
+up the flash first, reads back what it wrote (a mismatch leaves the target `unknown`), starts the board and records
 which image runs, with its self-test result read once it is final. A restored backup whose image fails its self-test
 is recorded as `restored, self-test failed`, not `restored`.
 
@@ -430,8 +449,8 @@ is recorded as `restored, self-test failed`, not `restored`.
 and every pending request with its digest, its details (for a flash the whole manifest as signed, for a test move the
 build digest and the command) and the clock time it expires (a countdown would redraw the screen every second while the
 person types the digest prefix); `a <n> <prefix>` approves, `r <n> [reason]` refuses, `v`, `m`, `s`, `p`, `o` set the
-voltage, moving, the stand, a person present and the motion switch, `c` reconciles, `x previous` and `x backup <file>`
-recover, `l` shows the action record. The same steps are subcommands (`status`, `set`, `approve`, `refuse`,
+voltage, moving, the stand, a person present and the motion switch, `c` reconciles, `x backup <file>` restores a
+backup, `l` shows the action record. The same steps are subcommands (`status`, `set`, `approve`, `refuse`,
 `reconcile`, `recover`, `backups`, `log`, `scenario`). `--lang zh` (or `RB1_CONSOLE_LANG=zh`, or a `LANG` starting
 with `zh`) shows it in Chinese, with the words of the in-vehicle Kiro Crew app (操作台, 批准, 拒绝, 摘要, 目标状态,
 核对). A scripted scenario is a file of lines `<seconds> voltage|moving|stand|person|motion <value>`.
@@ -506,7 +525,7 @@ that nothing was written.
 | `test_an_interrupted_write_leaves_the_target_unknown_and_the_backup_restores_it` | `gate.py flash` killed about 12 sectors into the write: QEMU was stopped, only the secondary slot changed, the target is `unknown`; flash, move, power and recovery are refused, `gate.py state` works; `console.py reconcile` gives `off`; `console.py recover backup` gives back the flash file byte for byte and sequence 1 runs | pass | pass |
 | `test_gate_py_flash_waits_for_the_result_and_prints_the_entry_it_appended` | `gate.py flash` with no option is still running when its request is made, and ends after the approval with exit 0 and, as its output, the flash entry it appended to the record (`confirmed`, sequence 2) | pass | pass |
 | `test_a_request_that_returned_at_once_is_carried_out_after_the_approval` | `gate.py flash --submit` returns `pending` with the request id; approved with `console.py approve`, the gate's own process flashes and `gate.py status` reads `done`, `confirmed`, the target `known`, sequence 2 runs | pass | pass |
-| `test_recovery_marks_the_previous_image_for_the_next_start` | After `travel-term` confirmed, `previous` writes `baseline` back as a test image (its image and TLVs equal the factory image's) and it confirms itself | pass | pass |
+| `test_the_previous_image_is_not_marked_for_the_next_start` | After `travel-term` 2 confirmed, `console.py recover previous` is refused with the reason and makes no request; `baseline` 1, the previous image, written as a test image around the console is erased by MCUboot at the next `power on` (its serial log says so), and 2 runs | pass | pass |
 | `test_a_test_move` | Refused with the switch off; with it on and the battery at 11 %, the firmware reports motion enabled and `on_stand`, wheels at 0, motion off afterwards; turning the switch off, or nobody present, ends a 20 s move at once | pass | pass |
 | `test_flash.py` `ConfirmedImageWithAFailingSelfTest` | `long-multiply` as the confirmed factory image: after `power on` the image record has the known-answer bit (0x40), a test move is refused before any request, and a restored backup of that flash is `restored, self-test failed` | pass | pass |
 | `test_refusals.py` (42 tests) | Each refusal of step 1, each in its own test (a field missing and the check results with sub-tests), including an unknown signed field, a private key as the verifying key and an equal sequence number for another build (and a re-flash of the same build passing it); an approval used once and only for its digest; the physical gate checked again after the approval and right before the write; the lease changing hands during the approval wait; recovery under the flash's physical gate, before the request and before the write; a read-back mismatch leaves the target `unknown` without a retry; the lease; the state directory's modes; the record only grows; the motion switch during a flash; the console's settings, scenario and Chinese view | 42 pass | 42 pass |
@@ -514,10 +533,12 @@ that nothing was written.
 | `test_refusals.py` `Lease.test_gate_py_releases_the_lease_of_rb1_lease` | `gate.py lease release TOKEN` is refused (exit 2), `RB1_LEASE` with another token is refused, `RB1_LEASE` with the token releases the lease | pass | pass |
 | `test_flash.py` `test_a_qemu_on_a_path_with_spaces_is_refused_before_the_write_and_stopped` | A QEMU started on the flash file through a symbolic link in a folder with spaces in its name: found by its arguments, the write refused while it runs, then stopped | pass | pass |
 | `test_refusals.py` `OtherQemu` (4 tests added) | A QEMU on a path with a space is found, refused before the write and stopped; the same with several spaces, `=` and `,` (written `,,`) in the path, `-mem-path FILE`, `-object`'s JSON form and a relative path with a space; a QEMU whose `mem-path` cannot be `stat`ed refuses the write and the reconcile; `board.json` naming another flash file than `RB1_FLASH` refuses the reconcile, a symbolic link to `RB1_FLASH` gives `known` | 4 pass | 4 pass |
-| `test_refusals.py` `RecoveryAtTheTimeOfUse` (4 tests) | While the person types the digest prefix the secondary slot is replaced, the running image is replaced (the previous image no longer older), the backup file changes, or the calibration area changes: each refused at the start, after the approval, nothing written | 4 pass | 4 pass |
+| `test_refusals.py` `test_recover_previous_is_refused_with_the_reason` | `recover previous` is refused, whatever the secondary slot holds, with the reason (downgrade prevention) and the two ways back; no request, nothing written | pass | pass |
+| `test_refusals.py` `RecoveryAtTheTimeOfUse` (2 tests) | While the person types the digest prefix the backup file changes, or the calibration area changes: each refused at the start, after the approval, nothing written | 2 pass | 2 pass |
 
-`test_refusals.py` (83 tests) in 53.9 s and `test_flash.py` (14 tests) in 92.2 s on 8.2.2 (in the board image on an
-arm64 host); 91.1 s and 108.3 s on 11.1.3. Every read of a running image's self-test now waits for 2 s of firmware time.
+`test_refusals.py` (85 tests) in 84.2 s and `test_flash.py` (15 tests) in 107.2 s on 8.2.2 (in the board image on an
+arm64 host); 140.3 s and 130.9 s on 11.1.3. Every read of a running image's self-test now waits for 2 s of firmware
+time.
 
 Not tested here: the interactive console (its subcommands are); power loss during the write beyond killing the
 process (the file has no power-loss model); the real check results (#72) and the real twin version (item 3); a

@@ -116,16 +116,17 @@ def slot_state(path, off):
 
 # ---- images -----------------------------------------------------------------------------------------------------
 
-def sign(image_bin, key, sequence, confirm=False, imgtool=None):
+def sign(image_bin, key, sequence, confirm=False, imgtool=None, version="1.0.0"):
     """The signed slot image of a firmware .bin, as the robot notes give it [RB1-NOTES p.6 §5.3]: MCUboot's 512-byte
     header (--pad-header, since the image is linked 0x200 bytes into the slot), the build number as the sequence
     number, padded to the slot with the trailer magic (--pad: a pending test swap) and, for a factory image in the
-    primary slot, image-ok set (--confirm)."""
+    primary slot, image-ok set (--confirm). The version is always 1.0.0; only the boot-path tests give another, to
+    show that MCUboot compares major.minor.revision before the build number."""
     imgtool = imgtool or os.environ.get("IMGTOOL", "imgtool")
     with tempfile.TemporaryDirectory() as tmp:
         out = pathlib.Path(tmp) / "signed.bin"
         cmd = [imgtool, "sign", "--key", str(key), "--header-size", "0x200", "--pad-header", "--pad",
-               "--align", "4", "--slot-size", "0x40000", "--version", f"1.0.0+{sequence}"]
+               "--align", "4", "--slot-size", "0x40000", "--version", f"{version}+{sequence}"]
         if confirm:
             cmd.append("--confirm")
         subprocess.run(cmd + [str(image_bin), str(out)], check=True, stdout=subprocess.DEVNULL)

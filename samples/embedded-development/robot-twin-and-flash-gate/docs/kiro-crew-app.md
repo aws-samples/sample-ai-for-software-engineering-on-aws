@@ -386,7 +386,7 @@ request on 2026-11-03; IV-D17 turns that off in servers mode unless `board_decid
 | Each test move | Operator console only, for the running image's build digest | A person at the console |
 | Physical gate: battery, on its stand, a person present, not moving | Console inputs only (`console.py set`, or a scripted scenario) | A person at the console |
 | Motion switch | Console only; off at every start of the controller and after every flash or recovery (#76 "State") | A person at the console |
-| Recovery (`recover previous`, `recover backup`) and reconcile | Console only, each with an approval of its own (#76 "Recovery") | A person at the console |
+| Recovery (`recover backup`) and reconcile | Console only, each with an approval of its own (#76 "Recovery") | A person at the console |
 | Sign-off | Board, from the evidence page (step 16) | The release owner |
 | Each software release to the robot | Out of scope for the first version: there is no real robot (D1), and the app stops at the sign-off | — |
 

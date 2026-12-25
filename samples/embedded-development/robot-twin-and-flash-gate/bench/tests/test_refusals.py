@@ -312,7 +312,7 @@ class Target(fx.GateCase):
         with self.assertRaisesRegex(rs.GateError, "the target is unknown"):
             gate.power(True, self.token)
         with self.assertRaisesRegex(rs.GateError, "the target is unknown"):
-            console.recover("previous", None, "000000", "alice (test)")
+            console.recover("backup", "none.bin", "000000", "alice (test)")
         self.assertEqual(gate.state()["target"]["state"], "unknown")  # reads still work
 
     def test_an_interrupted_action_leaves_the_target_unknown(self):
@@ -695,18 +695,17 @@ class Recovery(fx.GateCase):
         self.assertRefused(lambda: console.recover("backup", src.name, mf.sha256(src.read_bytes())[:6],
                                                    "alice (test)"), "is not a backup the bench made")
 
-    def test_recover_previous_offers_only_an_older_image(self):
-        """S3: after a revert the secondary slot holds the newer image that just failed (here long-multiply,
-        sequence 3, while 1 runs); an equal sequence number is not older either."""
-        for name, seq in (("long-multiply", 3), ("travel-term", 1)):
+    def test_recover_previous_is_refused_with_the_reason(self):
+        """`recover previous` (#76) is gone, since the bootloader refuses a lower sequence number [RB1-NOTES p.6 §5.4]:
+        refused with that reason and the two ways back, whatever the secondary slot holds; no request is made."""
+        for name, seq in (("travel-term", 2), ("baseline", 1)):
             with self.subTest(seq=seq):
                 board.write_slot(self.flash, board.SECONDARY_OFF, fx.signed(name, seq))
-                info, _ = gate.previous_image(self.flash)
-                self.assertEqual(info["sequence"], seq)
-                self.assertRefused(lambda: console.recover("previous", None, info["build_digest"][:6],
-                                                           "alice (test)"),
-                                   f"the secondary slot's image (sequence {seq}) is not older than the running "
-                                   "image (sequence 1)")
+                why = self.assertRefused(lambda: console.recover("previous", None, "000000", "alice (test)"),
+                                         "there is no `recover previous`")
+                self.assertIn("downgrade prevention", why)
+                self.assertIn("`recover backup --backup FILE`", why)
+                self.assertIn("signed again with a higher sequence number", why)
         self.assertFalse(self.events("request"))
 
     def test_the_motion_switch_stays_off_and_flashing_is_shown_during_a_recovery(self):
@@ -735,8 +734,8 @@ class Recovery(fx.GateCase):
 class RecoveryAtTheTimeOfUse(fx.GateCase):
     """Review of 0578c3e: console.recover passed no check to gate.begin, so what it checked before the request was not
     checked again at the time of use, after the person typed the digest prefix. Here the flash or the backup changes
-    while the prefix is typed: refused at the start, nothing written. travel-term 2 runs; baseline 1, the previous
-    image, is in the secondary slot."""
+    while the prefix is typed: refused at the start, nothing written. travel-term 2 runs; baseline 1 is in the
+    secondary slot."""
 
     factory = ("travel-term", 2)
 
@@ -749,8 +748,7 @@ class RecoveryAtTheTimeOfUse(fx.GateCase):
 
     def recover_while(self, change, kind, backup=None):
         """console.recover, with change() done while the person types the digest prefix (the shown digest's)."""
-        shown = (gate.previous_image(self.flash)[0]["build_digest"] if kind == "previous"
-                 else mf.sha256((rs.state_dir() / "backups" / backup).read_bytes()))
+        shown = mf.sha256((rs.state_dir() / "backups" / backup).read_bytes())
         seen = {}
 
         def person(prompt):
@@ -766,19 +764,6 @@ class RecoveryAtTheTimeOfUse(fx.GateCase):
         self.assertEqual(self.flash.read_bytes(), seen["flash"], "a refused recovery changed the flash")
         self.assertEqual(rs.target()["state"], "off")
         return str(cm.exception)
-
-    def test_the_secondary_slot_replaced_while_the_prefix_is_typed(self):
-        why = self.recover_while(lambda: board.write_slot(self.flash, board.SECONDARY_OFF,
-                                                          fx.signed("long-multiply", 3)), "previous")
-        self.assertIn("the secondary slot changed since the request", why)
-        self.assertNotEqual(gate.previous_image(self.flash)[0]["sequence"], 1)
-
-    def test_the_running_image_replaced_while_the_prefix_is_typed(self):
-        """The previous rule at the time of use: baseline 1 now runs, so the secondary slot's baseline 1 is not
-        older."""
-        why = self.recover_while(lambda: board.write_slot(self.flash, board.PRIMARY_OFF,
-                                                          fx.signed("baseline", 1, confirm=True)), "previous")
-        self.assertIn("the secondary slot's image (sequence 1) is not older than the running image (sequence 1)", why)
 
     def test_the_backup_changed_while_the_prefix_is_typed(self):
         bak = gate.backup(self.flash, "test")[0]
