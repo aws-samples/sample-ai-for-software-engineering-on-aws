@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>云岛番茄大战：真机演示</title>
+<link rel="icon" href="data:," />
+<link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+<header>
+  <h1>云岛番茄<b>大战</b></h1>
+  <p>一款用 Kiro 编写、后端全部跑在 AWS Amplify 上的手机游戏</p>
+  <div class="groups" id="groups">
+    <button class="group on" data-group="0">Amplify 在游戏里做什么</button>
+    <button class="group" data-group="1">新功能怎样上架</button>
+  </div>
+</header>
+
+<div class="layout">
+  <!-- left: the live phone -->
+  <section class="stage" id="stage">
+    <div class="slot" id="phone"></div>
+    <div class="caption" id="caption">
+      <div class="where">画面来自 <b>AWS Device Farm 机房里的一台真实手机</b>，实时传到这个页面。</div>
+      <div class="how">在画面上按住鼠标，往后拉调整角度和力度，松开就扔出番茄。</div>
+    </div>
+  </section>
+
+  <!-- right: what Amplify does in this game -->
+  <section class="story">
+    <nav class="tabs" data-group="0">
+      <button class="tab on" data-i="0"><span class="n">01</span>后端由哪几部分组成<span class="bar"></span></button>
+      <button class="tab" data-i="1"><span class="n">02</span>访客怎样拿到账号<span class="bar"></span></button>
+      <button class="tab" data-i="2"><span class="n">03</span>为什么改 App 作不了弊<span class="bar"></span></button>
+      <button class="tab" data-i="3"><span class="n">04</span>改完代码怎样上线<span class="bar"></span></button>
+      <button class="tab" data-i="4"><span class="n">05</span>断网时怎样继续玩<span class="bar"></span></button>
+    </nav>
+    <nav class="tabs" data-group="1" hidden>
+      <button class="tab" data-i="5"><span class="n">01</span>Kiro 写代码<span class="bar"></span></button>
+      <button class="tab" data-i="6"><span class="n">02</span>云端打包并检查<span class="bar"></span></button>
+      <button class="tab" data-i="7"><span class="n">03</span>修复后重新检查<span class="bar"></span></button>
+      <button class="tab" data-i="8"><span class="n">04</span>负责人审批<span class="bar"></span></button>
+      <button class="tab" data-i="9"><span class="n">05</span>在真机上试用<span class="bar"></span></button>
+      <button class="tab" data-i="10"><span class="n">06</span>检查国内商店<span class="bar"></span></button>
+    </nav>
+    <div class="card" id="card">
+      <!-- 01 -->
+      <article class="chapter on">
+        <h2>这款游戏的服务器、账号和数据库，都由<em>一个 Amplify 项目</em>提供</h2>
+        <p>手机上的 App 只负责画面和操作。账号、对局匹配、排行榜这些需要联网的部分，全部部署在 AWS Amplify 上。点击下面的方块，看每一部分在游戏里做什么。</p>
+        <div class="arch" id="arch">
+          <svg viewBox="0 0 600 230" preserveAspectRatio="none">
+            <path class="flow" data-to="api" d="M150 115 C 200 115, 205 58, 250 58" />
+            <path class="flow" data-to="auth" d="M150 115 C 200 115, 205 172, 250 172" />
+            <path class="flow dim" data-to="db" d="M395 58 C 425 58, 425 58, 445 58" />
+            <path class="flow dim" data-to="host" d="M395 172 C 425 172, 425 172, 445 172" />
+          </svg>
+          <div class="amp-box"><span>一个 AWS Amplify 项目</span></div>
+          <div class="node" data-k="app" style="left:0; top:72px; width:25%; height:86px"><b>手机 App</b><small>React Native · 安卓</small></div>
+          <div class="node" data-k="api" style="left:41.5%; top:22px; width:24%; height:72px"><b>游戏服务器接口</b><small>/api · Node.js</small></div>
+          <div class="node" data-k="auth" style="left:41.5%; top:136px; width:24%; height:72px"><b>登录认证</b><small>Auth</small></div>
+          <div class="node" data-k="db" style="left:74%; top:22px; width:24%; height:72px"><b>Postgres 数据库</b><small>表结构 · 访问规则</small></div>
+          <div class="node" data-k="host" style="left:74%; top:136px; width:24%; height:72px"><b>托管与环境</b><small>测试 · 正式</small></div>
+        </div>
+        <div class="detail" id="detail"></div>
+        <div class="code"><div class="file">amplify.jsonc（整个后端的配置文件，节选）</div><pre>
+<span class="hl">"env": { "production": {}, "preview": {} },</span><span class="hl">"deploy": { "build": "... --route /api --static-dir dist" },</span><span class="hl">"backend": { "auth": { "emailAndPassword": { "enabled": true } } }</span></pre></div>
+      </article>
+
+      <!-- 02 -->
+      <article class="chapter">
+        <h2>访客点「开始游戏」，<em>不用填邮箱</em>就能拿到一个账号</h2>
+        <p>很多人不愿意先注册再试玩，所以服务器替玩家创建一个临时账号，App 自动登录。下面按顺序演示这一次点击背后发生的五件事。</p>
+        <div class="seq" id="seq">
+          <div class="lanes"><div class="lane"><span>手机 App</span></div><div class="lane"><span>游戏服务器接口</span></div><div class="lane"><span>登录认证</span></div><div class="lane"><span>数据库</span></div></div>
+        </div>
+        <div class="btns">
+          <button class="btn" id="seqPrev">上一步</button>
+          <button class="btn primary" id="seqNext">下一步</button>
+          <button class="btn" id="seqPlay">从头自动播放</button>
+        </div>
+        <div class="stepText" id="seqText"></div>
+        <div class="code"><div class="file">server/index.ts（/api/guest，节选）</div><pre>
+<span><i>// 随机邮箱和随机密码，访客不需要知道</i></span><span>const email = `guest-${randomUUID()}@guest.cloud-tomato.example`;</span><span class="hl">const { data } = await authAdmin.createUser({ email, password, name: nickname });</span><span class="hl">await db.from('profiles').insert({ id: data.user.id, nickname });</span><span>return c.json({ email, password, nickname, userId: data.user.id });</span></pre></div>
+      </article>
+
+      <!-- 03 -->
+      <article class="chapter">
+        <h2>每一次投掷都由服务器计算，<em>改了 App 也作不了弊</em></h2>
+        <p>App 只上报<b>角度、力度和道具</b>。风力、飞行轨迹和伤害都由服务器算好再写进数据库。数据库对玩家只开放查询，而且只能查自己参加的对局，相当于每个玩家拿到的是一个只读账号。点下面两个按钮比较一下。</p>
+        <div class="btns">
+          <button class="btn primary" id="fairBtn">正常扔一个番茄</button>
+          <button class="btn danger" id="cheatBtn">篡改 App，把对手血量直接改成 0</button>
+        </div>
+        <div class="lanes3">
+          <div class="box3" id="b3app">手机 App<small id="b3appSub">发送角度、力度、道具</small></div>
+          <div class="link3" id="l3a"></div>
+          <div class="box3" id="b3api">游戏服务器接口<small>计算风力和伤害</small></div>
+          <div class="link3" id="l3b"></div>
+          <div class="box3" id="b3db">数据库<small>保存血量和投掷记录</small></div>
+        </div>
+        <div class="bypass" id="bypass">被篡改的 App 绕过服务器，直接向数据库发送修改血量的请求</div>
+        <div class="verdict" id="verdict">点上面任意一个按钮开始演示。</div>
+        <div class="code"><div class="file">migrations/20261214100000_create_game_tables.sql（节选）</div><pre>
+<span>alter table public.matches enable row level security;</span><span><i>-- 玩家只能看到自己参加的对局</i></span><span class="hl">create policy "matches_select_participant" on public.matches for select</span><span class="hl">  using (auth.uid() = player1 or auth.uid() = player2);</span><span><i>-- 只授予查询权限，没有 insert、update、delete</i></span><span class="hl">grant select on public.matches to authenticated;</span></pre></div>
+      </article>
+
+      <!-- 04 -->
+      <article class="chapter">
+        <h2>改完代码，运行一条命令，<em>约 50 秒</em>就更新到正式环境</h2>
+        <p>部署命令依次完成三件事：执行还没执行过的数据库迁移文件，构建网页版和 /api 服务器，发布新版本。下面按比例回放这个项目一次真实的正式环境部署。</p>
+        <div class="cmd">aws amplifygen3 deploy --env production</div>
+        <div class="btns"><button class="btn primary" id="deployBtn">回放这次部署</button></div>
+        <div class="deploy" id="deploy">
+          <div class="phase" data-s="8.4"><span>执行数据库迁移</span><div class="track"><div class="fill"></div></div><span class="sec">8.4 秒</span></div>
+          <div class="phase" data-s="31"><span>构建网页版和 /api</span><div class="track"><div class="fill"></div></div><span class="sec">31 秒</span></div>
+          <div class="phase" data-s="7.6"><span>发布新版本</span><div class="track"><div class="fill"></div></div><span class="sec">7.6 秒</span></div>
+        </div>
+        <div class="total"><span id="deployMsg">包括排队在内，整次部署用时</span><b id="deployClock">50 秒</b></div>
+        <p style="margin-top:14px">App 里没有写死数据库地址和密钥。它启动时先向 <b>/api/config</b> 查询后端地址和公开密钥（publishable key），所以测试环境和正式环境换的只是服务器上的配置。公开密钥可以放心随 App 发布，因为它能读到什么，由上一章的数据库规则决定。</p>
+        <p class="note">测试环境（preview）和正式环境（production）在同一个配置文件里定义，两套环境的账号和数据互相隔离。</p>
+      </article>
+
+      <!-- 05 -->
+      <article class="chapter">
+        <h2>没有网络也能和电脑对战，<em>联网后战绩自动补传</em></h2>
+        <p>对战电脑的计算全部在手机上完成，不需要联网。每局结果先存在手机里，下次联网时，App 把攒下的结果一次发给 <b>/api/pc-results</b>，服务器把它们加进这个玩家在数据库里的战绩。</p>
+        <div class="btns">
+          <span class="switch" id="netSwitch"><span class="knob"></span><span id="netLabel">手机已联网</span></span>
+          <button class="btn primary" id="playBtn">和电脑打一局</button>
+        </div>
+        <div class="sim">
+          <div class="side5" id="phoneSide"><h4>手机里等待上传的战绩</h4><div class="count" id="qCount">0 局</div><div class="chips" id="queue"></div></div>
+          <div class="net" id="net">网络<div class="wire"></div><span id="netText">畅通</span></div>
+          <div class="side5"><h4>Amplify 数据库里的战绩</h4><div class="count" id="cloudCount">打败电脑 0 次，输给电脑 0 次</div><div class="chips" id="cloud"></div></div>
+        </div>
+        <p class="note">这一章是示意动画，模拟的是 App 里 src/lib/offline.ts 的逻辑，不会修改真实数据。</p>
+        <div class="code"><div class="file">src/lib/offline.ts（节选）</div><pre>
+<span>export async function syncPcResults() {</span><span>  const list = read();            <i>// 断网期间攒下的结果</i></span><span class="hl">  const { synced } = await api('/api/pc-results', { results: list });</span><span>  <i>// 上传成功才从手机里删掉；失败就留到下次联网</i></span><span class="hl">  localStorage.setItem(KEY, JSON.stringify(read().slice(list.length)));</span><span>}</span></pre></div>
+      </article>
+
+      <!-- release 1 -->
+      <article class="chapter">
+        <h2>把需求写成几句话，<em>Kiro 写出每日签到功能</em></h2>
+        <p>需求是：每天签到领一个道具，连续签到 7 天送西瓜炸弹，日期以服务器为准。</p>
+        <div class="two">
+          <ol class="steps">
+            <li data-n="1"><span><b>Kiro 写需求文档，由人确认</b>审核时发现游戏名写错了，退回后由 Kiro 改正</span></li>
+            <li data-n="2"><span><b>Kiro 写设计文档和任务清单</b>确认之后才开始写代码</span></li>
+            <li data-n="3"><span><b>Kiro 完成 6 个任务</b>包括数据库表、服务器接口、手机页面和检查脚本</span></li>
+            <li data-n="4"><span><b>Kiro 指出并修复一个缺陷</b>对局中途签到，新道具原本可能丢失</span></li>
+          </ol>
+          <figure class="clip"><video src="/media/kiro-review.mp4" muted playsinline loop preload="none"></video><figcaption>Kiro 实际操作录像：等待人确认需求，再写设计和任务清单。实际约 8 分钟，已加速。</figcaption></figure>
+        </div>
+        <p class="note" style="margin-top:10px">三份文档在代码仓库的 reference-project/.kiro/specs/daily-checkin 目录里。</p>
+      </article>
+
+      <!-- release 2 -->
+      <article class="chapter">
+        <h2>云端打包后，<em>按 Google Play 的要求检查 8 项</em></h2>
+        <p>上架要求写在一份检查清单（规则包）里，每一项都注明官方依据。AWS CodeBuild 打包安卓安装包，检查程序再逐项核对。只要有一项没有通过，流程就停止。</p>
+        <div class="btns"><button class="btn primary" id="checkBtn">重新播放第一次检查</button></div>
+        <div class="checks" id="checks"></div>
+        <div class="result" id="checkResult"></div>
+      </article>
+
+      <!-- release 3 -->
+      <article class="chapter">
+        <h2>Kiro 修复没有通过的 6 项，<em>然后重新检查</em></h2>
+        <p>检查报告写明每一项的现状和修改方法。开发人员把报告交给 Kiro，它用 17 分钟改完，运行命令之前会先请求许可。</p>
+        <div class="btns"><button class="btn primary" id="fixBtn">重新播放修复过程</button><button class="btn" id="fixClipBtn">看 Kiro 修复时的录像</button></div>
+        <div id="fixTable"><div class="fixes" id="fixes"></div><div class="result" id="fixResult"></div></div>
+        <figure class="clip" id="fixClip" hidden><video src="/media/kiro-fix.mp4" muted playsinline loop preload="none"></video><figcaption>Kiro 实际操作录像：按检查报告逐项修复。实际 17 分 9 秒，已加速。</figcaption></figure>
+      </article>
+
+      <!-- release 4 -->
+      <article class="chapter">
+        <h2>发布负责人批准之后，<em>安装包才会存入待上传区</em></h2>
+        <p>8 项全部通过后，AWS CodePipeline 停在审批环节。负责人先看检查报告，也可以先在左边的真机上试用，再决定是否批准。没有人批准，后面的步骤就不会执行。</p>
+        <div class="btns"><button class="btn primary" id="approveBtn">演示批准</button><a class="btn" id="pipelineLink" target="_blank" rel="noopener" hidden>打开我部署的流水线</a></div>
+        <div class="gate">
+          <div class="box3 ok">检查通过<small>8 项全部符合要求</small></div><div class="link3 go"></div>
+          <div class="box3 wait" id="gateWait">等待批准<small>由发布负责人决定</small></div><div class="link3" id="gateLink"></div>
+          <div class="box3" id="gateStore">待上传区<small>安装包和检查报告</small></div><div class="link3"></div>
+          <div class="box3 todo">Google Play 内部测试<small>这个样例还没有实现上传</small></div>
+        </div>
+        <div class="verdict" id="gateText"></div>
+      </article>
+
+      <!-- release 5 -->
+      <article class="chapter">
+        <h2>在<em>左边的真机</em>上试用每日签到</h2>
+        <p>真机上安装的就是流水线打包并检查过的安装包。请按顺序操作，服务器收到请求后会自动打勾。</p>
+        <div class="two">
+          <ol class="steps" id="tryList">
+            <li data-n="1" data-route="POST /api/guest"><span><b>点「开始游戏」</b>服务器为你创建一个临时账号</span></li>
+            <li data-n="2" data-route="POST /api/checkin"><span><b>点「每日签到」，再点「签到」</b>领到一个三连番茄，放进背包</span></li>
+            <li data-n="3" data-route="POST /api/match"><span><b>返回首页，点「在线对战」</b>签到领到的道具会带进这一局</span></li>
+          </ol>
+          <div class="facts">
+            <div><b>今天不能重复领取。</b>测试时同时发出 5 个签到请求，服务器也只发一次道具。</div>
+            <div><b>修改手机日期没有用。</b>服务器按北京时间判断今天是哪一天，不看手机上的日期。</div>
+            <div><b>在线对战需要两个人。</b><span id="webLink">用电脑浏览器打开网页版游戏，</span>也点「在线对战」，就能和这台手机配到同一局。</div>
+          </div>
+        </div>
+      </article>
+
+      <!-- release 6 -->
+      <article class="chapter">
+        <h2>换成国内应用商店的规则包，<em>列出还缺什么</em></h2>
+        <p>检查程序不用改，只换一份规则包，就能按国内商店的 9 项要求检查同一次打包生成的 APK。这份报告只供参考，不会阻止 Google Play 的发布流程。</p>
+        <div class="cols3">
+          <div class="col3"><h4>4 项已经符合要求</h4><ul><li>正式包名和正式签名</li><li>App 内可以注销账号</li><li>提供隐私政策（草稿，需要法务确认）</li><li>安装包是 APK 格式</li></ul></div>
+          <div class="col3 code3"><h4>2 项缺功能，需要改代码</h4><ul><li>首次打开时先征得用户同意隐私政策</li><li>实名认证后才能登录，现在允许游客进入</li></ul></div>
+          <div class="col3 paper"><h4>3 项缺材料，由公司办理</h4><ul><li>游戏版号</li><li>软件著作权登记证书</li><li>App 备案号</li></ul></div>
+        </div>
+        <div class="result">缺功能的 2 项可以继续交给 Kiro 开发，缺材料的 3 项需要公司去办理。</div>
+        <p class="note" style="margin-top:10px">规则包根据公开法规编写，各家商店的要求不同，正式提交前请由负责发布的同事和法务核对。</p>
+      </article>
+    </div>
+
+    <!-- live data from the Amplify backend -->
+    <section class="live">
+      <h3>Amplify 后端此刻的数据 <small id="liveSrc">正在读取…</small></h3>
+      <div class="metrics">
+        <div class="metric"><b id="mPlayers">–</b><span>注册玩家</span></div>
+        <div class="metric"><b id="mToday">–</b><span>今天的在线对局</span></div>
+        <div class="metric"><b id="mActive">–</b><span>正在进行的对局</span></div>
+        <div class="metric board" id="board"></div>
+      </div>
+      <div class="log">
+        <div class="logHead">游戏服务器刚刚处理的请求 <small>左边手机上的每一次操作，都会在这里出现一行</small></div>
+        <div class="logRows" id="log"><div class="empty">等待第一个请求…</div></div>
+      </div>
+    </section>
+  </section>
+</div>
+
+<script src="/phone.js"></script>
+<script src="/release.js"></script>
+<script src="/page.js"></script>
+</body>
+</html>

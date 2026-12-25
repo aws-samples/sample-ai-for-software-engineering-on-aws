@@ -1,72 +1,6 @@
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Live phone on AWS Device Farm</title>
-<style>
-  * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; }
-  body {
-    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-    color: #fff;
-    background: radial-gradient(1200px 700px at 50% -10%, #1d4f86 0%, #0d2b4d 55%, #071a30 100%);
-    display: flex; flex-direction: column; overflow: hidden;
-  }
-  header { text-align: center; padding: 3vh 24px 1vh; }
-  h1 { margin: 0; font-size: clamp(22px, 2.6vw, 40px); font-weight: 900; letter-spacing: 0.04em; }
-  header p { margin: 0.8vh 0 0; color: #bcd6ee; font-size: clamp(13px, 1.15vw, 18px); }
-  main {
-    flex: 1; display: flex; align-items: center; justify-content: center;
-    gap: 3vw; padding: 0 3vw 3vh; flex-wrap: wrap;
-  }
-  .slot { display: flex; flex-direction: column; align-items: center; gap: 1.6vh; }
-  /* A landscape Pixel: rounded body, thin bezel, buttons on the top edge, punch-hole camera at the left. */
-  .phone {
-    position: relative; padding: var(--bezel); border-radius: var(--radius);
-    background: linear-gradient(145deg, #3a4048 0%, #16191d 38%, #0b0c0e 100%);
-    box-shadow: 0 0 0 2px #4a515b inset, 0 0 0 1px #000, 0 30px 70px rgba(0,0,0,0.55), 0 8px 20px rgba(0,0,0,0.4);
-  }
-  .phone::before, .phone::after {
-    content: ""; position: absolute; top: calc(var(--bezel) * -0.32); height: calc(var(--bezel) * 0.42);
-    background: linear-gradient(#5b636e, #2a2f35); border-radius: 4px 4px 0 0;
-  }
-  .phone::before { left: 18%; width: 7%; }   /* power */
-  .phone::after { left: 28%; width: 15%; }   /* volume */
-  .screen {
-    position: relative; overflow: hidden; background: #000;
-    border-radius: calc(var(--radius) - var(--bezel) * 0.85);
-  }
-  canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: pointer; }
-  .camera {
-    position: absolute; left: 1.4%; top: 50%; width: 1.6%; aspect-ratio: 1; transform: translateY(-50%);
-    border-radius: 50%; background: radial-gradient(circle at 35% 35%, #2b3440, #000 60%); pointer-events: none;
-  }
-  .overlay {
-    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-    background: rgba(7, 26, 48, 0.88); color: #bcd6ee; font-size: clamp(14px, 1.3vw, 20px); text-align: center;
-    padding: 0 10%; line-height: 1.6;
-  }
-  .overlay[hidden] { display: none; }
-  .caption { display: flex; align-items: center; gap: 12px; font-size: clamp(14px, 1.25vw, 20px); }
-  .model { font-weight: 800; }
-  .meta { color: #bcd6ee; }
-  .live { display: inline-flex; align-items: center; gap: 6px; color: #ffd43b; font-weight: 700; }
-  .live::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: #ff5a4a; box-shadow: 0 0 0 0 rgba(255,90,74,0.7); animation: pulse 1.6s infinite; }
-  @keyframes pulse { 70% { box-shadow: 0 0 0 9px rgba(255,90,74,0); } 100% { box-shadow: 0 0 0 0 rgba(255,90,74,0); } }
-  footer { position: fixed; right: 18px; bottom: 12px; color: rgba(255,255,255,0.4); font-size: 12px; }
-</style>
-</head>
-<body>
-<header>
-  <h1>Live phone on AWS Device Farm</h1>
-  <p>This is a real phone in an AWS data center. Press, drag and release on the picture to use it.</p>
-</header>
-<main></main>
-<footer id="stats"></footer>
-<script>
-const main = document.querySelector('main');
-const stats = document.getElementById('stats');
+// The left side of the page: the phone's live picture, and the touches that go back to it.
+
+const $ = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const hex = (n) => n.toString(16).padStart(2, '0');
 
@@ -81,19 +15,17 @@ function codecOf(data) {
 }
 
 function build(dev) {
-  const slot = document.createElement('div');
-  slot.className = 'slot';
+  const slot = $('phone');
   slot.innerHTML = `
-    <div class="phone"><div class="screen"><canvas></canvas><div class="camera"></div>
-      <div class="overlay">Connecting to the phone…</div></div></div>
-    <div class="caption"><span class="model"></span>
-      <span class="meta">AWS Device Farm, US West (Oregon)</span><span class="live">Live</span></div>`;
-  main.appendChild(slot);
+    <div class="phone"><div class="screen"><canvas></canvas><div class="camera"></div><div class="touch-dot"></div>
+      <div class="overlay">正在连接 Device Farm 上的真机…</div></div></div>
+    <div class="label"><span class="model"></span><span class="pill"><span class="dot"></span><span class="fps">实时画面</span></span></div>`;
   const phone = slot.querySelector('.phone');
   const screen = slot.querySelector('.screen');
   const canvas = slot.querySelector('canvas');
   const overlay = slot.querySelector('.overlay');
   const model = slot.querySelector('.model');
+  const dot = slot.querySelector('.touch-dot');
   const ctx = canvas.getContext('2d');
   const view = { dev, frames: 0 };
 
@@ -101,11 +33,11 @@ function build(dev) {
     const d = view.dev;
     const crop = d.width ? d.navBar / d.width : 0; // the navigation bar is cut off on the right
     const aspect = d.width ? (d.width * (1 - crop)) / d.height : 2.1;
-    // As large as the window allows.
-    const availW = window.innerWidth * 0.94;
-    const availH = window.innerHeight * 0.72;
-    let w = Math.min(availW * 0.94, availH * aspect);
-    const bezel = Math.max(8, w * 0.018);
+    // As large as the left column allows: the phone's height is w / aspect plus a bezel above and below.
+    const availW = $('stage').clientWidth;
+    const availH = $('stage').clientHeight - $('caption').offsetHeight - 60;
+    let w = Math.min(availW * 0.96, (availH * 0.97) / (1 / aspect + 0.032));
+    const bezel = Math.max(7, w * 0.016);
     w = Math.min(w, availW - bezel * 2);
     phone.style.setProperty('--bezel', bezel + 'px');
     phone.style.setProperty('--radius', bezel * 3.4 + 'px');
@@ -172,7 +104,7 @@ function build(dev) {
         console.warn(e);
       }
       overlay.hidden = false;
-      overlay.textContent = 'The connection was lost. Reconnecting…';
+      overlay.textContent = '和真机的连接断开了，正在重新连接…';
       codec = '';
       needKey = true;
       await sleep(1500);
@@ -201,36 +133,39 @@ function build(dev) {
     const crop = d.width ? d.navBar / d.width : 0;
     const x = ((e.clientX - r.left) / r.width) * (1 - crop);
     const y = (e.clientY - r.top) / r.height;
+    dot.style.left = e.clientX - r.left + 'px';
+    dot.style.top = e.clientY - r.top + 'px';
     const last = queue[queue.length - 1];
     if (type === 'move' && last && last.type === 'move') queue[queue.length - 1] = { type, x, y };
     else queue.push({ type, x, y });
     pump();
   }
   let pressed = false;
-  canvas.addEventListener('pointerdown', (e) => { pressed = true; canvas.setPointerCapture(e.pointerId); push('down', e); });
+  canvas.addEventListener('pointerdown', (e) => { pressed = true; dot.classList.add('on'); canvas.setPointerCapture(e.pointerId); push('down', e); });
   canvas.addEventListener('pointermove', (e) => { if (pressed) push('move', e); });
-  const release = (e) => { if (!pressed) return; pressed = false; push('up', e); };
+  const release = (e) => { if (!pressed) return; pressed = false; dot.classList.remove('on'); push('up', e); };
   canvas.addEventListener('pointerup', release);
   canvas.addEventListener('pointercancel', release);
 
   view.update = (d) => {
     const changed = d.width !== view.dev.width || d.navBar !== view.dev.navBar;
     view.dev = d;
-    model.textContent = d.model;
+    model.textContent = d.model ? `${d.model} 真机` : '';
     if (d.state !== 'live') {
       overlay.hidden = false;
       overlay.textContent = d.state === 'offline'
-        ? 'The phone is not attached. Check that the Device Farm session is running and that devicefarm-connect has attached it.'
-        : 'Connecting to the phone…';
+        ? '还没有连上真机。请确认 start.sh 还在运行，Device Farm 会话没有结束。'
+        : '正在连接 Device Farm 上的真机…';
     }
     if (changed) resize();
   };
+  view.showFps = (text) => (slot.querySelector('.fps').textContent = text);
   return view;
 }
 
 (async () => {
   if (!('VideoDecoder' in window)) {
-    main.textContent = 'This browser cannot decode the video. Open this page in a current version of Chrome or Edge.';
+    $('phone').textContent = '这个浏览器不能播放真机画面，请用最新版 Chrome 或 Edge 打开。';
     return;
   }
   let view;
@@ -239,12 +174,9 @@ function build(dev) {
       const dev = await (await fetch('/phone', { cache: 'no-store' })).json();
       view ??= build(dev);
       view.update(dev);
-      stats.textContent = `${view.frames} fps`;
+      view.showFps(`每秒 ${view.frames} 帧`);
       view.frames = 0;
     } catch {}
     await sleep(1000);
   }
 })();
-</script>
-</body>
-</html>

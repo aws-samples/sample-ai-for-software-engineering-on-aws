@@ -1,8 +1,8 @@
 #!/bin/bash
-# Ends the session that start.sh opened, which stops the billing. Safe to run more than once.
+# Ends the phone session that start.sh opened, which stops its billing. Safe to run more than once.
+# The game and the pipeline stay in your account; ./delete.sh removes them.
 set -uo pipefail
-state="${XDG_CACHE_HOME:-$HOME/.cache}/mobile-device-viewer"
-export AWS_REGION=us-west-2 AWS_PAGER=""
+. "$(cd "$(dirname "$0")" && pwd)/common.sh"
 
 if [ -s "$state/server.pid" ]; then
   pid=$(cat "$state/server.pid")

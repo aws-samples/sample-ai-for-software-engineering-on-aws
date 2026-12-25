@@ -4,23 +4,28 @@
 // Device Connect (devicefarm-connect) makes the phone of a remote access session appear to the local
 // adb. This server runs the phone's own `screenrecord` over adb, which streams H.264, cuts the stream
 // into frames, and sends the frames to the page, which decodes them with WebCodecs. Pointer events
-// from the page go back to the phone as `input motionevent` commands.
+// from the page go back to the phone as `input motionevent` commands. Next to the phone, the page
+// explains the game and shows live data, which this server fetches from the game's backend.
 //
 // start.sh runs this for you. To use a phone that is already attached:
-//   ADB_PORT=5038 node server.mjs        then open http://localhost:8090
+//   APP_URL=https://<your app>.amplify.app ADB_PORT=5038 node server.mjs    then open http://localhost:8090
 // It has no dependencies beyond Node.js 20 or later and adb.
 
 import http from 'node:http';
 import { spawn, execFile } from 'node:child_process';
 import fs from 'node:fs';
+import path from 'node:path';
 
 const PORT = Number(process.env.VIEWER_PORT ?? 8090);
 const ADB = process.env.ADB ?? 'adb';
 const ADB_PORT = process.env.ADB_PORT ?? '5038'; // port of the Device Connect bridge
+const APP_URL = (process.env.APP_URL ?? '').replace(/\/$/, ''); // the game's backend on AWS Amplify
+const PIPELINE_URL = process.env.PIPELINE_URL ?? ''; // link to the release pipeline in the AWS console
 const BIT_RATE = process.env.BIT_RATE ?? '4M';
 const SCALE = Number(process.env.SCALE ?? 0.5); // stream at half the phone's resolution
 const MAX_BACKLOG = 1024 * 1024; // bytes waiting for one slow page before it starts skipping frames
 const MAX_INPUT = 64 * 1024; // bytes in one batch of pointer events
+const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.mp4': 'video/mp4' };
 const ACTIONS = new Map([['down', 'DOWN'], ['move', 'MOVE'], ['up', 'UP']]);
 
 const adbArgs = (args) => ['-P', ADB_PORT, ...args];
@@ -235,7 +240,40 @@ class Phone {
 }
 
 const phone = new Phone();
-const page = fs.readFileSync(new URL('./index.html', import.meta.url));
+// The files of the page. Nothing else in the folder is served.
+const FILES = new Map(
+  ['index.html', 'style.css', 'phone.js', 'release.js', 'page.js', 'media/kiro-review.mp4', 'media/kiro-fix.mp4'].map((name) => [
+    name === 'index.html' ? '/' : `/${name}`,
+    { type: TYPES[path.extname(name)], body: fs.readFileSync(new URL(name, import.meta.url)) },
+  ]),
+);
+
+// Browsers ask for parts of a video ("Range: bytes=0-"), and Safari and Chrome need them to loop it.
+function sendFile(req, res, { type, body }) {
+  const headers = { 'content-type': type, 'cache-control': 'no-store', 'accept-ranges': 'bytes' };
+  const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
+  const from = Number(range?.[1] ?? 0);
+  if (!range || from >= body.length) return res.writeHead(200, headers).end(body);
+  const to = Math.min(range[2] ? Number(range[2]) : body.length - 1, body.length - 1);
+  res.writeHead(206, { ...headers, 'content-range': `bytes ${from}-${to}/${body.length}` }).end(body.subarray(from, to + 1));
+}
+
+function sendJson(res, status, value) {
+  res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(value));
+}
+
+// The page cannot read the game's backend from another origin, so this server asks for it.
+async function fromApp(res, route, extra = () => ({})) {
+  try {
+    if (!APP_URL) throw new Error('APP_URL is not set');
+    const start = Date.now();
+    const r = await fetch(APP_URL + route, { signal: AbortSignal.timeout(8000) });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    sendJson(res, 200, { ...(await r.json()), ...extra(Date.now() - start) });
+  } catch (e) {
+    sendJson(res, 502, { error: e.message });
+  }
+}
 
 // The server listens on this computer only. These two checks also keep other web sites open in the
 // same browser from watching or touching the phone: a foreign Origin, or a foreign host name that
@@ -249,13 +287,14 @@ function allowed(req) {
 
 const server = http.createServer((req, res) => {
   if (!allowed(req)) return res.writeHead(403).end('forbidden');
-  const route = `${req.method} ${req.url.split('?')[0]}`;
-  if (route === 'GET /') {
-    return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(page);
-  }
-  if (route === 'GET /phone') {
-    return res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(phone.info()));
-  }
+  const url = new URL(req.url, 'http://localhost');
+  const route = `${req.method} ${url.pathname}`;
+  const file = req.method === 'GET' && FILES.get(url.pathname);
+  if (file) return sendFile(req, res, file);
+  if (route === 'GET /phone') return sendJson(res, 200, phone.info());
+  if (route === 'GET /config') return sendJson(res, 200, { pipelineUrl: PIPELINE_URL });
+  if (route === 'GET /app/screen') return fromApp(res, '/api/screen', (latencyMs) => ({ latencyMs, source: APP_URL }));
+  if (route === 'GET /app/events') return fromApp(res, `/api/events?after=${Number(url.searchParams.get('after')) || 0}`);
   if (route === 'GET /video') {
     req.socket.setNoDelay(true);
     res.writeHead(200, { 'content-type': 'application/octet-stream', 'cache-control': 'no-store' });
