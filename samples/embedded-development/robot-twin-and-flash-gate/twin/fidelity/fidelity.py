@@ -64,9 +64,10 @@ def sha256(path):
 
 # ------------------------------------------------------------------------------------------------------- dataset
 
-def read_dataset(root, manifest_sha256):
+def read_dataset(root, manifest_sha256, acs=ACS, columns=()):
     """The episodes of the frozen dataset: [{index, t, state columns, verdict}], and its side file. Refused if the
-    manifest is not the frozen one, a file differs from it, a file is missing or one is not listed."""
+    manifest is not the frozen one, a file differs from it, a file is missing or one is not listed. acs are the
+    criteria of the verdict columns and columns the episodes table's own columns to add (the recorded drives')."""
     root = pathlib.Path(root)
     man = root / "manifest.json"
     if not man.is_file():
@@ -91,7 +92,8 @@ def read_dataset(root, manifest_sha256):
     for i, e in enumerate(eps["episode_index"]):
         a, b = eps["dataset_from_index"][i], eps["dataset_to_index"][i]
         ep = {"index": e, "t": np.asarray(data["timestamp"][a:b], dtype=float),
-              "verdict": {ac: bool(eps[f"rb1/verdict/{ac}"][i]) for ac in ACS}}
+              "verdict": {ac: bool(eps[f"rb1/verdict/{ac}"][i]) for ac in acs}}
+        ep.update({col: eps[col][i] for col in columns})
         for j, name in enumerate(STATE):
             ep[name] = state[a:b, j]
         out.append(ep)

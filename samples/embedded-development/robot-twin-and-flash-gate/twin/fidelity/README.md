@@ -37,6 +37,27 @@ peak tilt and time to recover, their errors, both verdicts, the guard band and J
 A PyPI mirror can be given to the image build with `--build-arg PIP_INDEX_URL=<mirror>/simple`; `requirements.txt` pins
 PyPI's SHA-256 of each wheel.
 
+## The recorded drives (not judged yet)
+
+`drive_fidelity.py` measures the twin's error against the frozen recorded drives in `../data/recorded-drives/` as
+[`../verification-plan.md`](../verification-plan.md) §9 defines it: the recorded metrics from the trace and the stop
+command's time in the main computer's log (§9.2), the replay with `drive.py` and the recording's initial tilt and
+battery voltage, seeds 1 to 5 (§9.4; BLOCKED when a drive command was not sent 1.0 s after the release), D1 to D4 with
+the guard band listed and not counted (§9.3), and how the result is used: S_err, S⁺, T_max and the largest stop travel
+by speed from `drive-spread/all-draws/`, L, the proposals (a) to (c), A⁺ and Q⁺ (§9.7). It runs only with twin
+`rb1-twin-14bae3fe2eb7`, and is BLOCKED until `checks/limits.json` has the recorded drives' manifest SHA-256 as
+`drive_dataset_manifest_sha256`:
+
+```bash
+docker run --rm -u "$(id -u):$(id -g)" -v "$PWD":/sample:ro -v "$RUN":/run-out -w /sample rb1-twin-fidelity \
+  python3 twin/fidelity/drive_fidelity.py --run /run-out/candidates/baseline --results /run-out/results
+docker run --rm -u "$(id -u):$(id -g)" -e RB1_CANDIDATES=/run-out/candidates -v "$PWD":/sample:ro \
+  -v "$RUN":/run-out -w /sample/twin/fidelity/tests rb1-twin-fidelity python -m unittest -v test_drive_fidelity
+```
+
+`results/drive-fidelity.json` has the layout of `fidelity.json`. The tests use made-up recordings and twin results
+only, never the recorded drives.
+
 ## Last run: the final validation set (judged once)
 
 2026-12-21, on a Mac (Apple silicon, Docker Desktop, linux/arm64), image `rb1-twin-fidelity` (local image ID
