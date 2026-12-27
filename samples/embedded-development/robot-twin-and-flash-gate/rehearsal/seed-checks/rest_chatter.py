@@ -24,7 +24,7 @@ import statistics
 import sys
 
 WINDOW = 300  # loop cycles, 1.5 s at 5 ms
-NAMES = ["baseline", "travel-term", "capped-recovery", "long-multiply"]
+NAMES = ["baseline", "travel-term", "capped-recovery", "long-multiply", "travel-term-uncompensated"]
 _twin = None
 
 
