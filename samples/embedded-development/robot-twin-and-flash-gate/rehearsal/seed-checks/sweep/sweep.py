@@ -23,7 +23,7 @@ SAMPLE = pathlib.Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(SAMPLE / "twin" / "harness"))
 import push  # noqa: E402
 
-NAMES = ["baseline", "travel-term", "capped-recovery", "long-multiply"]
+NAMES = ["baseline", "travel-term", "capped-recovery", "long-multiply", "travel-term-uncompensated"]
 IMPULSES = [round(0.35 + 0.025 * i, 3) for i in range(11)]  # 0.35 to 0.60 N*s
 _twin = None
 

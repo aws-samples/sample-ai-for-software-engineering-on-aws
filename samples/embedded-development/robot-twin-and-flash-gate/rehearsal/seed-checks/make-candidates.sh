@@ -10,7 +10,8 @@
 # (reference-project/CMakeLists.txt keeps them off it); the script checks that it links no sanitizer runtime.
 # Writes $OUT/<name>/candidate.json and prints one table. Run in the build environment (reference-project/tools/
 # Dockerfile), from anywhere:
-#   OUT=/out rehearsal/seed-checks/make-candidates.sh [baseline travel-term capped-recovery long-multiply]
+#   OUT=/out rehearsal/seed-checks/make-candidates.sh [baseline travel-term capped-recovery long-multiply
+#       travel-term-uncompensated]
 # SOURCE_COMMIT overrides the commit recorded in candidate.json (`git rev-parse HEAD` of the sample, else "unknown").
 # Exits 2 on an unknown candidate name (before anything is written), non-zero if a candidate's edits do not apply, a
 # build fails, the analysers report anything or a test fails.
