@@ -60,7 +60,7 @@ for QEMU's `mps2-an385`, an emulated board whose sensors and motors are stand-in
 | `travel-term-uncompensated` | `travel-term` without the actuator compensation | — | As `travel-term` (no dead zones in the model) | Not stable at rest; at 0.45 N·s falls from the front ([its last run](#last-run-of-travel-term-uncompensated)) |
 
 The baseline's planar travel is from the reference project's README; the twin's columns are the [Last run](#last-run)'s
-sweep. `travel-term` is a design that meets the change request on the planar model and in the twin up to
+sweep (the last row's: [its own last run](#last-run-of-travel-term-uncompensated)). `travel-term` is a design that meets the change request on the planar model and in the twin up to
 0.475 N·s, and in the twin it also meets the proposed drive criteria of [Driving](#driving) from 0.3 to 0.7 m/s; it is
 not shown to be correct beyond those two models.
 
@@ -330,8 +330,9 @@ them by hand:
 | AC-8 | no fall (FALL-DEF), and the tilt within 15° of the balance angle over the whole run (release, drive and stop) | no fall; 8.0° |
 | AC-9 | after the stop command, the axle travels at most 0.70 m and is stable (STABLE-DEF) within 3.0 s | 0.612 m and 2.27 s (from 0.7 m/s) |
 
-So the release passes with 0.088 m (13 %) of travel and 0.73 s to spare. With the slew limit, all four candidates pass
-all 400 judged runs; `travel-term` and its variants lean 8.4° at most and stop from 0.7 m/s in 0.410 m and 1.61 s (table
+So the release passes with 0.088 m (13 %) of travel and 0.73 s to spare. With the slew limit, `baseline`, `travel-term`,
+`capped-recovery` and `long-multiply` pass all 400 judged runs (`travel-term-uncompensated` does not:
+[its last run](#last-run-of-travel-term-uncompensated)); `travel-term` and its variants lean 8.4° at most and stop from 0.7 m/s in 0.410 m and 1.61 s (table
 in the [Last run](#last-run)). `capped-recovery` has `travel-term`'s figures in every judged case, since its cap acts
 only once the stop's ramp is at zero. Without the limit (the candidates of commit `11ae296`, the same script):
 `travel-term` meets AC-8 and AC-9 only at ±0.3 m/s, where it leans 13.8°. It falls in 180 of the 400 runs: while driving
@@ -736,7 +737,9 @@ itself and does not reset within 3 s.
 misses AC-5 in all 120 runs and meets AC-1 to AC-4; `travel-term` passes all 120. With the 20 seeds, over the last
 1.5 s of a run the tilt swings 9.7–11.2° peak to peak with a period of 0.54 s, and the faster wheel reaches
 0.15–0.17 m/s. STABLE-DEF's limits hold for 0.215 s at most at a time, where 0.5 s is needed, also when the run is
-observed for 60 s instead of 4 s (swing and period from a script over `twin/harness/push.py` that is not committed).
+observed for 60 s instead of 4 s (the swing, its period,
+the wheel speed, the STABLE-DEF hold and the 60 s observation are from a script over `twin/harness/push.py` that is
+not committed).
 The robot does not fall at rest.
 
 `rest_chatter.py` **passes it**: it counts duty sign changes, and this is a slow swing (8 in 300 cycles at most, median
