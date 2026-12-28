@@ -11,6 +11,7 @@
   gate.py target | supply | statedir | since     reads (target: exit 0 only when known)
   gate.py can-power                              exit 0 when QEMU may be started or stopped (target off or known)
   gate.py fresh-boot | off | unknown --why W     target state changes made by the bench itself
+  gate.py mismatch --why W --since S             unknown; refused while an action runs or if the target changed since S
   gate.py record EVENT [--detail D]              one more entry in the action record
   gate.py hold [--brief] -- COMMAND...           COMMAND with the state lock held; refused while an action runs
                                                  (--brief: the refusal names the action only)
@@ -71,6 +72,8 @@ def main():
             bs.set_target("known", "booted from the pristine image; no build installed", note=a.detail)
         elif a.cmd == "off":
             bs.set_target("off", a.why or "the emulated CC-1 was stopped")
+        elif a.cmd == "mismatch":
+            bs.mismatch(a.why, a.since)
         elif a.cmd == "unknown":
             bs.set_target("unknown", a.why)
         elif a.cmd == "record":
