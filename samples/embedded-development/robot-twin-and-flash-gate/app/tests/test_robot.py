@@ -6,6 +6,7 @@ only read; the bootloader's files go to sbom.sh with the SHA-256 their record gi
 import asyncio
 import hashlib
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -92,6 +93,52 @@ def test_the_bootloader_goes_to_sbom_with_the_sha256_its_record_gives(tmp_path, 
     (boot / "bootloader.map").write_bytes(b"another map")  # not the one the record names
     why = asyncio.run(robot.hand_over_bootloader(t["robot"], t, results, sample / "reference-project", "a" * 40))
     assert "bootloader.map" in why
+
+
+def test_the_bootloader_and_push_containers_write_only_the_rounds_results_and_no_link_left_there(tmp_path, monkeypatch):
+    """As in-vehicle #107: the run's folder is read-only to the containers the app starts for a round, only that
+    round's results are writable, and the app writes no file through a link a container left in them."""
+    sample = scenario(tmp_path)
+    t = team(sample, tmp_path / "bench")
+    boot = tmp_path / "bench" / "mcuboot"
+    boot.mkdir(parents=True)
+    files = {n: n.encode() * 3 for n in robot.BOOTLOADER_FILES}
+    for n, b in files.items():
+        (boot / n).write_bytes(b)
+    (boot / robot.BOOTLOADER_RECORD).write_text(json.dumps({"files": {n: sha(b) for n, b in files.items()}}))
+    root = tmp_path / "runs" / "r1"
+    results = root / "results" / "1"
+    (results / "artifacts").mkdir(parents=True)
+    lib = b"\x7fELF twin library"
+    (results / "artifacts" / "librb1_fil.so").write_bytes(lib)
+    (results / "build.json").write_text(json.dumps({"check": "build", "verdict": "PASS", "commit": "c" * 40, "local": False,
+                                                    "details": {"artifacts": {"twin_library": {
+                                                        "path": "librb1_fil.so", "sha256": sha(lib)}}}}))
+    outside, away = tmp_path / "outside", tmp_path / "away"
+    outside.write_text("untouched\n")
+    away.mkdir()
+    for name in (f"artifacts/{robot.BOOTLOADER_FILES[0]}", f"artifacts/{robot.BOOTLOADER_RECORD}", "push.cmd",
+                 "push-summary.json"):
+        (results / name).symlink_to(outside)
+    (results / robot.TWIN_RUN).symlink_to(away)
+    ran = []
+
+    async def fake_exec(cmd, log, timeout, name, runner=None):
+        ran.append(" ".join(cmd) + " ")
+        if "--image" in cmd:
+            Path(cmd[cmd.index("--out") + 1]).write_text("{}")
+        return 0, ""
+    monkeypatch.setattr(checks_mod, "_exec", fake_exec)
+    assert asyncio.run(robot.hand_over_bootloader(t["robot"], t, results, sample / "reference-project", "a" * 40)) == ""
+    assert robot.stage_twin(results) == ""
+    assert asyncio.run(robot.push_tests(t, results))["verdict"] == "PASS"
+    assert outside.read_text() == "untouched\n" and os.listdir(away) == []
+    assert not [p for p in results.rglob("*") if p.is_symlink()]
+    assert (results / "artifacts" / robot.BOOTLOADER_FILES[0]).read_bytes() == files[robot.BOOTLOADER_FILES[0]]
+    assert len(ran) == 2
+    for line in ran:
+        assert f"-v {root}:{root}:ro " in line and f"-v {results}:{results} " in line, line
+        assert f"-v {root}:{root} " not in line, line
 
 
 def test_the_twin_build_is_staged_from_the_library_build_sh_recorded(tmp_path):

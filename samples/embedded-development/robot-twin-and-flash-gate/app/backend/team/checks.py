@@ -32,7 +32,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from . import gitwork
+from . import gitwork, resultfiles
 from .constants import DOCKER_BIN
 
 log = logging.getLogger(__name__)
@@ -271,7 +271,7 @@ def _read_result(results: Path, name: str, rc: int | None, why: str) -> dict[str
     not a pass (checks/README.md, rule 2)."""
     verdict = VERDICTS.get(rc) if rc is not None else None
     try:
-        data = json.loads((results / f"{name}.json").read_text(encoding="utf-8"))
+        data = json.loads(resultfiles.read_text(results / f"{name}.json") or "")
     except (OSError, ValueError):
         data = None
     if verdict is None:
@@ -289,7 +289,7 @@ def _read_result(results: Path, name: str, rc: int | None, why: str) -> dict[str
 async def _exec(cmd: list[str], log: Path, timeout: float, name: str,
                 runner: dict[str, Any] | None = None) -> tuple[int | None, str]:
     """(exit status, why there is none). The container is removed when its check times out or is cancelled."""
-    with open(log, "ab") as out:
+    with resultfiles.create(log) as out:
         try:
             proc = await asyncio.create_subprocess_exec(*cmd, stdin=asyncio.subprocess.DEVNULL, stdout=out,
                                                         stderr=asyncio.subprocess.STDOUT)
@@ -381,13 +381,15 @@ async def run_checks(run_wt: Path, team: dict[str, Any], *, head: str, results: 
             res = {"verdict": "BLOCKED", "reasons": [why], "tier": None, "summary": "没跑"}
         else:
             sample = Path(check["command"][0]).resolve().parents[1]  # the scenario folder: the checks and the knowledge
-            # the scenario read-only, the run's folder (its repository, worktrees and results) read-write: --run is
-            # inside the run's results, so nothing else is mounted
-            mounts = [(str(sample), False), (str(root), True)]
+            # the scenario and the run's folder read-only, only the round's results writable: a check runs the
+            # project's code, and the run's folder also holds the repository the app runs git in (its config can name
+            # a command) and the other rounds' results (in-vehicle #107). --run is inside the round's results.
+            mounts = [(str(sample), False), (str(root), False), (str(results), True)]
             container = f"rb1-check-{uuid.uuid4().hex[:12]}"
             runner_here = {**runner, "image": check["image"]} if check.get("image") else runner
             cmd = docker_command(runner_here, mounts, argv, name=container)
-            (results / f"{name}.cmd").write_text(shlex.join(cmd) + "\n", encoding="utf-8")
+            resultfiles.write_text(results / f"{name}.cmd", shlex.join(cmd) + "\n")
+            resultfiles.remove(results / f"{name}.json")  # only what this check writes counts
             rc, why = await _exec(cmd, results / f"{name}.run.log", float(check["timeout_s"]), container, runner)
             res = _read_result(results, name, rc, why)
         verdicts[name] = res["verdict"]
@@ -433,7 +435,8 @@ async def _blocks_at(repo: Path, rev: str) -> dict[str, str]:
 
 
 async def _extract(repo: Path, rev: str, dest: Path, *paths: str) -> None:
-    archive = dest.parent / f"{dest.name}.tar"
+    # beside the results folder, which no container writes: git writes through a link left where it puts its output
+    archive = dest.parent.parent / f".{dest.parent.name}.{dest.name}.tar"
     await gitwork.git(repo, "archive", "--format=tar", "-o", str(archive), rev, "--", *paths)
 
     def unpack() -> None:
@@ -477,7 +480,9 @@ async def tests_first(run_wt: Path, team: dict[str, Any], *, base: str, head: st
     be at least one. A test binary that does not build on the base runs no test, which is not a failure first. →
     {ok, reasons, tests: {"new": [names]}, results}."""
     run_wt, results = Path(run_wt), Path(results)
-    results.mkdir(parents=True, exist_ok=True)
+    if os.path.lexists(results):  # a call that was cut short left it, and its container could write it: a new one
+        results = results.with_name(f"{results.name}-{uuid.uuid4().hex[:8]}")
+    results.mkdir(parents=True)
     names, reasons = await new_tests(run_wt, base=base, head=head)
     out = {"ok": False, "reasons": reasons, "tests": {"new": names}, "results": str(results), "base": base, "head": head}
     if not names:
@@ -494,10 +499,11 @@ async def tests_first(run_wt: Path, team: dict[str, Any], *, base: str, head: st
               f"for t in {shlex.quote(str(build / 'tests'))}/test_*; do [ -x \"$t\" ] && \"$t\"; done; true")
     root = run_wt.parents[1]
     container = f"rb1-tests-first-{uuid.uuid4().hex[:12]}"
-    cmd = docker_command(team["check_runner"], [(str(root), True)], ["sh", "-c", script], name=container)
-    (results / "tests-first.cmd").write_text(shlex.join(cmd) + "\n", encoding="utf-8")
+    cmd = docker_command(team["check_runner"], [(str(root), False), (str(results), True)], ["sh", "-c", script],
+                         name=container)
+    resultfiles.write_text(results / "tests-first.cmd", shlex.join(cmd) + "\n")
     rc, why = await _exec(cmd, log, DEFAULT_TIMEOUT_S, container, team["check_runner"])
-    text = log.read_text(encoding="utf-8", errors="replace") if log.is_file() else ""
+    text = resultfiles.read_text(log) or ""
     if rc is None:
         out["reasons"] = reasons + [f"新测试在开工提交 {base[:12]} 的代码上没有跑完（{why}）"]
         return out

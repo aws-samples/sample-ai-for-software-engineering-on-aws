@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from . import commits as commits_mod
+from . import resultfiles
 from . import robot as robot_mod
 from . import servers as servers_mod
 from .store import all_events
@@ -46,8 +47,8 @@ UNSAFE = re.compile(r"battery|stand|person|motion switch|moving", re.I)  # the p
 
 def _json(path: Path) -> Any:
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        return json.loads(resultfiles.read_text(path) or "")
+    except ValueError:
         return None
 
 

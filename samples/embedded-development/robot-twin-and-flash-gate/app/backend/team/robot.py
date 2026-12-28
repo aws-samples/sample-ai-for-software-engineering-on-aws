@@ -32,7 +32,7 @@ from typing import Any
 
 import yaml  # Kiro Crew's Python has PyYAML; the facts are YAML
 
-from . import checks
+from . import checks, resultfiles
 from .constants import APP_NAME
 
 ACTION_TIMEOUT_S = 900  # one gate.py flash or move: the console's 300 s, the trial start, the board's start, margin
@@ -75,6 +75,12 @@ def sha256(p: Path) -> str:
         for block in iter(lambda: f.read(1 << 16), b""):
             h.update(block)
     return h.hexdigest()
+
+
+def _copy_in(src: Path, dest: Path) -> None:
+    """*src* copied to a new file at *dest* in a round's results, never through a link a container left there."""
+    with open(src, "rb") as f, resultfiles.create(dest) as out:
+        shutil.copyfileobj(f, out)
 
 
 def gate_env(cfg: dict[str, Any], rid: str, twin_version: str = "") -> dict[str, str]:
@@ -148,6 +154,14 @@ def _read(p: Path, default: Any = None) -> Any:
         return default
 
 
+def _result(p: Path, default: Any = None) -> Any:
+    """A JSON file of a round's results, which its check containers write: only a regular file, no link followed."""
+    try:
+        return json.loads(resultfiles.read_text(p) or "")
+    except ValueError:
+        return default
+
+
 def read_state(cfg: dict[str, Any] | None) -> dict[str, Any]:
     """The bench as the board shows it, read from its files (never written): the robot, the target, the lease's
     holder (not its token), the pending requests, and the last entries of the action record."""
@@ -207,7 +221,7 @@ def next_sequence(cfg: dict[str, Any]) -> int:
 
 def build_result(results: Path) -> dict[str, Any]:
     """``build.json`` of a round, with the controller image and the twin library it recorded."""
-    data = _read(Path(results) / "build.json", {}) or {}
+    data = _result(Path(results) / "build.json", {}) or {}
     arts = ((data.get("details") or {}).get("artifacts") or {})
     return {"verdict": data.get("verdict"), "commit": data.get("commit"), "local": data.get("local"),
             "controller": arts.get("controller_image") or {}, "twin_library": arts.get("twin_library") or {}}
@@ -221,7 +235,7 @@ async def flash_plan(cfg: dict[str, Any], results: Path, out: Path, sequence: in
     want = b["controller"].get("sha256")
     if b["verdict"] != "PASS" or b["local"] is not False or not want:
         return {"error": f"build.json 不是一次提交过的 PASS（{b['verdict']}），没有可签的镜像"}
-    if not bin_path.is_file() or sha256(bin_path) != want:
+    if not resultfiles.is_plain(bin_path, results) or sha256(bin_path) != want:
         return {"error": f"{bin_path} 不是 build.sh 记下的那个镜像（SHA-256 {want[:12]}）"}
     out.mkdir(parents=True, exist_ok=True)
     image, manifest = out / f"rb1_fw-{sequence}.signed.bin", out / f"rb1_fw-{sequence}.manifest.json"
@@ -269,13 +283,15 @@ async def hand_over_bootloader(cfg: dict[str, Any], team: dict[str, Any], result
     record = _read(src / BOOTLOADER_RECORD)
     if not isinstance(record, dict) or not isinstance(record.get("files"), dict):
         return f"{src / BOOTLOADER_RECORD} 没有或读不了"
+    if arts.is_symlink() or (arts.exists() and not arts.is_dir()):  # build.sh's container wrote the results
+        resultfiles.remove(arts)
     arts.mkdir(parents=True, exist_ok=True)
     for name in BOOTLOADER_FILES:
         f = src / name
         if not f.is_file() or sha256(f) != record["files"].get(name):
             return f"{f} 没有，或不是 {BOOTLOADER_RECORD} 记的那个（SHA-256）"
-        shutil.copyfile(f, arts / name)
-    shutil.copyfile(src / BOOTLOADER_RECORD, arts / BOOTLOADER_RECORD)
+        _copy_in(f, arts / name)
+    _copy_in(src / BOOTLOADER_RECORD, arts / BOOTLOADER_RECORD)
     for name in BOOTLOADER_FILES:  # what was copied is what the record names
         if sha256(arts / name) != record["files"][name]:
             return f"复制后的 {name} 和记录对不上"
@@ -284,9 +300,10 @@ async def hand_over_bootloader(cfg: dict[str, Any], team: dict[str, Any], result
     argv = ["python3", str(project / "tools" / "make-sbom.py"), "--image", "bootloader", "--file",
             str(arts / "bootloader.bin"), "--dependencies", str(project / "dependencies.yaml"), "--commit", head,
             "--out", str(arts / BOOTLOADER_SBOM)]
-    cmd = checks.docker_command(team["check_runner"], [(str(root), True)], argv, name=container)
+    resultfiles.remove(arts / BOOTLOADER_SBOM)  # only what this container writes counts
+    cmd = checks.docker_command(team["check_runner"], [(str(root), False), (str(results), True)], argv, name=container)
     rc, why = await checks._exec(cmd, Path(results) / "bootloader-sbom.run.log", 600, container, team["check_runner"])
-    if rc != 0 or not (arts / BOOTLOADER_SBOM).is_file():
+    if rc != 0 or not resultfiles.is_plain(arts / BOOTLOADER_SBOM, results):
         return f"make-sbom.py --image bootloader 没成功（{why or f'退出码 {rc}'}）"
     return ""
 
@@ -300,15 +317,15 @@ def stage_twin(results: Path) -> str:
     if b["verdict"] != "PASS" or b["local"] is not False or name not in ("librb1_fil.so", "librb1_fil.dylib"):
         return "build.json 没有一次提交过的 PASS 记下的孪生库"
     blob = Path(results) / "artifacts" / name
-    if not blob.is_file() or sha256(blob) != lib.get("sha256"):
+    if not resultfiles.is_plain(blob, results) or sha256(blob) != lib.get("sha256"):
         return f"artifacts/{name} 不是 build.sh 记下的孪生库"
     run = Path(results) / TWIN_RUN
-    shutil.rmtree(run, ignore_errors=True)
+    resultfiles.remove(run)  # a link a container left there itself, not what it leads to
     (run / "build-host").mkdir(parents=True)
     (run / "out").mkdir()
     shutil.copyfile(blob, run / "build-host" / name)
     record = {"name": f"build {str(b['commit'])[:12]}", "commit": b["commit"], "sha256": {f"build-host/{name}": lib["sha256"]}}
-    (run / "candidate.json").write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
+    resultfiles.write_text(run / "candidate.json", json.dumps(record, indent=1) + "\n")
     return ""
 
 
@@ -337,21 +354,22 @@ async def push_tests(team: dict[str, Any], results: Path, timeout: float = 1800)
             "--rated", repr(rated), "--out", str(run / "out")]
     runner = {**team["check_runner"], "image": spec.get("image") or team["check_runner"]["image"]}
     container = f"rb1-push-{uuid.uuid4().hex[:12]}"
-    cmd = checks.docker_command(runner, [(str(sample), False), (str(Path(results).parents[1]), True)], argv,
-                                workdir=str(run / "out"), name=container)
-    (Path(results) / "push.cmd").write_text(shlex.join(cmd) + "\n", encoding="utf-8")
+    # the run's folder read-only, only the round's results writable (as the checks, in-vehicle #107)
+    mounts = [(str(sample), False), (str(Path(results).parents[1]), False), (str(results), True)]
+    cmd = checks.docker_command(runner, mounts, argv, workdir=str(run / "out"), name=container)
+    resultfiles.write_text(Path(results) / "push.cmd", shlex.join(cmd) + "\n")
     rc, why = await checks._exec(cmd, Path(results) / "push.run.log", timeout, container, runner)
     verdict = {0: "PASS", 1: "FAIL", 3: "REFUSED"}.get(rc, "ERROR")
     rows = []
     with contextlib.suppress(OSError):
-        for line in (run / "out" / "results.jsonl").read_text(encoding="utf-8").splitlines():
+        for line in (resultfiles.read_text(run / "out" / "results.jsonl") or "").splitlines():
             with contextlib.suppress(ValueError):
                 rows.append(json.loads(line))
     versions = {r.get("twin_version") for r in rows if r.get("twin_version")}
     summary = {"verdict": verdict, "why": why, "rated_n_s": rated, "rated_provisional": provisional, "tests": len(rows),
                "passed": sum(bool(r.get("pass")) for r in rows),
                "twin_version": versions.pop() if len(versions) == 1 else None}
-    (Path(results) / "push-summary.json").write_text(json.dumps(summary, indent=1) + "\n", encoding="utf-8")
+    resultfiles.write_text(Path(results) / "push-summary.json", json.dumps(summary, indent=1) + "\n")
     return summary
 
 
@@ -365,7 +383,7 @@ def evidence_problems(results: Path, flashes: list[dict[str, Any]], plan: dict[s
         out.append("build.json 没有同一次提交的两个构建摘要（控制器镜像和孪生库）")
     commits = set()
     for p in sorted(results.glob("*.json")):
-        d = _read(p, {}) or {}
+        d = _result(p, {}) or {}
         if isinstance(d, dict) and d.get("check"):
             commits.add(d.get("commit"))
             if d.get("tier") is None and d.get("check") in ("unit", "fidelity", "twin"):
@@ -373,9 +391,9 @@ def evidence_problems(results: Path, flashes: list[dict[str, Any]], plan: dict[s
     if len(commits) > 1:
         out.append(f"重跑的检查判的不是同一个提交（{len(commits)} 个）")
     for name in ("rb1_fw.spdx.json", BOOTLOADER_SBOM):
-        if not (results / "artifacts" / name).is_file():
+        if not resultfiles.is_plain(results / "artifacts" / name, results):
             out.append(f"没有 {name}")
-    fid = _read(results / "fidelity.json", {}) or {}
+    fid = _result(results / "fidelity.json", {}) or {}
     if not (fid.get("details") or {}).get("twin_version"):
         out.append("fidelity.json 没写孪生版本和误差（第 3B 项）")
     if not flashes:

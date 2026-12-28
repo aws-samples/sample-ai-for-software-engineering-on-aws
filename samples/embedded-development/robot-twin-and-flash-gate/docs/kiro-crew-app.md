@@ -118,6 +118,7 @@ read in its docstring and its hits, and not by the count.
 | `delivery.py` | As is | Delivery labels |
 | `sessions.py` | As is | Role sessions; only its docstring and log prefix name the app |
 | `gitwork.py` | As is | Git as subprocesses; the commit author is in the name map |
+| `resultfiles.py` | As is | Reads and writes in a results folder a check container wrote, following no link (IV #107) |
 | `mcpclient.py` | As is | The stdio MCP client (IV-D17); its `CLIENT_INFO` name is in the name map |
 | `paths.py` | As is | `${sample}` from `sample.json`, else the environment variable (IV-D12); the variable is in the name map |
 | `flow.py` | As is | 交付详情 from the run's records; its console segments read `at`, `event` and `requested_by` from the bench's `actions.jsonl`, the fields #76's `robotstate.record()` writes (read, not run) |
@@ -131,7 +132,7 @@ read in its docstring and its hits, and not by the count.
 | `audit.py` | Change | The bench's records become the robot's: requests, decisions, the physical gate, flashes with their trial result, test moves, recoveries and reconciles (#76 "State") |
 | `board.py` | Change | `GET /board`: the requirement freeze instead of triage, the check wall with tiers, the flash and test-move panel |
 | `readiness.py` | Change | Probes the images of D1, the flash file, the bootloader folder (`gate.py state` gives `bootloader`: its SHA-256 and downgrade prevention, #99), the manifest key and the bench state, instead of the sysroot volume, the CC-1 target and the baseline |
-| `checks.py` | Change | The check adapter stays (exit status protocol, one results folder per round, a failure to the owner of the file its reasons name, BLOCKED to a person; IV-D7, IV-D11). Tests first is reused for the unit tests (D4). The sysroot mount, the log comparison and its baseline go |
+| `checks.py` | Change | The check adapter stays (exit status protocol, one results folder per round, a failure to the owner of the file its reasons name, BLOCKED to a person; IV-D7, IV-D11). Tests first is reused for the unit tests (D4). The sysroot mount, the log comparison and its baseline go. As IV #107, a check container (and `robot.py`'s push and bootloader-SBOM containers) can write only its round's results folder; the run's folder and the scenario folder are read-only |
 | `handlers.py` | Change | Routes of this flow; `/finding` and `/bench/decide` go (D5) |
 | `service.py` | Change | Gates and sign-off of D4 and D5; one run at a time stays |
 | `team.py` | Rewrite | The sequencer of D4. Its 2,893 lines are built round triage, the refactor and the log comparison |

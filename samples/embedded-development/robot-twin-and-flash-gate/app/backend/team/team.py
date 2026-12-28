@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
-from . import checks, gitwork, messages
+from . import checks, gitwork, messages, resultfiles
 from . import commits as commits_mod
 from . import delivery as delivery_mod
 from . import servers as servers_mod
@@ -1510,13 +1510,13 @@ class TeamRun:
                                       run=results / robot_mod.TWIN_RUN, prepare=self._prepare)
         rows = wall["checks"]
         limits = {c["name"]: c["max_rounds"] for c in self.team["checks"]}
-        (results / "repair-rounds.json").write_text(json.dumps(  # TR §5.2: the limits in use, with the run
-            {"rounds": self.s["tests"].get("rounds") or {}, "limits": limits}, ensure_ascii=False) + "\n", encoding="utf-8")
+        resultfiles.write_text(results / "repair-rounds.json", json.dumps(  # TR §5.2: the limits in use, with the run
+            {"rounds": self.s["tests"].get("rounds") or {}, "limits": limits}, ensure_ascii=False) + "\n")
         flashes = [b["flash"]] if b.get("flash") else []
         problems = [f"{r['name']}：{r['verdict']}" for r in rows if r["verdict"] != "PASS"]
         problems += robot_mod.evidence_problems(results, flashes, b.get("plan"))
         page = results / "evidence.md"
-        if not page.is_file():
+        if not resultfiles.is_plain(page, results):
             problems.append("证据页还没有：生成器是第 8 项，还没做")
         last = {r["name"]: r["verdict"] for r in self.s["tests"].get("checks") or []}
         now = {r["name"]: r["verdict"] for r in rows}

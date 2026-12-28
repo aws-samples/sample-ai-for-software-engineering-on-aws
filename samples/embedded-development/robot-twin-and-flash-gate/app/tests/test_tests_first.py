@@ -5,6 +5,7 @@ prints Unity's result lines as a spec asks), and must fail there before the deve
 import asyncio
 import json
 import re
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -233,3 +234,39 @@ def test_a_send_back_round_that_fails_fails_the_tester_and_retry_sends_it_back(t
         assert len(lane["attempts"]) == 3 and lane["attempts"][-1]["kind"] == "revise"
 
     asyncio.run(go())
+
+
+def test_a_folder_a_call_left_is_not_used_again_nor_written_through(tmp_path, monkeypatch):
+    """The app stopped while tests first ran: the folder was writable to that container, so links may be in it (as
+    in-vehicle #107)."""
+    Setup(tmp_path, monkeypatch)
+    wt = tmp_path / "runs" / "r1" / "wt" / "_run"
+    (wt / "tests").mkdir(parents=True)
+    (wt / "src").mkdir()
+
+    def git(*a):
+        return subprocess.run(["git", "-C", str(wt), "-c", "user.name=t", "-c", "user.email=t@example.com", *a],
+                              check=True, capture_output=True, text=True).stdout.strip()
+    git("init", "-q")
+    (wt / "src" / "a.c").write_text("int a;\n", encoding="utf-8")
+    (wt / "tests" / "test_old.c").write_text("void test_old_works(void) {\n}\n", encoding="utf-8")
+    git("add", "-A")
+    git("commit", "-qm", "base")
+    base = git("rev-parse", "HEAD")
+    (wt / "tests" / "test_new.c").write_text(NEW_TESTS, encoding="utf-8")
+    git("add", "-A")
+    git("commit", "-qm", "tests")
+    (tmp_path / "first.json").write_text(json.dumps({"ran": [], "failing": [], "build_fails": True}), encoding="utf-8")
+    outside = tmp_path / "outside"
+    outside.write_text("untouched\n", encoding="utf-8")
+    left = tmp_path / "runs" / "r1" / "results" / "tests-first" / "1"
+    left.mkdir(parents=True)
+    for name in ("tree.tar", "tests-first.log", "tests-first.cmd"):
+        (left / name).symlink_to(outside)
+    team = {"check_runner": {"docker": [str(tmp_path / "docker"), "run", "--rm"], "image": "img"}}
+    res = asyncio.run(checks.tests_first(wt, team, base=base, head=git("rev-parse", "HEAD"), results=left))
+    assert res["results"] != str(left) and not res["ok"]
+    assert outside.read_text(encoding="utf-8") == "untouched\n"
+    root, new = tmp_path / "runs" / "r1", res["results"]
+    cmd = (Path(new) / "tests-first.cmd").read_text(encoding="utf-8")
+    assert f"-v {root}:{root}:ro -v {new}:{new} " in cmd, cmd  # only its own results folder is writable

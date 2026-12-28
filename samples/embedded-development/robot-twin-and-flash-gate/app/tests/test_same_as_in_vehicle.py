@@ -43,6 +43,7 @@ AS_IS = (
     "backend/team/delivery.py",
     "backend/team/sessions.py",
     "backend/team/gitwork.py",
+    "backend/team/resultfiles.py",
     "backend/team/mcpclient.py",
     "backend/team/paths.py",
     "backend/team/flow.py",
