@@ -183,6 +183,9 @@ class WhatARunCanSee(Env):
             for e in consts[name].elts:
                 files.append(e.value if isinstance(e, ast.Constant) else consts[e.id].value)
         self.assertIn("twin/identify/friction.py", files)
+        # The build server's twin check mounts the same parts (PUSH_TWIN): mcp/build/tests/test_guardrails.py
+        # test_a_check_mounts_only_the_parts_of_the_sample_it_reads_never_rehearsal holds PUSH_TWIN plus knowledge/
+        # equal to PUSH_MOUNTS, so this test covers it too.
         for rel in files:
             self.assertTrue(any(rel == m or rel.startswith(m + "/") for m in core.PUSH_MOUNTS), rel)
 
@@ -302,12 +305,13 @@ class InTheContainer(Env):
         s = self.service()
         probe = ("import os, sys; print({p: os.path.exists(p) for p in sys.argv[1:]})")
         paths = [SAMPLE / "rehearsal", SAMPLE / "twin" / "data", SAMPLE / "twin" / "harness" / "push.py",
-                 SAMPLE / "knowledge" / "tests" / "push-tests.yaml", s.state]
+                 SAMPLE / "knowledge" / "tests" / "push-tests.yaml", s.state,
+                 SAMPLE / "twin" / "identify" / "friction.py"]  # hashed into the twin version (#74)
         log = self.tmp / "probe.log"
         r = s.sandbox.run(["python3", "-c", probe, *paths], log, 120, ro=s.mounts(core.PUSH_MOUNTS))
         self.assertEqual(r["outcome"], "ok", log.read_text())
         seen = eval(log.read_text().splitlines()[-1])  # noqa: S307 - our own probe's dict of paths and booleans
-        self.assertEqual([seen[str(p)] for p in paths], [False, False, True, True, False])
+        self.assertEqual([seen[str(p)] for p in paths], [False, False, True, True, False, True])
 
     def test_the_frozen_push_tests_run_on_the_recorded_library(self):
         r = self.service().call("run_push_tests")

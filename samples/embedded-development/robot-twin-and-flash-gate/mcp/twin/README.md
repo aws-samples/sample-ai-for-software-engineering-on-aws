@@ -79,7 +79,8 @@ the container (the image's virtual environment first).
 
 As for the `build` server ([Running](../build/README.md#running)), with a user of its own (`rb1twin`) in the `docker`
 group, the image `docker build -t rb1-twin twin/tools/`, and `python -I -m rb1twin --config … --role developer`. The
-build server's user is named in `trust.readers` for `paths.build_results`.
+build server's user is named in `trust.readers` for `paths.build_results`. As there, the sample and the server's
+folders must not be writable by group or others: on a host whose umask is 002, `chmod -R go-w` them first.
 
 ## Tests
 
@@ -93,19 +94,18 @@ without it, 1 test is skipped, so install it before a re-test.
 
 ## Last run
 
-2026-12-14, on a Mac (Apple silicon, Docker Desktop, linux/arm64 containers), Python 3.13.3, MCP Python SDK 2.3.0, the
-`rb1-twin` image of the twin's last run (local image ID
-`sha256:b87cfc6e0d66760e34c8dbf938738ceb1670c5dc4468001d49bb4fad2b5c0878`): 16 tests OK in 13 s. In the container, the
-probe saw `knowledge/tests/push-tests.yaml` and `twin/harness/push.py` but not `rehearsal/`, `twin/data/` or the
-server's state, and the push tests on `travel-term`'s library (`rehearsal/seed-checks/make-candidates.sh`) gave FAIL, 0
-of 120, twin `rb1-twin-cc98108e344d`, as the twin's own last run did.
+2026-12-28, on a Mac (Apple silicon, Docker Desktop, linux/arm64 containers), Python 3.13.3, MCP Python SDK 2.3.0, the
+`rb1-twin` image (local image ID `sha256:22652a82aeb37c9529921fbf8753eab1e221ba12b90d233d41a879a51ab14f63`), twin
+`rb1-twin-14bae3fe2eb7`: 17 tests OK in 20 s, none skipped. In the container, the probe saw
+`knowledge/tests/push-tests.yaml`, `twin/harness/push.py` and `twin/identify/friction.py` but not `rehearsal/`,
+`twin/data/` or the server's state. The push tests ran on a candidate library built from this commit with
+`rehearsal/seed-checks/make-candidates.sh` (`RB1_CANDIDATES`), 120 runs; which candidate and what the twin gives for
+it are in the facilitators' `rehearsal/seed-checks/`, not here. With `twin/identify` taken out of `PUSH_MOUNTS`, the
+probe test fails.
 
-With the library the `build` server's `checks/build.sh` built from this branch's reference project (its Last run):
-`run_push_tests` FAIL, 0 of 120 (`PT-01 front 0.225 N*s seed 1: FAIL AC-2`, travel 0.176 m; the release misses AC-2,
-as the twin's README says of `baseline`), and `run_fidelity` with #72's `checks/fidelity.sh` copied beside the sample:
-BLOCKED, "the twin exists but this check does not read it yet (build plan item 3)". Over MCP stdio, started as
-`python -I -m rb1twin --config … --role developer`, the server listed its five tools (three since the review of #81), answered `read_push_results`,
-and refused `run_push_tests` with a `tests` argument before the SDK.
+Not run again since 2026-12-14: `run_push_tests` and `run_fidelity` on a library the `build` server built, and the
+server over MCP stdio (`python -I -m rb1twin --config … --role developer`), which then listed its tools, answered
+`read_push_results` and refused `run_push_tests` with a `tests` argument before the SDK.
 
 ## Not here
 
