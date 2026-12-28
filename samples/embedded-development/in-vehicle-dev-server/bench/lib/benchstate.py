@@ -282,6 +282,19 @@ def set_target(state, why, **extra):
     record("target", state=state, why=why, **{k: v for k, v in extra.items() if k != "pid"})
 
 
+def mismatch(why, since=None):
+    """The installed build is not the approved one: the target is unknown. Not while an action runs, nor when the
+    target changed since *since* (the caller's read of it): a deploy changes the installed build before it records the
+    new approval, and reading both over SSH takes seconds. Decided and written under the lock."""
+    with locked():
+        t = target()
+        if t["state"] == "busy":
+            raise GateError(f"the target is busy: {t['why']} (one action at a time)")
+        if since is not None and t.get("since", "") != since:
+            raise GateError(f"the target changed during the check of the installed build ({t['why']}); request it again")
+        set_target("unknown", why)
+
+
 # ---- requests and decisions ----
 
 def new_request(action, digest, detail="", target_since=None):

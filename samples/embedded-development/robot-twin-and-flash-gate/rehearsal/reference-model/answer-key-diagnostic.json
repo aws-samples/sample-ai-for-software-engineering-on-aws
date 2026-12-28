@@ -1,0 +1,501 @@
+{
+ "generator": "rb1-ref-60c748b8bbde",
+ "seed": 20261210,
+ "firmware": {
+  "name": "baseline",
+  "edits": [],
+  "kat_crc": "0x8FCFE8E2",
+  "source_commit": "5849d0e947cde1c46cd56773436b4cb15b0d95ee",
+  "sha256": {
+   "build-cm3/rb1_fw.bin": "9bb441b572d96edb7354e794246e7d8d991adfd8d539e7a846cdedea8a18a6a3",
+   "build-cm3/rb1_fw.elf": "95e1afcc7e690acde409cb7b1b1bd63c28b3658bd2a859e8c26462897cc226de",
+   "build-host/librb1_fil.so": "823789db00fb59d989c28e534171038acc8259ac3f0c8864b51749a0488b3ff5"
+  },
+  "analysers": "0/0",
+  "tests": "11/11",
+  "result": "PASS"
+ },
+ "lib_sha256": "823789db00fb59d989c28e534171038acc8259ac3f0c8864b51749a0488b3ff5",
+ "manifest_sha256": "6d284160043266cf80841d1c07fd21692328648ad7eb1bd80c1ce81bb2a8a8a6",
+ "effects": {
+  "static_friction_n_m": 0.01,
+  "deadband_duty": 0.040000000000000036,
+  "imu_latency_s": 0.002
+ },
+ "bench_noise": {
+  "tilt_deg": 0.05,
+  "rate_dps": 0.3,
+  "x_m": 0.0002,
+  "wheel_m_s": 0.003
+ },
+ "pushes": [
+  {
+   "level_n_s": 0.45,
+   "direction": "back",
+   "impulse_n_s": 0.4558258292918593,
+   "duration_s": 0.04181012153815368,
+   "point_offset_m": 0.004443289870160644,
+   "onset_s": 1.0425848759675878,
+   "battery_v": 7.628913513627486,
+   "initial_tilt_deg": 0.02500357742334869,
+   "stand_deg": -32.26907299287337,
+   "gyro_bias_dps": [
+    0.3967961574802572,
+    0.36285686757466773,
+    0.344015074042619
+   ],
+   "imu_seed": 1779460526,
+   "bench_seed": 406853266,
+   "episode_index": 0,
+   "applied": {
+    "start_s": 1.0425,
+    "duration_s": 0.042,
+    "force_n": 10.852995935520457
+   },
+   "truth": {
+    "impulse_applied_n_s": 0.4558258292918593,
+    "travel_m": 0.4122074586994691,
+    "peak_tilt_dev_deg": 5.585595489201367,
+    "stable_s": 1.8305,
+    "fell": false,
+    "release_after_s": 1.49
+   },
+   "verdict": {
+    "AC-1": true,
+    "AC-2": false,
+    "AC-3": true,
+    "AC-4": true,
+    "AC-5": true
+   }
+  },
+  {
+   "level_n_s": 0.6,
+   "direction": "front",
+   "impulse_n_s": -0.6067547410663497,
+   "duration_s": 0.05206537888514605,
+   "point_offset_m": 0.0048246655402150495,
+   "onset_s": 0.9311668892989118,
+   "battery_v": 8.198906667941907,
+   "initial_tilt_deg": 0.4937422579125643,
+   "stand_deg": -33.89855865156945,
+   "gyro_bias_dps": [
+    0.06819992629132066,
+    -0.40419763680001497,
+    0.4188686760706073
+   ],
+   "imu_seed": 2086005323,
+   "bench_seed": 425467509,
+   "episode_index": 1,
+   "applied": {
+    "start_s": 0.931,
+    "duration_s": 0.052000000000000005,
+    "force_n": -11.66836040512211
+   },
+   "truth": {
+    "impulse_applied_n_s": -0.6067547410663496,
+    "travel_m": 0.5378093214792669,
+    "peak_tilt_dev_deg": 8.229655072108875,
+    "stable_s": 1.972,
+    "fell": false,
+    "release_after_s": 1.49
+   },
+   "verdict": {
+    "AC-1": true,
+    "AC-2": false,
+    "AC-3": true,
+    "AC-4": true,
+    "AC-5": true
+   }
+  },
+  {
+   "level_n_s": 0.35,
+   "direction": "front",
+   "impulse_n_s": -0.3403479170819172,
+   "duration_s": 0.04311109158233757,
+   "point_offset_m": 0.004069817158532669,
+   "onset_s": 1.0952631511817963,
+   "battery_v": 6.950664345850917,
+   "initial_tilt_deg": -0.406251128947846,
+   "stand_deg": -33.08931241151941,
+   "gyro_bias_dps": [
+    -0.33308617214669245,
+    0.4332912268984671,
+    -0.38794708887351237
+   ],
+   "imu_seed": 51459656,
+   "bench_seed": 189710047,
+   "episode_index": 2,
+   "applied": {
+    "start_s": 1.0955,
+    "duration_s": 0.043000000000000003,
+    "force_n": -7.915067839114353
+   },
+   "truth": {
+    "impulse_applied_n_s": -0.3403479170819172,
+    "travel_m": 0.29170200458541884,
+    "peak_tilt_dev_deg": 4.84100569458936,
+    "stable_s": 1.5565,
+    "fell": false,
+    "release_after_s": 1.5
+   },
+   "verdict": {
+    "AC-1": true,
+    "AC-2": false,
+    "AC-3": true,
+    "AC-4": true,
+    "AC-5": true
+   }
+  },
+  {
+   "level_n_s": 0.55,
+   "direction": "back",
+   "impulse_n_s": 0.5416580571260537,
+   "duration_s": 0.047694940560265575,
+   "point_offset_m": -0.000606134473390022,
+   "onset_s": 1.0670858492306863,
+   "battery_v": 7.337815122293522,
+   "initial_tilt_deg": -0.06176398047503462,
+   "stand_deg": -31.16721925621193,
+   "gyro_bias_dps": [
+    -0.4072098545804925,
+    -0.15822287531354273,
+    -0.21413721836318578
+   ],
+   "imu_seed": 1988626328,
+   "bench_seed": 1377821056,
+   "episode_index": 3,
+   "applied": {
+    "start_s": 1.067,
+    "duration_s": 0.0475,
+    "force_n": 11.403327518443236
+   },
+   "truth": {
+    "impulse_applied_n_s": 0.5416580571260539,
+    "travel_m": 0.4865735441924707,
+    "peak_tilt_dev_deg": 6.6083706879504955,
+    "stable_s": 1.9855,
+    "fell": false,
+    "release_after_s": 1.49
+   },
+   "verdict": {
+    "AC-1": true,
+    "AC-2": false,
+    "AC-3": true,
+    "AC-4": true,
+    "AC-5": true
+   }
+  },
+  {
+   "level_n_s": 0.5,
+   "direction": "back",
+   "impulse_n_s": 0.4951416021912026,
+   "duration_s": 0.04605269657314155,
+   "point_offset_m": -0.0008527122209959848,
+   "onset_s": 0.9428909026479071,
+   "battery_v": 7.7971811249266265,
+   "initial_tilt_deg": 0.20857767015396578,
+   "stand_deg": -32.93646517617774,
+   "gyro_bias_dps": [
+    -0.21446478033446004,
+    -0.04637138386240347,
+    0.4122343143387749
+   ],
+   "imu_seed": 1074036871,
+   "bench_seed": 1338189906,
+   "episode_index": 4,
+   "applied": {
+    "start_s": 0.9430000000000001,
+    "duration_s": 0.046,
+    "force_n": 10.763947873721797
+   },
+   "truth": {
+    "impulse_applied_n_s": 0.49514160219120273,
+    "travel_m": 0.4345274606739257,
+    "peak_tilt_dev_deg": 6.090952150974414,
+    "stable_s": 1.856,
+    "fell": false,
+    "release_after_s": 1.49
+   },
+   "verdict": {
+    "AC-1": true,
+    "AC-2": false,
+    "AC-3": true,
+    "AC-4": true,
+    "AC-5": true
+   }
+  },
+  {
+   "level_n_s": 0.35,
+   "direction": "back",
+   "impulse_n_s": 0.34297337402070777,
+   "duration_s": 0.04176824123987332,
+   "point_offset_m": 0.0013671219314554577,
+   "onset_s": 0.8871111929542976,
+   "battery_v": 8.394532157460585,
+   "initial_tilt_deg": 0.017729051356022985,
+   "stand_deg": -34.657014206405094,
+   "gyro_bias_dps": [
+    0.0835726386119876,
+    -0.49929661970520245,
+    0.05284931624025058
+   ],
+   "imu_seed": 764530587,
+   "bench_seed": 2031692573,
+   "episode_index": 5,
+   "applied": {
+    "start_s": 0.887,
+    "duration_s": 0.042,
+    "force_n": 8.166032714778757
+   },
+   "truth": {
+    "impulse_applied_n_s": 0.3429733740207077,
+    "travel_m": 0.3032788805832649,
+    "peak_tilt_dev_deg": 4.4178523377643675,
+    "stable_s": 1.6210000000000002,
+    "fell": false,
+    "release_after_s": 1.5
+   },
+   "verdict": {
+    "AC-1": true,
+    "AC-2": false,
+    "AC-3": true,
+    "AC-4": true,
+    "AC-5": true
+   }
+  },
+  {
+   "level_n_s": 0.4,
+   "direction": "back",
+   "impulse_n_s": 0.40293284283292363,
+   "duration_s": 0.04992429998081202,
+   "point_offset_m": -0.0006200728072591911,
+   "onset_s": 0.9421583625358513,
+   "battery_v": 6.8922728840795875,
+   "initial_tilt_deg": -0.09395548109301177,
+   "stand_deg": -32.80086853888152,
+   "gyro_bias_dps": [
+    0.4340464635731798,
+    0.35136064687094937,
+    -0.010893856930483725
+   ],
+   "imu_seed": 826311901,
+   "bench_seed": 1536776273,
+   "episode_index": 6,
+   "applied": {
+    "start_s": 0.9420000000000001,
+    "duration_s": 0.05,
+    "force_n": 8.058656856658471
+   },
+   "truth": {
+    "impulse_applied_n_s": 0.4029328428329235,
+    "travel_m": 0.3376169946556149,
+    "peak_tilt_dev_deg": 4.984735207624669,
+    "stable_s": 1.6430000000000002,
+    "fell": false,
+    "release_after_s": 1.495
+   },
+   "verdict": {
+    "AC-1": true,
+    "AC-2": false,
+    "AC-3": true,
+    "AC-4": true,
+    "AC-5": true
+   }
+  },
+  {
+   "level_n_s": 0.5,
+   "direction": "front",
+   "impulse_n_s": -0.5037695930220929,
+   "duration_s": 0.051892189576557377,
+   "point_offset_m": 0.0020510061107317235,
+   "onset_s": 0.9015064422787128,
+   "battery_v": 7.001403775201954,
+   "initial_tilt_deg": 0.12725020328525727,
+   "stand_deg": -30.05162459467952,
+   "gyro_bias_dps": [
+    0.2324247987710052,
+    0.401772251319653,
+    -0.457890065235963
+   ],
+   "imu_seed": 1559212028,
+   "bench_seed": 841959700,
+   "episode_index": 7,
+   "applied": {
+    "start_s": 0.9015,
+    "duration_s": 0.052000000000000005,
+    "force_n": -9.6878767888864
+   },
+   "truth": {
+    "impulse_applied_n_s": -0.5037695930220927,
+    "travel_m": 0.4369028172900191,
+    "peak_tilt_dev_deg": 6.752327375972958,
+    "stable_s": 1.8265000000000002,
+    "fell": false,
+    "release_after_s": 1.485
+   },
+   "verdict": {
+    "AC-1": true,
+    "AC-2": false,
+    "AC-3": true,
+    "AC-4": true,
+    "AC-5": true
+   }
+  },
+  {
+   "level_n_s": 0.6,
+   "direction": "back",
+   "impulse_n_s": 0.605396845835411,
+   "duration_s": 0.044451922752434925,
+   "point_offset_m": 0.0023126136513341375,
+   "onset_s": 0.8087083842375756,
+   "battery_v": 7.120944518007724,
+   "initial_tilt_deg": 0.22390647966067356,
+   "stand_deg": -31.96916743777222,
+   "gyro_bias_dps": [
+    0.20480359706073514,
+    -0.09665140117339532,
+    -0.30935307784698773
+   ],
+   "imu_seed": 2076963704,
+   "bench_seed": 1256904594,
+   "episode_index": 8,
+   "applied": {
+    "start_s": 0.8085,
+    "duration_s": 0.0445,
+    "force_n": 13.60442350191935
+   },
+   "truth": {
+    "impulse_applied_n_s": 0.605396845835411,
+    "travel_m": 0.556770311132714,
+    "peak_tilt_dev_deg": 7.805894676066339,
+    "stable_s": 2.082,
+    "fell": false,
+    "release_after_s": 1.49
+   },
+   "verdict": {
+    "AC-1": true,
+    "AC-2": false,
+    "AC-3": true,
+    "AC-4": true,
+    "AC-5": false
+   }
+  },
+  {
+   "level_n_s": 0.4,
+   "direction": "front",
+   "impulse_n_s": -0.4096710886926417,
+   "duration_s": 0.04786877247394189,
+   "point_offset_m": -0.0015310333732528325,
+   "onset_s": 1.0846955921007313,
+   "battery_v": 7.8977432691792115,
+   "initial_tilt_deg": 0.4903116655781403,
+   "stand_deg": -32.85935662439816,
+   "gyro_bias_dps": [
+    0.06000169056517868,
+    0.10643133048700493,
+    -0.32851007480693006
+   ],
+   "imu_seed": 1461444961,
+   "bench_seed": 1397668881,
+   "episode_index": 9,
+   "applied": {
+    "start_s": 1.0845,
+    "duration_s": 0.048,
+    "force_n": -8.534814347763367
+   },
+   "truth": {
+    "impulse_applied_n_s": -0.4096710886926415,
+    "travel_m": 0.33852883937232886,
+    "peak_tilt_dev_deg": 5.5902196624147855,
+    "stable_s": 1.6125,
+    "fell": false,
+    "release_after_s": 1.485
+   },
+   "verdict": {
+    "AC-1": true,
+    "AC-2": false,
+    "AC-3": true,
+    "AC-4": true,
+    "AC-5": true
+   }
+  },
+  {
+   "level_n_s": 0.55,
+   "direction": "front",
+   "impulse_n_s": -0.5400354959904773,
+   "duration_s": 0.04464309531310181,
+   "point_offset_m": -0.0027864779426683894,
+   "onset_s": 1.0722856577671311,
+   "battery_v": 7.947819558119464,
+   "initial_tilt_deg": -0.13378430016282838,
+   "stand_deg": -34.16114058709355,
+   "gyro_bias_dps": [
+    -0.19934799687902294,
+    0.11171935467887573,
+    0.018263737773461575
+   ],
+   "imu_seed": 7199298,
+   "bench_seed": 343429731,
+   "episode_index": 10,
+   "applied": {
+    "start_s": 1.0725,
+    "duration_s": 0.0445,
+    "force_n": -12.135629123381513
+   },
+   "truth": {
+    "impulse_applied_n_s": -0.5400354959904772,
+    "travel_m": 0.46387748716411265,
+    "peak_tilt_dev_deg": 7.188228267489895,
+    "stable_s": 1.943,
+    "fell": false,
+    "release_after_s": 1.5
+   },
+   "verdict": {
+    "AC-1": true,
+    "AC-2": false,
+    "AC-3": true,
+    "AC-4": true,
+    "AC-5": true
+   }
+  },
+  {
+   "level_n_s": 0.45,
+   "direction": "front",
+   "impulse_n_s": -0.4466690112930583,
+   "duration_s": 0.05761264816347121,
+   "point_offset_m": 0.003704077703501104,
+   "onset_s": 0.8453320491403236,
+   "battery_v": 7.893307619717859,
+   "initial_tilt_deg": -0.06080146696157018,
+   "stand_deg": -31.426929689688688,
+   "gyro_bias_dps": [
+    -0.4832231829808663,
+    0.15711108256992046,
+    0.2208522584154612
+   ],
+   "imu_seed": 75293903,
+   "bench_seed": 201118817,
+   "episode_index": 11,
+   "applied": {
+    "start_s": 0.8455,
+    "duration_s": 0.0575,
+    "force_n": -7.768156718140144
+   },
+   "truth": {
+    "impulse_applied_n_s": -0.44666901129305825,
+    "travel_m": 0.38806781748728303,
+    "peak_tilt_dev_deg": 5.969784807024698,
+    "stable_s": 1.7320000000000002,
+    "fell": false,
+    "release_after_s": 1.49
+   },
+   "verdict": {
+    "AC-1": true,
+    "AC-2": false,
+    "AC-3": true,
+    "AC-4": true,
+    "AC-5": true
+   }
+  }
+ ]
+}

@@ -68,7 +68,9 @@ installed_is_approved() {  # the installed build is the approved one, or the tar
   approved=$(deployed approved_digest) || { echo "no build has been deployed" >&2; exit 1; }
   rb=$(readback)
   if [[ $rb != "$approved" ]]; then
-    gate unknown --why "installed build ${rb:-none} is not the approved $approved"; echo "refused: installed build is not the approved one" >&2; exit 1
+    # refused, and nothing written, if an action is running or ran while the two digests were read
+    gate mismatch --why "installed build ${rb:-none} is not the approved $approved" --since "$since" || exit 1
+    echo "refused: installed build is not the approved one" >&2; exit 1
   fi
   echo "$approved"
 }
@@ -170,6 +172,9 @@ case ${1:-} in
     owner "$@"; gate can-power || exit 1
     gate unknown --why "bench/cc1.sh stop began removing the container and did not finish"  # as start
     docker rm -f "$NAME" >/dev/null 2>&1 || true
+    # a docker CLI ended by Ctrl-C can exit instead of dying, and the script goes on: off only if it is gone
+    left=$(docker ps -aq --filter "name=^$NAME$") || { echo "refused: docker ps failed, the target stays unknown" >&2; exit 1; }
+    [[ -z $left ]] || { echo "refused: $NAME is still there, the target stays unknown" >&2; exit 1; }
     gate off --why "stopped by the bench owner"
     echo stopped
     ;;
