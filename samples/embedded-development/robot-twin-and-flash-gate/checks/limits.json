@@ -94,6 +94,10 @@
     "value": "5106c584973bad36604c6711f319454129a444af1370cda7f0bc6db4bcab2b1b",
     "source": "[VP §7] The SHA-256 of manifest.json is 5106c584973bad36604c6711f319454129a444af1370cda7f0bc6db4bcab2b1b."
   },
+  "twin_push_tests_sha256": {
+    "value": "db9887b5de651e267181cc11e4ff72dd6ab796387b921bf30ddbdb5185cf25f5",
+    "source": "[VP §1] Does a candidate controller firmware meet REQ-RB1-007 AC-1 to AC-5 for the frozen push tests"
+  },
   "frozen_folders": {
     "value": [
       "facts/",

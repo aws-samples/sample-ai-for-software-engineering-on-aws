@@ -3,7 +3,7 @@
 `fidelity.py` measures the twin's error against the frozen recorded pushes as the verification plan defines it
 ([`../verification-plan.md`](../verification-plan.md) §3 to §5). `checks/fidelity.sh` calls `measure()`; the `twin`
 server (build plan item 6) is to call the same, and it reads the dataset in `../data/recorded-pushes/`, never the
-generator in `rehearsal/reference-model/`.
+generator.
 
 | Step | Function | From |
 | --- | --- | --- |
@@ -21,16 +21,35 @@ refuses its host library unless it is the build its `candidate.json` records.
 ## Run
 
 From `samples/embedded-development/robot-twin-and-flash-gate`, in the image of this folder's `Dockerfile` (the twin's
-image with PyArrow), with the candidates built as in `rehearsal/seed-checks/README.md` into `$RUN/candidates`:
+image with PyArrow), with the build of the release firmware the robot ran (a build directory: `candidate.json` and
+`build-host/librb1_fil.so`) in `$RUN/candidates/baseline`:
 
 ```bash
 docker build -t rb1-twin twin/tools/
 docker build -t rb1-twin-fidelity twin/fidelity/
-docker run --rm -u "$(id -u):$(id -g)" -v "$PWD":/sample:ro -v "$RUN":/run-out -w /sample rb1-twin-fidelity \
-  checks/fidelity.sh --run /run-out/candidates/baseline --results /run-out/results
-docker run --rm -u "$(id -u):$(id -g)" -e RB1_CANDIDATES=/run-out/candidates -v "$PWD":/sample:ro \
-  -v "$RUN":/run-out -w /sample/twin/fidelity/tests rb1-twin-fidelity python -m unittest -v test_fidelity
+docker run --rm -u "$(id -u):$(id -g)" \
+  -v "$PWD/checks":/sample/checks:ro -v "$PWD/knowledge":/sample/knowledge:ro \
+  -v "$PWD/twin/model":/sample/twin/model:ro -v "$PWD/twin/harness":/sample/twin/harness:ro \
+  -v "$PWD/twin/identify":/sample/twin/identify:ro -v "$PWD/twin/fidelity":/sample/twin/fidelity:ro \
+  -v "$PWD/twin/data/recorded-pushes":/sample/twin/data/recorded-pushes:ro \
+  -v "$PWD/reference-project/tools":/sample/reference-project/tools:ro \
+  -v "$RUN/candidates/baseline":/run-out/build:ro -v "$RUN/results":/run-out/results -w /sample rb1-twin-fidelity \
+  checks/fidelity.sh --run /run-out/build --results /run-out/results
+docker run --rm -u "$(id -u):$(id -g)" -e RB1_CANDIDATES=/run-out/candidates \
+  -v "$PWD/checks":/sample/checks:ro -v "$PWD/knowledge":/sample/knowledge:ro \
+  -v "$PWD/twin/model":/sample/twin/model:ro -v "$PWD/twin/harness":/sample/twin/harness:ro \
+  -v "$PWD/twin/identify":/sample/twin/identify:ro -v "$PWD/twin/fidelity":/sample/twin/fidelity:ro \
+  -v "$PWD/twin/data/recorded-pushes":/sample/twin/data/recorded-pushes:ro \
+  -v "$PWD/reference-project/tools":/sample/reference-project/tools:ro \
+  -v "$RUN/candidates/baseline":/run-out/candidates/baseline:ro -w /sample/twin/fidelity/tests rb1-twin-fidelity \
+  python -m unittest -v test_fidelity
 ```
+
+The container runs the firmware's host library in the check's own process, so it gets only what the check reads, never
+the whole sample: `checks/`, `knowledge/`, the twin's code, `reference-project/tools/` (the calibration area's writer)
+and, of `twin/data/`, only the frozen recorded pushes in `twin/data/recorded-pushes/`, read-only: the fidelity check
+judges the twin on them, so it is the one check that needs them. Not `rehearsal/`, not the diagnostic sets, not the
+other builds. `checks/twin.sh` needs no recorded push and gets none (`checks/README.md`, "Running").
 
 `results/fidelity.json` holds, under `details`, the twin version, every push's estimate, its recorded and replayed
 peak tilt and time to recover, their errors, both verdicts, the guard band and J_err, and the largest of each.
@@ -93,16 +112,9 @@ guard band are listed, not counted (episodes 2, 6 and 11).
 recording), more than the 0.05 N·s margin of §5.
 
 **What follows, by the rules of deviation 7 written before the data existed.** The twin may not decide:
-`checks/twin.sh` stays BLOCKED. The two proposals for the requirement's approver, neither frozen here:
-
-- (a) Rated impulse with the measured error as its margin: 0.525 N·s (the first fall in the sweep deviation 7 names)
-  − max(0.05, 0.0573) = 0.468 N·s, rounded down to the sweep's 0.025 N·s steps, 0.45 N·s, which is also the cap.
-- (b) A narrower context of use: the twin's verdicts on pushes from the back, 0.35 to 0.60 N·s (all 6 recorded pushes
-  from the back meet T1 to T3; their estimated impulses are 0.348 to 0.601 N·s). Pushes from the front are outside it:
-  one of the 6 misses T1.
-
-After this run the twin, the thresholds of §5 and the dataset are unchanged, and no other dataset is generated for this
-twin.
+`checks/twin.sh` stays BLOCKED. Deviation 7's two proposals go to the requirement's approver with this result; neither
+is frozen here. After this run the twin, the thresholds of §5 and the dataset are unchanged, and no other dataset is
+generated for this twin.
 
 ## Third-party components
 

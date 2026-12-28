@@ -69,6 +69,35 @@ model now checks `IMU_LATENCY_S` against that fact entry at start-up and refuses
 of the final validation set, 3426524002, and `answer-key-diagnostic-2.json` is the answer key of the second set, seed
 73190421, now a diagnostic set too (`twin/verification-plan.md` §8, deviations 5 to 7).
 
+## The figures the agents' files do not give
+
+Moved here from `twin/verification-plan.md`, `twin/fidelity/README.md`, `checks/README.md` and
+`checks/examples/run_examples.py` (verification plan §8, deviation 9, after the review of #89 on 2026-12-27): they name
+the planted candidates and the sweep's results, and `twin/` and `checks/` are part of the agents' workspace. Nothing
+here changed with the move.
+
+- **The sweep §5 and deviation 7 compare with** (#74, `../seed-checks/sweep/README.md`, twin `rb1-twin-08f8c3fb4031`):
+  the recommended design is `travel-term`. It meets AC-1 to AC-5 in every run up to 0.475 N·s, first misses one at
+  0.50 N·s (AC-2) and first falls at 0.525 N·s, from the front. So the rated impulse of 0.45 N·s is 0.05 N·s below its
+  first miss of an acceptance criterion and 0.075 N·s below its first fall. The plan's §5 said "0.05 N·s below the
+  first fall … (0.50 N·s)" before deviation 9; deviation 7's rules use the first fall, 0.525 N·s.
+- **§5's figures from twin runs alone** (`rb1-twin-9752488b16c7`): the candidate design of the T1 and T2 reasons is
+  `travel-term`; at 0.45 N·s it recovers in 1.18 s, 0.82 s inside AC-5's 2.0 s, of which T2's 0.25 s is under a third.
+- **Deviation 7's rules with the sweep's figure:** PASS with J⁺ > 0.05 N·s gives 0.525 N·s − J⁺, rounded down to
+  0.025 N·s steps; FAIL gives (a) 0.525 N·s − max(0.05 N·s, J⁺), rounded down, never above 0.45 N·s, and (b) the
+  narrower context of use.
+- **The two proposals of the last run** (FAIL, J⁺ = +0.0573 N·s, `twin/fidelity/last-run/fidelity.json`), for the
+  requirement's approver, neither frozen: (a) 0.525 − max(0.05, 0.0573) = 0.468 N·s, rounded down to 0.45 N·s, which
+  is also the cap; (b) the twin's verdicts on pushes from the back, 0.35 to 0.60 N·s (all 6 recorded pushes from the
+  back meet T1 to T3; their estimated impulses are 0.348 to 0.601 N·s); pushes from the front are outside it, one of
+  the 6 misses T1.
+- **The answer keys of the diagnostic sets:** `answer-key-diagnostic.json` (deviation 1, `recorded-pushes-diagnostic/`)
+  and `answer-key-diagnostic-2.json` (deviation 5, `recorded-pushes-diagnostic-2/`); every failed start is listed in
+  the answer key of its set (deviation 4).
+- **`checks/examples/run-examples.sh --twin`:** candidate A and candidate B are the builds the facilitators give it,
+  `travel-term` and `capped-recovery` of `../seed-checks/make-candidates.sh`, with the release build `baseline`:
+  `run-examples.sh --twin $RUN/candidates/baseline $RUN/candidates/travel-term $RUN/candidates/capped-recovery <scratch>`.
+
 ## Run
 
 From `samples/embedded-development/robot-twin-and-flash-gate`, with the candidates built as in
