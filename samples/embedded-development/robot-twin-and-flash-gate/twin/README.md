@@ -25,7 +25,7 @@ check passes, a twin result is not a verdict a gate may use ([TR §4.3]); it is 
   (`data/characterization/`), comes from item 3B's reference model standing in for the robot; nothing in this part
   says how close the twin is to the robot when pushed (item 3B measures that).
 - What the twin cannot show [RB1-NOTES p.8 §7.1]: interrupt timing, the controller's stack use, and that the Cortex-M
-  build computes what the host build computes (the twin runs the host build, where `long` is 64-bit).
+  build computes what the host build computes (the twin runs the host build).
 
 ## Layout
 

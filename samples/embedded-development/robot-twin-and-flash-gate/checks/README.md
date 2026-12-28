@@ -148,7 +148,7 @@ knowledge as text, and see only the forms named in the table above. They do not 
 - a balance angle from a function (`est->tilt - ref_angle()`), from a variable (a global that is not `const` or
   `static`, a `static` that the source writes again), from a constant defined by an expression or a function-like
   macro (`Q16(2.0)`), behind a positional initialiser, or applied by other arithmetic than adding or taking away (a
-  scaled tilt);
+  scaled tilt) or through a helper such as `fx_sub(tilt, k)`;
 - a copy of the tilt that is not a plain copy (`theta = est->tilt * 1`, a field of another struct, a copy made in
   another function), and a local that shadows a constant of the same name;
 - in the requirement, a fall angle or hold changed to the value of another fact the same statement cites (with

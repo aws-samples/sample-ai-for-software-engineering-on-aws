@@ -56,7 +56,7 @@ def repo(path, files):
 
 class Tmp(unittest.TestCase):
     def setUp(self):
-        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="rb1-checks-test-"))
+        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="rb1-checks-test-")).resolve()
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)

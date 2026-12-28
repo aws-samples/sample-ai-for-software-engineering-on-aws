@@ -5,8 +5,7 @@
  * kat_run() feeds a fixed sequence of IMU, encoder, battery and drive inputs through them, from reset, and returns the
  * CRC-32 of every output. The expected value in kat_expected.h is what the host build computes: the unit tests fail
  * when it is out of date, and the self-test fails when the controller build computes something else. That catches what
- * the twin cannot see because it runs the host build: integer widths that differ between the two compilers (long, int64
- * helpers), plain char signedness, and undefined behaviour the two optimisers treat differently.
+ * the twin cannot see because it runs the host build: a difference in what the two builds compute from these inputs.
  */
 #ifndef RB1_KAT_H
 #define RB1_KAT_H
