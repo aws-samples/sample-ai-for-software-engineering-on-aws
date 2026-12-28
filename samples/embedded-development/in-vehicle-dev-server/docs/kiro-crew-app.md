@@ -278,7 +278,9 @@ bench run from this folder, as their own READMEs describe, and the same files se
 container a check or the evidence page runs in has only `checks/` and `knowledge/` of this folder, read-only
 (`checks.check_dirs`; `knowledge/` when it is a folder), as the build server's since #92: never the folder itself,
 whose `rehearsal/` holds the answer keys that a check, which runs the project's code, could read and return in its
-log. As in the
+log. A `checks/` that is itself a symbolic link is not followed: the check is BLOCKED and the evidence page not
+made. The baseline is also kept out of the `rehearsal/` beside the `checks/` the container mounts, wherever that
+is. As in the
 agent-team sample, the folder stays where it is after setup; after a move, `setup.sh` runs again.
 
 Names: the app `vstatd-team`, its board titled 「AIDLC-Embedded团队」, run repositories under

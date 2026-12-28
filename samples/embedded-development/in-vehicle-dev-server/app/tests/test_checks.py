@@ -443,10 +443,10 @@ open(a[a.index("--results") + 1] + "/evidence.md", "w").write("the page\\n")
 
 
 def scenario(bench: Bench, knowledge: str = "folder") -> Path:
-    """The scenario folder as the repository has it: rehearsal/ (the answer keys) beside checks/ and knowledge/, a
+    """The scenario folder as the repository has it: rehearsal/ (the facilitators') beside checks/ and knowledge/, a
     README at its root, the shipped baseline in bench/baseline; *knowledge* a ``folder``, a ``link`` to one or
     ``none``. → the evidence page's stand-in script."""
-    files = [("rehearsal/check-examples/answers.md", "the answer\n"), ("README.md", "the sample\n"),
+    files = [("rehearsal/check-examples/notes.md", "a note\n"), ("README.md", "the sample\n"),
              ("bench/baseline/baseline-result.json", "{}\n"), ("checks/limits.json", "{}\n"),
              ("reference-project/CMakeLists.txt", "\n")]
     if knowledge == "folder":
@@ -482,7 +482,7 @@ def assert_reads_checks_and_knowledge(line: str, sample: Path, root: Path, knowl
 @pytest.mark.parametrize("knowledge", ["folder", "none", "link"])
 def test_a_check_and_the_evidence_page_read_only_the_checks_and_the_knowledge(tmp_path, monkeypatch, knowledge):
     """From #92, the build server's same fix: the container had the whole scenario folder mounted, so a check, which
-    runs the project's code, could read rehearsal/ (the answer keys) and return it in its log. Direct from the
+    runs the project's code, could read rehearsal/ (the facilitators') and return it in its log. Direct from the
     repository's scenario folder: checks/ and the knowledge/ beside it (when it is a folder, not a link), the run's
     folder writable, and the baseline the after-bench check is given (the shipped one, in bench/baseline)."""
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
@@ -523,13 +523,14 @@ def test_in_the_installed_layout_the_checks_read_only_the_checks_and_the_knowled
     assert_reads_checks_and_knowledge(bench.log.read_text().splitlines()[-1], sample, root)
     started = len(bench.log.read_text().splitlines())
     for n, keys in enumerate((sample / "rehearsal", sample / "rehearsal" / "check-examples"), start=2):
-        assert "rehearsal/" in mod("settings").baseline_refused(os.path.realpath(keys), data)
+        # 不能在, not 不能包含: rehearsal/ itself is refused as being in it (_in_rehearsal), not as holding it
+        assert "不能在 rehearsal/" in mod("settings").baseline_refused(os.path.realpath(keys), data)
         row = round_(n, keys)["checks"][0]
-        assert row["verdict"] == "BLOCKED" and "rehearsal/" in row["reasons"][0], row
+        assert row["verdict"] == "BLOCKED" and "不能在 rehearsal/" in row["reasons"][0], row
     assert len(bench.log.read_text().splitlines()) == started  # no container was started
     upper = sample / "REHEARSAL" / "check-examples"
     if upper.is_dir():  # a case-insensitive disk (macOS by default): another spelling of the same folder
-        assert "rehearsal/" in mod("settings").baseline_refused(str(upper), data)
+        assert "不能在 rehearsal/" in mod("settings").baseline_refused(str(upper), data)
 
 
 def test_a_baseline_in_rehearsal_is_refused_with_the_scenario_folder_inside_the_team_folder(tmp_path, monkeypatch):
@@ -580,6 +581,87 @@ def test_a_baseline_holding_rehearsal_starts_no_container(tmp_path, monkeypatch)
     assert len(bench.log.read_text().splitlines()) == started  # no container was started
 
 
+def test_a_checks_folder_that_is_a_link_starts_no_container(tmp_path, monkeypatch):
+    """From glayyiyi's review of 56ad320: the mounts followed a checks/ that is a symbolic link (here into rehearsal/),
+    and mounted where it led and the knowledge/ beside that; mcp/build's ``real_dir`` refuses a link. Nothing is
+    mounted: the check is BLOCKED for a person and the evidence page is not made, and neither starts a container."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    bench = Bench(tmp_path, monkeypatch)
+    monkeypatch.setenv("VSTATD_SAMPLE", str(bench.dir))
+    page = scenario(bench)
+    team = team_of(bench, bench.check("static", owner="dev", args=["project", "triage"]))
+    keys = bench.dir / "rehearsal"
+    (bench.dir / "checks").rename(keys / "checks")
+    (bench.dir / "checks").symlink_to(keys / "checks")
+    (keys / "knowledge").mkdir()
+    assert checks.check_dirs(str(page)) == []
+    wt, head = repo(tmp_path)
+    root = wt.parents[1]
+    row = run_round(bench, team, wt, head, triage=root / "triage.json")["checks"][0]
+    assert row["verdict"] == "BLOCKED" and row["reasons"] == [f"没跑：检查目录 {bench.dir / 'checks'} 是符号链接，"
+                                                              "不跟着它挂进容器"], row
+    results = root / "results" / "rerun"
+    results.mkdir()
+    assert asyncio.run(checks.evidence_page([str(page)], team, results, root / "triage.json")) is None
+    assert "是符号链接" in (results / "evidence-page.run.log").read_text(encoding="utf-8")
+    assert not bench.log.exists()  # no container was started
+
+
+def test_a_link_above_the_checks_folder_or_a_script_that_is_a_link_mounts_only_the_checks_folder(tmp_path,
+                                                                                               monkeypatch):
+    """The inputs beside the review's: a link above checks/ (the scenario folder reached through a link, as setup.sh
+    may record it) is followed, as the roots of 设置 are; a script that is itself a link (here into rehearsal/) mounts
+    the folder it is written in, not the one it leads to. knowledge/ a link stays out (the earlier test)."""
+    tmp = tmp_path.resolve()
+    bench = Bench(tmp, monkeypatch)
+    page = scenario(bench)
+    (tmp / "via").symlink_to(bench.dir)
+    sample = bench.dir
+    assert checks.check_dirs(str(tmp / "via" / "checks" / page.name)) == [(str(sample / "checks"), False),
+                                                                        (str(sample / "knowledge"), False)]
+    link = sample / "checks" / "linked.sh"
+    link.symlink_to(sample / "rehearsal" / "check-examples" / "notes.md")
+    assert checks.check_dirs(str(link)) == [(str(sample / "checks"), False), (str(sample / "knowledge"), False)]
+    # from the diff-only review: a team file's checks/../rehearsal/x.sh, also in another case, or a relative path
+    # (the app's working folder) mounted rehearsal/ or that folder; nothing is mounted
+    monkeypatch.chdir(sample / "rehearsal")
+    for script in (sample / "checks" / ".." / "rehearsal" / "r.sh", sample / "checks" / ".." / "REHEARSAL" / "r.sh",
+                   Path("check-examples") / "r.sh"):
+        if script.parent.is_dir():  # REHEARSAL/ exists only on a case-insensitive disk
+            assert checks.check_dirs(str(script)) == [] and checks.checks_refused(str(script)), script
+
+
+def test_a_baseline_holding_the_checks_folders_rehearsal_is_refused_without_sample_json(tmp_path, monkeypatch):
+    """From glayyiyi's review of 56ad320: the baseline was judged against the rehearsal/ of ${sample} and the team
+    folder, but the mounts come from where the scripts are. With no sample.json (nor VSTATD_SAMPLE) and the scripts in
+    ~/workplace/vstatd-team/<x>/checks, a baseline of <x> passed and mounted <x>/rehearsal. The rehearsal/ beside the
+    checks folder is judged too: <x> and the team folder hold it, <x>/rehearsal/… is in it; <x>/bench/baseline runs."""
+    tmp = tmp_path.resolve()
+    home = tmp / "home"
+    team_dir = home / "workplace" / "vstatd-team"
+    team_dir.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("VSTATD_SAMPLE", raising=False)
+    monkeypatch.setattr(mod("paths"), "APP_ROOT", tmp / "apps" / "vstatd-team")  # installed, and no sample.json
+    bench = Bench(team_dir, monkeypatch)
+    scenario(bench)
+    team = team_of(bench, bench.check("release", owner=None, args=["project", "triage", "baseline"], when="release"))
+    wt, head = repo(tmp / "work")
+    x = bench.dir
+
+    def round_(n, base):
+        return run_round(bench, team, wt, head, n=n, phase="release", triage=wt.parents[1] / "triage.json",
+                         baseline=base)["checks"][0]
+    assert round_(1, x / "bench" / "baseline")["verdict"] == "PASS"
+    started = len(bench.log.read_text().splitlines())
+    # the team folder itself is no baseline at all (a baseline is below a root), with or without this rule
+    for n, (base, why) in enumerate(((x, "不能包含 rehearsal/"), (team_dir, "只读挂进"),
+                                     (x / "rehearsal" / "check-examples", "不能在 rehearsal/")), start=2):
+        row = round_(n, base)
+        assert row["verdict"] == "BLOCKED" and why in row["reasons"][0], (base, row)
+    assert len(bench.log.read_text().splitlines()) == started  # no container was started
+
+
 @pytest.mark.parametrize("which", ["triage", "run"])
 def test_a_triage_or_run_that_leads_out_of_the_run_folder_starts_no_container(tmp_path, monkeypatch, which):
     """From the independent review: only the baseline was checked before docker run, and a triage or run directory
@@ -601,7 +683,7 @@ def test_a_triage_or_run_that_leads_out_of_the_run_folder_starts_no_container(tm
     keys = bench.dir / "rehearsal" / "check-examples"
     if which == "triage":
         triage.unlink()
-        triage.symlink_to(keys / "answers.md")
+        triage.symlink_to(keys / "notes.md")
     else:
         shutil.rmtree(run)
         run.symlink_to(keys)
@@ -624,7 +706,7 @@ EOF
 
 def test_in_the_container_a_check_cannot_read_rehearsal(tmp_path, monkeypatch):
     """What run_checks mounts for a check, used by a program in the build container in the check's place: it reads
-    checks/ and knowledge/, and not rehearsal/ (the answer keys) or the rest of the scenario folder (as #92's probe)."""
+    checks/ and knowledge/, and not rehearsal/ (the facilitators') or the rest of the scenario folder (#92's probe)."""
     image = os.environ.get("VSTATD_BUILD_IMAGE") or f"vstatd-build:{checks.host_arch()}"
     docker = shutil.which("docker")
     if not docker or subprocess.run([docker, "image", "inspect", image], capture_output=True, timeout=60).returncode:
@@ -633,7 +715,7 @@ def test_in_the_container_a_check_cannot_read_rehearsal(tmp_path, monkeypatch):
     scenario(bench)
     bench.runner = {"docker": [docker, "run", "--rm"], "image": image}
     sample = bench.dir.resolve()
-    paths = [sample / "rehearsal" / "check-examples" / "answers.md", sample / "rehearsal", sample / "README.md",
+    paths = [sample / "rehearsal" / "check-examples" / "notes.md", sample / "rehearsal", sample / "README.md",
              sample / "checks" / "limits.json", sample / "knowledge" / "facts.md"]
     team = team_of(bench, bench.check("probe", owner="dev"))
     (bench.dir / "checks" / "probe.sh").write_text(PROBE.format(paths=[str(p) for p in paths]), encoding="utf-8")

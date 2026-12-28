@@ -46,7 +46,7 @@ MAX_PATH = 500  # a path longer than this is the page sending something wrong, n
 SAMPLE = "${sample}"  # the scenario folder as the team file writes it; paths.py fills it in after apply()
 TEAM_DIR = "~/workplace/vstatd-team"  # the bench owner's own folder (bench.OWN_BASELINE is in it)
 DATA_BASELINE = "baseline"  # the one folder of the app's data directory a baseline may be in
-REHEARSAL = "rehearsal"  # the scenario's answer keys: no check container may read them (checks.check_dirs)
+REHEARSAL = "rehearsal"  # the facilitators' folder: no check container may read it (checks.check_dirs)
 # a NUL or a newline is the page sending something wrong: a newline inside a path would be read back as a second
 # line of the server's own TOML, and a NUL cannot be opened at all
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -265,13 +265,14 @@ def _holds_rehearsal(real: str, roots: list[str]) -> bool:
                                        for p in (k, *map(str, PurePosixPath(k).parents)))
 
 
-def baseline_refused(real: str, data_dir: Path | str | None) -> str:
+def baseline_refused(real: str, data_dir: Path | str | None, also: tuple[str, ...] = ()) -> str:
     """Why the baseline that resolves to *real* may not be mounted into the checks' container ("" when it may): it
     must be below one of the roots that hold (:func:`_roots`, :func:`_root_refused`) or be (or be below) the data
     directory's ``baseline/`` folder, an existing folder in every case, never the home folder itself, and with no
     part below its root starting with a dot (``.aws``, ``.ssh``) and never in or holding a root's ``rehearsal/`` (the
-    scenario's answer keys, which checks.check_dirs keeps out too). When a root is left out, the reason names it and
-    says why. Read when 设置 saves it and again by checks.py right before ``docker run``, on the path it mounts."""
+    facilitators' folder, which checks.check_dirs keeps out too), nor of a folder in *also* (resolved; checks.py
+    gives the one its checks are mounted from). When a root is left out, the reason names it and says why. Read when
+    设置 saves it and again by checks.py right before ``docker run``, on the path it mounts."""
     data = _data_baseline(data_dir)
     in_data = bool(data) and (real == data or _under(real, data))
     kept, dropped = _roots(data_dir)
@@ -281,11 +282,12 @@ def baseline_refused(real: str, data_dir: Path | str | None) -> str:
                           "（它会被只读挂进跑检查的容器）", *dropped])
     if any(part.startswith(".") for part in PurePosixPath(os.path.relpath(real, root)).parts):
         return f"「{FIELD['baseline']}」里不能有以 . 开头的一段（比如 .aws、.ssh）"
-    if _in_rehearsal(real, kept):
-        return f"「{FIELD['baseline']}」不能在 {REHEARSAL}/ 里（那里是演练的答案，跑检查的容器不能读）"
-    if _holds_rehearsal(real, kept):
+    keyed = [*kept, *also]
+    if _in_rehearsal(real, keyed):
+        return f"「{FIELD['baseline']}」不能在 {REHEARSAL}/ 里（那是主持人的材料，跑检查的容器不能读）"
+    if _holds_rehearsal(real, keyed):
         return (f"「{FIELD['baseline']}」不能包含 {REHEARSAL}/（比如场景目录本身或它上面的文件夹：{REHEARSAL}/ "
-                "是演练的答案，会跟着挂进跑检查的容器）")
+                "是主持人的材料，会跟着挂进跑检查的容器）")
     if not os.path.isdir(real):
         return f"「{FIELD['baseline']}」要是一个已有的文件夹"
     return ""
