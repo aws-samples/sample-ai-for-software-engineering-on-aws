@@ -24,6 +24,7 @@ const PIPELINE_URL = process.env.PIPELINE_URL ?? ''; // link to the release pipe
 const BIT_RATE = Number(process.env.BIT_RATE ?? 4_000_000); // bits per second to start with
 const MIN_BIT_RATE = 500_000;
 const MAX_DELAY_MS = 1500; // when the picture is later than this, lower the bit rate
+const RAISE_AFTER_MS = 30_000; // after this much moving picture that arrived on time, raise it again
 const CLOCK = Buffer.from('@@clock:'); // see record()
 const SCALE = Number(process.env.SCALE ?? 0.5); // stream at half the phone's resolution
 const MAX_BACKLOG = 1024 * 1024; // bytes waiting for one slow page before it starts skipping frames
@@ -65,6 +66,12 @@ class Phone {
   held = Buffer.alloc(0); // the start of a clock mark whose rest has not arrived
   clockOffset = Infinity; // this computer's clock minus the phone's, plus the fastest delivery seen
   late = 0; // clock marks in a row that arrived too late
+  received = 0; // bytes since the last clock mark
+  lastMark = 0;
+  provenMs = 0; // how long the network has carried the current bit rate without falling behind
+  raisedAt = 0; // when the bit rate was last raised; 0 after it was lowered
+  raiseAfter = RAISE_AFTER_MS;
+  lastTouch = 0;
   shell = null;
   proc = null;
   lastRestart = 0;
@@ -122,6 +129,7 @@ class Phone {
       this.state = 'live';
       log(`streaming ${this.model} at ${w}x${h}, ${this.bitRate / 1e6} Mbit/s`);
       p.stdout.on('data', (chunk) => {
+        this.received += chunk.length;
         const picture = this.takeClocks(chunk);
         if (picture.length) this.feed(picture);
       });
@@ -173,11 +181,33 @@ class Phone {
     // At the lowest bit rate a restart cannot help for long, so do it less often.
     const limit = this.bitRate > MIN_BIT_RATE ? MAX_DELAY_MS : 2 * MAX_DELAY_MS;
     this.late = delay > limit ? this.late + 1 : 0;
+    const now = Date.now();
+    const elapsed = Math.min(1000, now - this.lastMark);
+    // A still screen sends next to nothing, so it says nothing about the network and does not count.
+    const busy = this.received * 8 > (0.4 * this.bitRate * elapsed) / 1000;
+    this.lastMark = now;
+    this.received = 0;
+    if (delay > MAX_DELAY_MS / 2) this.provenMs = 0;
+    else if (busy) this.provenMs += elapsed;
+    if (this.provenMs >= this.raiseAfter) return this.raiseBitRate();
     // A restart drops everything that has piled up.
     if (this.late < 2 || !this.requestKeyFrame()) return;
     this.late = 0;
+    // If the last raise did not last, wait twice as long before the next one: each try interrupts the picture.
+    if (this.raisedAt) this.raiseAfter = now - this.raisedAt < 5 * 60_000 ? Math.min(2 * this.raiseAfter, 16 * RAISE_AFTER_MS) : RAISE_AFTER_MS;
+    this.raisedAt = 0;
     this.bitRate = Math.max(MIN_BIT_RATE, Math.round(this.bitRate / 2));
     log(`the picture is ${(delay / 1000).toFixed(1)} s late; continuing at ${this.bitRate / 1e6} Mbit/s`);
+  }
+
+  // The network may have recovered. The new bit rate needs a restart, so not while someone uses the phone.
+  raiseBitRate() {
+    const now = Date.now();
+    if (this.bitRate >= BIT_RATE || now - this.lastTouch < 5000 || !this.requestKeyFrame()) return;
+    this.provenMs = 0;
+    this.raisedAt = now;
+    this.bitRate = Math.min(BIT_RATE, this.bitRate * 2);
+    log(`the network keeps up; continuing at ${this.bitRate / 1e6} Mbit/s`);
   }
 
   // Splits the Annex B byte stream into NAL units. A unit is complete when the next start code arrives.
@@ -276,6 +306,7 @@ class Phone {
   touch({ type, x, y }) {
     const action = ACTIONS.get(type);
     if (!action || !Number.isFinite(x) || !Number.isFinite(y) || !this.width) return;
+    this.lastTouch = Date.now();
     this.openShell();
     const px = Math.round(Math.min(1, Math.max(0, x)) * (this.width - 1));
     const py = Math.round(Math.min(1, Math.max(0, y)) * (this.height - 1));

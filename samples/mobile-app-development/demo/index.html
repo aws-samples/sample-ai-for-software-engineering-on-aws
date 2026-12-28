@@ -118,7 +118,7 @@
           <div class="phase" data-s="7.6"><span>发布新版本</span><div class="track"><div class="fill"></div></div><span class="sec">7.6 秒</span></div>
         </div>
         <div class="total"><span id="deployMsg">包括排队在内，整次部署用时</span><b id="deployClock">50 秒</b></div>
-        <p style="margin-top:14px">App 里没有写死数据库地址和密钥。它启动时先向 <b>/api/config</b> 查询后端地址和公开密钥（publishable key），所以测试环境和正式环境换的只是服务器上的配置。公开密钥可以放心随 App 发布，因为它能读到什么，由上一章的数据库规则决定。</p>
+        <p style="margin-top:8px">App 里没有写死数据库地址和密钥。它启动时先向 <b>/api/config</b> 查询后端地址和公开密钥（publishable key），所以测试环境和正式环境换的只是服务器上的配置。公开密钥可以放心随 App 发布，因为它能读到什么，由上一章的数据库规则决定。</p>
         <p class="note">测试环境（preview）和正式环境（production）在同一个配置文件里定义，两套环境的账号和数据互相隔离。</p>
       </article>
 
