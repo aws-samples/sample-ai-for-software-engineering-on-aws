@@ -116,16 +116,17 @@ def slot_state(path, off):
 
 # ---- images -----------------------------------------------------------------------------------------------------
 
-def sign(image_bin, key, sequence, confirm=False, imgtool=None):
+def sign(image_bin, key, sequence, confirm=False, imgtool=None, version="1.0.0"):
     """The signed slot image of a firmware .bin, as the robot notes give it [RB1-NOTES p.6 §5.3]: MCUboot's 512-byte
     header (--pad-header, since the image is linked 0x200 bytes into the slot), the build number as the sequence
     number, padded to the slot with the trailer magic (--pad: a pending test swap) and, for a factory image in the
-    primary slot, image-ok set (--confirm)."""
+    primary slot, image-ok set (--confirm). The version is always 1.0.0; only the boot-path tests give another, to
+    show that MCUboot compares major.minor.revision before the build number."""
     imgtool = imgtool or os.environ.get("IMGTOOL", "imgtool")
     with tempfile.TemporaryDirectory() as tmp:
         out = pathlib.Path(tmp) / "signed.bin"
         cmd = [imgtool, "sign", "--key", str(key), "--header-size", "0x200", "--pad-header", "--pad",
-               "--align", "4", "--slot-size", "0x40000", "--version", f"1.0.0+{sequence}"]
+               "--align", "4", "--slot-size", "0x40000", "--version", f"{version}+{sequence}"]
         if confirm:
             cmd.append("--confirm")
         subprocess.run(cmd + [str(image_bin), str(out)], check=True, stdout=subprocess.DEVNULL)
@@ -196,12 +197,34 @@ def value_frames(buf):
 
 # ---- QEMU ---------------------------------------------------------------------------------------------------------
 
+# The settings the bench relies on for the sequence rule [RB1-NOTES p.6 §5.4] (bench/tools/mcuboot/mcuboot.conf).
+DOWNGRADE_CONFIG = ("CONFIG_MCUBOOT_DOWNGRADE_PREVENTION", "CONFIG_BOOT_VERSION_CMP_USE_BUILD_NUMBER")
+
+
+def bootloader_config_problem(record):
+    """Why the bootloader of a bootloader-record.json lacks downgrade prevention, or None. A record written before #99
+    matches its bootloader.bin but was built without it (MarkLee0's review of #99, point 1). The record is what
+    build-mcuboot.sh wrote: this catches an old build, not an edited record."""
+    try:
+        config = json.loads(pathlib.Path(record).read_text())["config"]
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        return f"no config in {record}: {e}; rebuild the bootloader with bench/tools/build-mcuboot.sh"
+    if not isinstance(config, dict):
+        return f"no config in {record}; rebuild the bootloader with bench/tools/build-mcuboot.sh"
+    off = [f"{k}={config.get(k)}" for k in DOWNGRADE_CONFIG if config.get(k) != "y"]
+    if off:
+        return (f"{record} records {', '.join(off)}: this bootloader does not refuse a lower sequence number; rebuild "
+                "it with bench/tools/build-mcuboot.sh")
+    return None
+
+
 def check_bootloader(path, sha256=None):
     """Refuses a bootloader.bin whose SHA-256 is not the expected one: sha256 when given, else the one its
-    bootloader-record.json (bench/tools/build-mcuboot.sh, in the same folder) records."""
+    bootloader-record.json (bench/tools/build-mcuboot.sh, in the same folder) records. Refuses it too when that
+    record does not have downgrade prevention on (bootloader_config_problem)."""
     path = pathlib.Path(path)
+    record = path.with_name("bootloader-record.json")
     if sha256 is None:
-        record = path.with_name("bootloader-record.json")
         try:
             sha256 = json.loads(record.read_text())["files"]["bootloader.bin"]
         except (OSError, ValueError, KeyError) as e:
@@ -209,6 +232,9 @@ def check_bootloader(path, sha256=None):
     actual = hashlib.sha256(path.read_bytes()).hexdigest()
     if actual != sha256:
         raise ValueError(f"{path} has SHA-256 {actual}, not {sha256}: the board does not start it")
+    why = bootloader_config_problem(record)
+    if why:
+        raise ValueError(why)
 
 
 class Board:
