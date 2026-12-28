@@ -313,6 +313,8 @@ def attribute(check: dict[str, Any], result: dict[str, Any], project: Path, team
 async def snapshot(run_wt: Path, head: str) -> Path:
     """The worktree a round judges, detached at *head* and clean (made once, moved for every round)."""
     wt = Path(run_wt).parent / SNAPSHOT
+    if wt.is_symlink() or wt.is_file():  # never checked out, or removed, through a link into another worktree
+        wt.unlink()
     if (wt / ".git").exists():
         try:
             await gitwork.git(wt, "checkout", "-q", "--detach", "--force", head)

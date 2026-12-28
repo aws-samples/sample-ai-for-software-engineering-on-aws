@@ -889,6 +889,17 @@ def test_a_snapshot_worktree_left_locked_by_a_killed_app_is_made_again(tmp_path)
     assert sh(wt, "rev-parse", "HEAD").strip() == head and not (admin / "index.lock").exists()
 
 
+def test_a_link_in_place_of_the_snapshot_worktree_leaves_its_target_alone(tmp_path):
+    wt, head = repo(tmp_path)
+    other = wt.parent / "dev"
+    sh(wt, "worktree", "add", "-q", "--detach", str(other), head)
+    (other / "uncommitted.txt").write_text("work\n", encoding="utf-8")
+    (wt.parent / "_checks").symlink_to(other)
+    made = asyncio.run(checks.snapshot(wt, head))
+    assert not made.is_symlink() and sh(made, "rev-parse", "HEAD").strip() == head
+    assert (other / "uncommitted.txt").read_text(encoding="utf-8") == "work\n"
+
+
 def test_stopping_the_run_cancels_its_checks(tmp_path, monkeypatch):
     bench, mgr, run = make(tmp_path, monkeypatch, {"name": "build", "owner": "dev", "sleep": 5})
 
