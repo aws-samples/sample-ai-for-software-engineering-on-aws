@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 import os
 import platform
 import re
@@ -32,6 +33,8 @@ from typing import Any
 from . import gitwork
 from . import settings as settings_mod
 from .constants import DOCKER_BIN
+
+log = logging.getLogger(__name__)
 
 CHECK_NAME = re.compile(r"[a-z][a-z0-9-]{0,23}")
 CHECK_WHEN = ("before_bench", "after_bench", "release")  # before the bench actions, after the replay, before sign-off
@@ -310,12 +313,22 @@ def attribute(check: dict[str, Any], result: dict[str, Any], project: Path, team
 async def snapshot(run_wt: Path, head: str) -> Path:
     """The worktree a round judges, detached at *head* and clean (made once, moved for every round)."""
     wt = Path(run_wt).parent / SNAPSHOT
-    if not (wt / ".git").exists():
-        await gitwork.git(run_wt, "worktree", "prune")
-        await gitwork.git(run_wt, "worktree", "add", "-q", "--detach", str(wt), head)
-    else:
-        await gitwork.git(wt, "checkout", "-q", "--detach", "--force", head)
-        await gitwork.reset_clean(wt)
+    if wt.is_symlink() or wt.is_file():  # never checked out, or removed, through a link into another worktree
+        wt.unlink()
+    if (wt / ".git").exists():
+        try:
+            await gitwork.git(wt, "checkout", "-q", "--detach", "--force", head)
+            await gitwork.reset_clean(wt)
+            return wt
+        except gitwork.GitError as exc:
+            # A merge or a stop cancels the round in flight, which kills its git: an index.lock or a half made
+            # worktree stays behind. Nothing here is worth keeping, so it is made again.
+            log.warning("快照工作树用不了，重建：%s", exc)
+    await asyncio.to_thread(shutil.rmtree, wt, True)
+    # A killed `worktree add` leaves its entry locked, which prune keeps, with an index.lock in it: remove the entry.
+    await gitwork.git(run_wt, "worktree", "remove", "--force", "--force", str(wt), ok=None)
+    await gitwork.git(run_wt, "worktree", "prune")
+    await gitwork.git(run_wt, "worktree", "add", "-q", "--detach", str(wt), head)
     return wt
 
 
