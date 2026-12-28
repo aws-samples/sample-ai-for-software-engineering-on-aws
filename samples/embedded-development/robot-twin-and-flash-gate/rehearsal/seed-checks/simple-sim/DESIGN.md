@@ -11,7 +11,7 @@ twin is "Run the firmware itself, not an AI rewrite of it" ("Why").
 This design was first drafted on 2026-12-17 (phase 1 of item 3C) on the twin of #74 at `ef6209e`, under `twin/simple/`.
 Since then #80 gave `travel-term` the actuator compensation, #103 froze the rewrite's design in C as its own candidate
 (`travel-term-uncompensated`), and #89's deviation 9 established that `twin/` is part of the agents' workspace. This
-version is updated to `main` at `b8621f5` (twin `rb1-twin-14bae3fe2eb7`) and implemented in this folder.
+version is updated to `main` at `a294e7a` (#89 merged; twin `rb1-twin-14bae3fe2eb7`) and implemented in this folder.
 
 ## What the exhibit has to show
 
@@ -139,7 +139,8 @@ term and none of the compensation.
 ## Last run
 
 2026-12-28 on a Mac (Apple silicon, Docker Desktop, linux/arm64), `main` at `b8621f5` with this folder, twin
-`rb1-twin-14bae3fe2eb7` (MuJoCo 4.1.0, the local `rb1-twin` image). The candidates were built with
+`rb1-twin-14bae3fe2eb7` (MuJoCo 4.1.0, the local `rb1-twin` image). The tests ran again after the merge of `main` at
+`a294e7a` (#89), which changes none of the twin's model, harness, facts or push tests; the twin's version is the same. The candidates were built with
 `../make-candidates.sh baseline travel-term-uncompensated` in the local `rb1-build` image (source commit `b8621f5`):
 `travel-term-uncompensated` 13 edits, KAT CRC `0xBA60A89F`, 7064 B / 4464 B, analysers 0/0, host tests 11/11,
 `librb1_fil.so` `7c2a04c104bc` (arm64; `../README.md`'s x86_64 build is `7fb73d20b69d`). From
