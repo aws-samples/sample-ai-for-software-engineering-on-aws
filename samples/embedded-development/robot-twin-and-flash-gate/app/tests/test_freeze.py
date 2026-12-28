@@ -9,8 +9,6 @@ TRAVEL-LIMIT's statement wraps "To be / confirmed" over two lines: both are open
 import asyncio
 import json
 import logging
-import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -447,30 +445,31 @@ def test_a_run_approved_before_the_record_hash_was_kept_is_still_checked(tmp_pat
     assert run.s["status"] == "failed" and run.events[-1]["code"] == "run.freeze_broken"
 
 
-def test_a_malformed_record_shows_why_and_offers_no_approval(tmp_path):
-    """Self-review: a frozen.json the checks' own code trips on does not break the gate's view."""
+def test_a_record_that_is_no_approved_freeze_is_shown_as_not_holding(tmp_path):
+    """Self-review: a frozen.json that is not an approved freeze. The checks on main (#91) read it as BLOCKED ("not an
+    approved freeze") where #74's tripped on it: the gate shows it, says it does not hold, and can be approved."""
     run, mgr, sample = analyst_at_gate(tmp_path)
     (sample / "checks" / "frozen.json").write_text('{"status": "frozen", "files": []}', encoding="utf-8")
+    run._freeze_proposal("analyst")
+    v = view(run)
+    assert v["existing"] == {"status": "frozen", "files": []} and v["existing_holds"] is False
+    assert v["approvable"] is True and not v["error"]
+
+
+def test_a_facts_file_the_checks_trip_on_shows_why_and_offers_no_approval(tmp_path):
+    """Self-review: a file the checks' own code trips on (a fact that is no mapping) does not break the gate's view."""
+    run, mgr, sample = analyst_at_gate(tmp_path)
+    (sample / "knowledge" / "facts" / "rules.yaml").write_text("facts: [1]\n", encoding="utf-8")
     run._freeze_proposal("analyst")
     v = view(run)
     assert v["approvable"] is False and v["error"]
 
 
-# #91's checks freeze every file under limits.json's frozen_folders too. They are not on this branch: point
-# RB1_FOLDER_CHECKS at a checks/ folder that has them (e.g. `git archive` of #91's checks/, outside the repo).
-FOLDER_CHECKS = os.environ.get("RB1_FOLDER_CHECKS", "")
-
-
+# #91's checks, on main since db85c69, freeze every file under limits.json's frozen_folders too.
 def folder_scenario(tmp_path):
-    """The scenario with checks whose limits.json has frozen_folders, every value set, and a README.md added under
-    knowledge/tests/: a file trace.sh freezes that limits.json does not list."""
-    checks = Path(FOLDER_CHECKS)
-    if not FOLDER_CHECKS or not (checks / "lib" / "check_trace.py").is_file():
-        pytest.skip("RB1_FOLDER_CHECKS: no checks/ with frozen_folders (#91)")
+    """The scenario with its own checks (limits.json has frozen_folders), every value set, and a README.md added
+    under knowledge/tests/: a file trace.sh freezes that limits.json does not list."""
     sample = scenario(tmp_path)
-    shutil.rmtree(sample / "checks" / "lib")
-    shutil.copytree(checks / "lib", sample / "checks" / "lib", ignore=shutil.ignore_patterns("__pycache__"))
-    shutil.copy2(checks / "limits.json", sample / "checks" / "limits.json")
     assert "frozen_folders" in json.loads((sample / "checks" / "limits.json").read_text(encoding="utf-8"))
     set_open_values(sample)
     (sample / "knowledge" / "tests" / "README.md").write_text("# The push and drive tests\n", encoding="utf-8")

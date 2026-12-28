@@ -21,7 +21,8 @@ team_mod, checks, paths = mod("team"), mod("checks"), mod("paths")
 APP = Path(__file__).resolve().parents[1]
 SCENARIO = APP.parent  # robot-twin-and-flash-gate/
 TEAM_FILE = APP / "team" / "team-rb1.json"
-FROZEN_FILES = ["requirement.md", "tests/push-tests.yaml", "facts/parameters.yaml", "facts/rules.yaml"]
+FROZEN_FILES = ["requirement.md", "tests/push-tests.yaml", "tests/drive-tests.yaml", "facts/parameters.yaml",
+                "facts/rules.yaml"]  # main's checks/limits.json frozen_files, and all its frozen_folders hold
 CHECKS = ["build", "static", "unit", "size", "trace", "sbom", "fidelity", "twin"]
 
 
