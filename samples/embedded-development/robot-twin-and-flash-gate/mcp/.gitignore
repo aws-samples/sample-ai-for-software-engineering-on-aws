@@ -1,0 +1,9 @@
+# The repository ignores build/ output; here build/ is the source of the build MCP server.
+!/build/
+# What `pip install mcp/<server>` leaves next to the source.
+/build/build/
+/build/*.egg-info/
+/twin/build/
+/twin/*.egg-info/
+/robot/build/
+/robot/*.egg-info/
