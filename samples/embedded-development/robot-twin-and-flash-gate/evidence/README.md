@@ -41,7 +41,9 @@ It never reads anything under `rehearsal/`. A path there, given or reached throu
   `fidelity.sh` read.
 - The twin: the fidelity verdict as the result gives it, the twin version and its measured error (pushes within the
   verification plan, peak tilt, time to recover, J_err), stated as measured against synthetic recordings, the
-  firmware commit the pushes were replayed with, and the context of use [VP §1].
+  firmware commit the pushes were replayed with, and the context of use [VP §1]. A `twin.json` PASS next to a
+  fidelity verdict that is not PASS gets a note (`twin.sh` is BLOCKED until `fidelity.sh` passes); neither verdict is
+  changed.
 - Every check's verdict exactly as its result file gives it (PASS, FAIL, BLOCKED, or whatever else the file says), with
   the reasons of each result that is not PASS. A check without a result file is shown as **missing**, not as a pass.
 - Each result's evidence tier, never above what its check can give: `unit` mock, `fidelity` and `twin` simulation,
@@ -61,8 +63,11 @@ It never reads anything under `rehearsal/`. A path there, given or reached throu
 ## When it refuses
 
 - `--results` is a symbolic link, or a result file, an artifact or the action record is one.
-- The results are of more than one commit. `fidelity` and `twin` name no commit of their own (they judge the twin build
-  they are given) and do not count.
+- The results are of more than one commit, or none names a commit. `fidelity` and `twin` name no commit of their own
+  (they judge the twin build they are given) and do not count.
+- A result of any other check that is not BLOCKED and records no commit: the checks record the commit they judged
+  before they give a PASS or a FAIL, so such a file is not a check's own. A BLOCKED one may have stopped before it knew
+  the commit; the page then says the build names no commit instead of linking its digests to the others'.
 - A file that belongs to the results directory no longer has the SHA-256 that a result recorded for it. This covers
   `build.json`'s artifacts and every result's inputs under the directory. A recorded path is mapped from the directory
   where the checks wrote it (`build.json`'s `artifacts/rb1_fw.bin`) to the directory given. Recorded files outside it,

@@ -126,6 +126,21 @@ class Base(unittest.TestCase):
     def row(self, page, check):
         return next(line for line in page.splitlines() if line.startswith(f"| `{check}` |"))
 
+    def assert_refused(self, rc, page, err, words):
+        self.assertEqual(rc, 1)
+        self.assertIsNone(page)
+        self.assertIn(words, err)
+
+    def refused(self, *extra, results=None):
+        stale = (results or self.r) / "evidence.md"
+        if not stale.is_symlink() and (results or self.r).is_dir() and not (results or self.r).is_symlink():
+            stale.write_text("a page from before")
+        p = subprocess.run([str(EVIDENCE / "evidence-page.sh"), "--results", str(results or self.r), *extra],
+                           capture_output=True, text=True)
+        page = (results or self.r) / "evidence.md"
+        return p.returncode, (page.read_text() if page.is_file() and not (results or self.r).is_symlink() else None), \
+            p.stderr
+
 
 class FullSet(Base):
     def test_a_passing_rerun_gives_every_section(self):
@@ -273,21 +288,6 @@ class Tiers(Base):
 
 
 class Refusals(Base):
-    def assert_refused(self, rc, page, err, words):
-        self.assertEqual(rc, 1)
-        self.assertIsNone(page)
-        self.assertIn(words, err)
-
-    def refused(self, *extra, results=None):
-        stale = (results or self.r) / "evidence.md"
-        if not stale.is_symlink() and (results or self.r).is_dir() and not (results or self.r).is_symlink():
-            stale.write_text("a page from before")
-        p = subprocess.run([str(EVIDENCE / "evidence-page.sh"), "--results", str(results or self.r), *extra],
-                           capture_output=True, text=True)
-        page = (results or self.r) / "evidence.md"
-        return p.returncode, (page.read_text() if page.is_file() and not (results or self.r).is_symlink() else None), \
-            p.stderr
-
     def test_results_of_two_commits_are_refused(self):
         edit(self.r, "static", commit="b2" * 20)
         self.assert_refused(*self.refused(), "more than one commit")
@@ -328,6 +328,88 @@ class Refusals(Base):
         p = subprocess.run([str(EVIDENCE / "evidence-page.sh"), "--results", str(self.tmp / "none")],
                            capture_output=True, text=True)
         self.assertEqual(p.returncode, 2)
+
+
+class CommitlessResults(Base):
+    """Only fidelity and twin may record no commit. The three inputs of the non-author check of 682af48, on a copy of
+    the real main-reference results: a source check's PASS without its commit is not that check's own result."""
+
+    SOURCE = ("build", "static", "unit", "size", "trace", "sbom")
+
+    def setUp(self):
+        super().setUp()
+        self.m = self.tmp / "main"
+        shutil.copytree(FIXTURES / "main-reference", self.m, ignore=shutil.ignore_patterns("README.md"))
+
+    def drop_commit(self, *checks):
+        for name in checks:
+            p = self.m / f"{name}.json"
+            data = json.loads(p.read_text())
+            data.pop("commit")
+            p.write_text(json.dumps(data, indent=2) + "\n")
+        if "build" in checks:  # size.sh and sbom.sh recorded build.json's SHA-256: that of the edited file now
+            new = ep.c.sha256(self.m / "build.json")
+            for name in ("size", "sbom"):
+                p = self.m / f"{name}.json"
+                data = json.loads(p.read_text())
+                data["inputs"]["build_result"]["sha256"] = new
+                p.write_text(json.dumps(data, indent=2) + "\n")
+
+    def test_the_main_reference_results_as_they_are_still_give_a_page(self):
+        rc, page = self.run_page(results=self.m)
+        self.assertEqual(rc, 0)
+        self.assertIn("Both recorded by `checks/build.sh` from this commit, verdict **PASS**.", page)
+
+    def test_a_static_pass_without_its_commit_is_refused(self):
+        self.drop_commit("static")
+        self.assert_refused(*self.refused(results=self.m), "static.json is PASS and records no commit")
+
+    def test_a_build_without_its_commit_is_refused_not_linked_to_the_others(self):
+        self.drop_commit("build")
+        self.assert_refused(*self.refused(results=self.m), "build.json is PASS and records no commit")
+
+    def test_results_where_no_source_check_names_a_commit_are_refused(self):
+        self.drop_commit(*self.SOURCE)
+        self.assert_refused(*self.refused(results=self.m), "records no commit")
+
+    def test_no_commit_anywhere_is_refused_even_when_all_are_blocked(self):
+        for name in self.SOURCE:
+            edit(self.m, name, verdict="BLOCKED")
+        self.drop_commit(*self.SOURCE)
+        self.assert_refused(*self.refused(results=self.m), "no result names the commit it judged")
+
+    def test_a_blocked_source_check_may_have_no_commit(self):
+        edit(self.m, "trace", verdict="BLOCKED", commit=None)
+        rc, page = self.run_page(results=self.m)
+        self.assertEqual(rc, 0)
+        self.assertIn("**BLOCKED**", self.row(page, "trace"))
+
+    def test_a_blocked_build_without_a_commit_is_not_said_to_come_from_this_commit(self):
+        edit(self.m, "build", verdict="BLOCKED", commit=None)
+        new = ep.c.sha256(self.m / "build.json")
+        for name in ("size", "sbom"):
+            data = json.loads((self.m / f"{name}.json").read_text())
+            data["inputs"]["build_result"]["sha256"] = new
+            (self.m / f"{name}.json").write_text(json.dumps(data))
+        rc, page = self.run_page(results=self.m)
+        self.assertEqual(rc, 0)
+        self.assertNotIn("from this commit", page)
+        self.assertIn("`checks/build.sh` names no commit (verdict **BLOCKED**): its digests are not linked", page)
+
+
+class TwinBeforeFidelity(Base):
+    def test_a_twin_pass_with_fidelity_not_pass_is_noted_and_both_shown_as_they_say(self):
+        edit(self.r, "fidelity", verdict="FAIL", summary="11 of 12 pushes")
+        rc, page = self.run_page()
+        self.assertEqual(rc, 0)
+        self.assertIn("**Note:** `twin.json` says PASS while the fidelity verdict is FAIL; checks/README.md says "
+                      "`checks/twin.sh` is BLOCKED until `checks/fidelity.sh` passes.", page)
+        self.assertIn("**PASS**", self.row(page, "twin"))
+        self.assertIn("**FAIL**", self.row(page, "fidelity"))
+
+    def test_no_note_when_fidelity_passed(self):
+        _, page = self.run_page()
+        self.assertNotIn("**Note:**", page)
 
 
 class Rehearsal(Base):

@@ -25,6 +25,7 @@ import common as c  # noqa: E402 - the checks' shared code: sha256, the parser, 
 
 ORDER = ("build", "static", "unit", "size", "trace", "sbom", "fidelity", "twin", "backtoback")
 OPTIONAL = ("backtoback",)  # the model-based profile's check: listed only when its result is there
+COMMITLESS = ("fidelity", "twin")  # they judge the twin build they are given and record no commit
 TIERS = ("mock", "simulation", "emulation", "device")
 # The highest tier each check's evidence can have (checks/README.md, "Tier of its evidence"); None: the check judges
 # the source, the build or the knowledge, not behaviour, so its result has no test tier. back-to-back runs on the host
@@ -158,12 +159,20 @@ def integrity(results, got):
 
 
 def one_commit(got):
-    """The one source commit the results judged; a Refused when they judged more than one. fidelity and twin name
-    no commit of their own (they judge the twin build they are given), so they do not count."""
+    """The one source commit the results judged; a Refused when they judged more than one, or none. fidelity and twin
+    name no commit of their own (they judge the twin build they are given), so they do not count. Every other check
+    records the commit it judged before it gives a PASS or a FAIL (checks/lib/common.py), so such a result without
+    one is not a check's own: refused. A BLOCKED one may have stopped before it knew the commit."""
+    for name, res in got.items():
+        if name not in COMMITLESS and not res.get("commit") and res.get("verdict") != c.BLOCKED:
+            raise Refused(f"{name}.json is {res.get('verdict')} and records no commit; checks/{name}.sh records the "
+                          "commit it judged")
     commits = {res.get("commit") for res in got.values() if res.get("commit")}
     if len(commits) > 1:
         raise Refused("the results are of more than one commit: " + ", ".join(sorted(commits)))
-    return next(iter(commits), None)
+    if not commits:
+        raise Refused("no result names the commit it judged; there is no source commit to link the builds to")
+    return commits.pop()
 
 
 def read_actions(path):
@@ -304,8 +313,11 @@ def page(results, got, actions, verified, absent, commit):
                                                                  if local else ""),
              f"- Controller build (Cortex-M, `rb1_fw.bin`) SHA-256: {short(controller)}",
              f"- Host build (the twin's library, `librb1_fil`) SHA-256: {short(twinlib)}",
-             "- Both recorded by `checks/build.sh` "
-             + (f"from this commit, verdict **{build.get('verdict')}**." if build else "— **no build result**."), ""]
+             "- " + ("**No build result**: no digest is linked to this commit." if not build else
+                     f"Both recorded by `checks/build.sh` from this commit, verdict **{build.get('verdict')}**."
+                     if build.get("commit") == commit else
+                     f"`checks/build.sh` names no commit (verdict **{build.get('verdict')}**): its digests are not "
+                     "linked to this commit."), ""]
 
     trace = got.get("trace")
     lines += ["## Frozen requirement", ""]
@@ -344,6 +356,10 @@ def page(results, got, actions, verified, absent, commit):
                             "verification plan measures the error with the release firmware [VP §5])."))
         else:
             lines.append("No twin version and no measured error in the result: the twin's error was not measured.")
+        if (twin or {}).get("verdict") == c.PASS and fid.get("verdict") != c.PASS:
+            lines.append(f"**Note:** `twin.json` says PASS while the fidelity verdict is {fid.get('verdict')}; "
+                         "checks/README.md says `checks/twin.sh` is BLOCKED until `checks/fidelity.sh` passes. "
+                         "Both are shown as their files say.")
         tv = ((twin or {}).get("details") or {}).get("twin_version")
         if tv and fd.get("twin_version") and tv != fd["twin_version"]:
             lines.append(f"**`checks/twin.sh` ran twin `{tv}`, another version than the fidelity result.**")
