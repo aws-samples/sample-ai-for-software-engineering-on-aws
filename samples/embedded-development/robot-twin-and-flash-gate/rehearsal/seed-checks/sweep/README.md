@@ -28,6 +28,16 @@ field of every run), `runs.csv` (the columns of the table, one line per run), `t
 that `long-multiply`'s runs equal `travel-term`'s. `last-run/` holds those files of the last run except
 `results.jsonl`, and the verdicts of `push.py --rated 0.45` for each candidate (`push-0.45/`).
 
+`sweep.py`'s default list also has `travel-term-uncompensated`. `last-run/`'s `runs.csv`, `table.md` and
+`summary.json` are of the other four over the whole range; its own run, at 0.45 N·s only, is in
+`last-run/travel-term-uncompensated/`:
+
+```bash
+docker run --rm -u "$(id -u):$(id -g)" -v "$PWD":/sample:ro -v "$RUN":/run-out rb1-twin \
+  python rehearsal/seed-checks/sweep/sweep.py --candidates /run-out/candidates --out /run-out/sweep-uncompensated \
+  --impulses 0.45 --names travel-term-uncompensated
+```
+
 `test_candidates.py` holds the twin's tests that need a candidate other than the release (`twin/tests/` runs the
 release build only). With `RB1_CANDIDATES` naming the candidates' directory:
 
@@ -99,6 +109,12 @@ seeds: `travel-term` and `long-multiply` pass 120 of 120; `capped-recovery` pass
 PT-05 and PT-06 (0.45 N·s from the front and from the back); the baseline passes 0 of 120, missing AC-2 everywhere
 (`last-run/push-0.45/`).
 
+**travel-term-uncompensated** (2026-12-27, x86_64 Linux, the same twin `rb1-twin-14bae3fe2eb7`, seeds and
+directions; [`../README.md`](../README.md#last-run-of-travel-term-uncompensated)): at 0.45 N·s it passes 0 of 40,
+falls in all 20 pushes from the front and in none from the back (there up to 0.114 m of travel), and is stable in
+no run. `push.py --rated 0.45`: 0 of 120, AC-5 missed in every run, PT-05 falls in all 20. `travel-term` run in the
+same way on that host gave the rows recorded here for 0.45 N·s.
+
 **Against the run of #80's candidates in `rb1-twin-cc98108e344d`** (no IMU latency; `../README.md`, Last run): the
 same verdicts up to 0.475 N·s for every candidate, and `capped-recovery`'s pattern is the same at every impulse
 (20/40 at 0.40, falls from the front from 0.425, from both sides from 0.45). With the latency `travel-term` holds on
@@ -117,7 +133,9 @@ mounted where the agents' code runs; what the candidates do in it, and which see
 bears on, is here. Its "Balance angle" is the twin's side of seeded difficulty 2.
 
 - **Dead zones.** The twin has the motor driver's 4 % deadband and the wheel hinges' friction, and the release
-  firmware compensates neither. The candidates of #80 (`travel-term` and its variants) compensate both.
+  firmware compensates neither. The candidates of #80 (`travel-term`, `capped-recovery` and `long-multiply`)
+  compensate both; `travel-term-uncompensated` compensates neither and hunts at rest (9.7–11.2° of tilt peak to
+  peak).
 - **Limit cycle.** The candidates of #73, whose position term had no compensation, hunted around the two dead zones
   (about 9° of tilt peak to peak, wheels up to 0.16 m/s) and never settled, so they missed AC-5 at every push: a
   design with a position term that does not compensate the two dead zones can hunt around them in the twin; halving
@@ -144,6 +162,7 @@ latency:
 | `travel-term` | meets up to 0.55 N·s (0.108 m, 1.10 s at 0.40; 0.148 m, 1.18 s at 0.55); misses the travel limit at 0.60 | meets up to 0.475 N·s (0.121 m, 1.18 s at 0.40); misses AC-2 by under 1 mm in 4 of 40 at 0.50; falls from the front from 0.525 | In kind; the twin's limit is 0.075 N·s lower |
 | `capped-recovery` | meets up to 0.40; falls from 0.45 | meets up to 0.375; misses AC-2 at 0.40; falls from the front from 0.425, from both sides from 0.45 | Yes from 0.45 N·s |
 | `long-multiply` | as `travel-term` | equal to `travel-term`, run for run | Yes |
+| `travel-term-uncompensated` | as `travel-term` (no dead zones in the model) | never stable; at 0.45 falls from the front | No |
 | `baseline` | no fall up to 0.60; 0.36–0.62 m (front); stable after 1.86–2.35 s | no fall; 0.28–0.54 m; stable after 1.44–2.13 s | Yes in kind |
 
 Direction names agree now: RB1-NOTES rev 1.2 §6.5 and PUSH-POINT define a push "from the front" as one toward −x (the

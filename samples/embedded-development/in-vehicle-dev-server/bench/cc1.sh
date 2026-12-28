@@ -5,7 +5,9 @@
 #
 # Physical actions (CC1-PN §8.1). Each one passes the physical gate, waits for a person's approval at the operator
 # console (bench/console.py) for the build's digest, and goes to the action record. One at a time; an interrupted or
-# failed action leaves the target unknown until a person reconciles it at the console.
+# failed action leaves the target unknown until a person reconciles it at the console. An approval is for the target
+# as it was when the action made its checks: any change of it before the action begins (a start, stop, reconcile or
+# another action) refuses it.
 #   deploy <vstatd>                                       install a build and read its digest back (CC1-PN §8.4)
 #   restart                                               start or restart vstatd with the installed build
 #   replay --kind run|baseline --out <dir> [--drive <file>]   one replay, written as a run directory (checks/README.md)
@@ -13,6 +15,8 @@
 # Reads:                       probe | supply | target | status
 # Bench owner only (setup and debugging, never offered to the agents):
 #   start [--shift N] | wait [timeout-s] | stop | reset | ssh <command> | put <file> <path> | serial [n]
+# start, stop, reset and stop-vstatd run under the state lock (gate.py hold) from their check to their last state
+# change, and are refused while a physical action runs; ssh, put and serial are not checked.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 NAME=cc1-bench
@@ -37,12 +41,26 @@ deployed() { in_runner cat /state/deployed.json 2>/dev/null \
 active=""
 on_exit() { local rc=$?; [[ -n $active ]] && gate end "$active" failed --detail "bench/cc1.sh exited with $rc" || true; }
 trap on_exit EXIT
-physical() {  # physical <action> <digest> <detail>
+physical() {  # physical <action> <digest> <detail> <the target's since before this command's own checks>
   echo "$1 of $2: approve or refuse it at the operator console (bench/console.py)" >&2
   local rid
-  rid=$(gate authorize "$1" "$2" --detail "$3") || exit 1
+  rid=$(gate authorize "$1" "$2" --detail "$3" --since "$4") || exit 1
   gate begin "$rid" "$1" "$2" --pid $$ || exit 1
   active=$rid
+}
+# The rest of this command under the state lock: this script runs again inside gate.py hold, with the bash that runs
+# it now, which refuses it while a physical action runs; no action begins or ends until it is done. --brief: the
+# refusal names no request, approver or process (stop-vstatd, which needs no approval).
+owner() {
+  local brief=""; [[ $1 == --brief ]] && { brief=--brief; shift; }
+  gate held || exec python3 "$here/lib/gate.py" $brief hold -- "$BASH" "$here/${0##*/}" "$@"
+}
+# Under it, Docker and what Docker starts do not get the lock's descriptor: a helper that outlived this command would
+# keep the lock.
+docker() {
+  # env, an external command: bash 3.2 keeps a copy of a descriptor it closes for a builtin such as `command`
+  if [[ ${CC1_STATE_LOCK_FD:-} =~ ^[0-9]+$ ]]; then eval 'env docker "$@" '"$CC1_STATE_LOCK_FD"'>&-'
+  else command docker "$@"; fi
 }
 done_ok() { gate end "$active" ok --detail "$1"; active=""; }
 installed_is_approved() {  # the installed build is the approved one, or the target is unknown
@@ -58,8 +76,8 @@ installed_is_approved() {  # the installed build is the approved one, or the tar
 case ${1:-} in
   deploy)
     bin=${2:?vstatd binary}; [[ -f $bin ]] || { echo "no file $bin" >&2; exit 2; }
-    need_running; digest=$(sha "$bin")
-    physical deploy "$digest" "$(basename "$bin"), $(wc -c < "$bin" | tr -d ' ') bytes"
+    since=$(gate since); need_running; digest=$(sha "$bin")
+    physical deploy "$digest" "$(basename "$bin"), $(wc -c < "$bin" | tr -d ' ') bytes" "$since"
     target_sh 'systemctl stop vstatd 2>/dev/null || true'
     put "$bin" /usr/bin/vstatd
     rb=$(target_sh 'chmod 0755 /usr/bin/vstatd && sha256sum /usr/bin/vstatd' | cut -d' ' -f1)
@@ -71,8 +89,8 @@ case ${1:-} in
     echo "deployed $digest, read back $rb"
     ;;
   restart)
-    need_running; approved=$(installed_is_approved)
-    physical restart "$approved" "systemctl restart vstatd"
+    since=$(gate since); need_running; approved=$(installed_is_approved)
+    physical restart "$approved" "systemctl restart vstatd" "$since"
     target_sh 'systemctl restart vstatd && systemctl is-active vstatd' >/dev/null
     done_ok "vstatd restarted with $approved"
     echo "vstatd restarted"
@@ -82,8 +100,8 @@ case ${1:-} in
     while (( $# )); do case $1 in --kind) kind=$2; shift 2;; --out) out=$2; shift 2;; --drive) drive=$2; shift 2;;
       *) echo "unknown $1" >&2; exit 2;; esac; done
     [[ -n $kind && -n $out ]] || { echo "replay --kind run|baseline --out <dir>" >&2; exit 2; }
-    need_running; approved=$(installed_is_approved); rb=$(readback)
-    physical replay "$approved" "$(basename "$drive") $(sha "$drive" | cut -c1-12), $kind"
+    since=$(gate since); need_running; approved=$(installed_is_approved); rb=$(readback)
+    physical replay "$approved" "$(basename "$drive") $(sha "$drive" | cut -c1-12), $kind" "$since"
     target_sh 'mkdir -p /var/lib/cc1-bench'
     put "$drive" /var/lib/cc1-bench/drive.rec
     line=$(target_sh /usr/libexec/cc1-bench/run-replay 3600 | grep '^RESULT ') || { echo "replay failed" >&2; exit 1; }
@@ -101,6 +119,7 @@ case ${1:-} in
     done_ok "replay $replay_id to $out"
     ;;
   stop-vstatd)
+    owner --brief "$@"
     need_running; gate target >/dev/null || { echo "refused: reconcile at the operator console first" >&2; exit 1; }
     target_sh 'systemctl stop vstatd'
     gate record stop-vstatd --detail "systemctl stop vstatd"
@@ -121,11 +140,16 @@ case ${1:-} in
   status)  docker ps -a --filter "name=^$NAME$" --format '{{.Names}} {{.Status}}'; in_runner cat /state/qemu-command.txt 2>/dev/null || true
            echo "target: $(gate target 2>/dev/null)"; echo "supply: $(gate supply)" ;;
   start)
-    shift_n=$SHIFT_DEFAULT
+    # the image and the volumes before the lock: a build on a cold cache can outlast CC1_LOCK_TIMEOUT_S, and an
+    # approved action's begin would be refused meanwhile; neither changes the container or the target
+    gate held || { docker build -q -t cc1-bench-runner "$here/runner" >/dev/null
+                   for v in cc1-run cc1-bench-secrets; do docker volume create "$v" >/dev/null; done; }
+    owner "$@"; shift_n=$SHIFT_DEFAULT
     [[ ${2:-} == --shift ]] && shift_n=${3:?}
     gate can-power || exit 1
-    docker build -q -t cc1-bench-runner "$here/runner" >/dev/null
-    for v in cc1-run cc1-bench-secrets; do docker volume create "$v" >/dev/null; done
+    # unknown (and a new since) before Docker is touched: stopped between here and fresh-boot, the target stays
+    # unknown for a reconcile, and an approval made for the target before this start cannot begin
+    gate unknown --why "bench/cc1.sh start began changing the container and did not finish"
     docker rm -f "$NAME" >/dev/null 2>&1 || true
     docker run -d --name "$NAME" -e CC1_ICOUNT_SHIFT="$shift_n" \
       -v "$here":/bench:ro -v cc1-images:/images:ro -v cc1-run:/state -v cc1-bench-secrets:/secrets \
@@ -143,13 +167,15 @@ case ${1:-} in
     echo "target up after $(( $(date +%s) - t0 ))s (wall clock)"
     ;;
   stop)
-    gate can-power || exit 1
+    owner "$@"; gate can-power || exit 1
+    gate unknown --why "bench/cc1.sh stop began removing the container and did not finish"  # as start
     docker rm -f "$NAME" >/dev/null 2>&1 || true
     gate off --why "stopped by the bench owner"
     echo stopped
     ;;
   reset)
     # Back to the known state before a run (CC1-PN §8.3): vstatd stopped, /run/vstatd empty, the last approved build.
+    owner "$@"
     need_running; gate target >/dev/null || { echo "refused: reconcile at the operator console first" >&2; exit 1; }
     target_sh 'systemctl stop vstatd cc1-clients cc1-gwd 2>/dev/null; systemctl reset-failed vstatd cc1-clients cc1-gwd 2>/dev/null; rm -rf /run/vstatd/* /var/lib/cc1-bench/drive.rec; true'
     approved=$(deployed approved_digest || true); rb=$(readback)
@@ -163,5 +189,5 @@ case ${1:-} in
   ssh)     shift; target_sh "$@" ;;
   put)     put "$2" "$3" ;;
   serial)  in_runner tail -n "${2:-40}" /state/console.log ;;
-  *)       sed -n '3,14p' "$0"; exit 2 ;;
+  *)       sed -n '3,19p' "$0"; exit 2 ;;
 esac

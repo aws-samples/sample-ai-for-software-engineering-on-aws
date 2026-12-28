@@ -11,6 +11,7 @@ import functools
 import os
 import re
 import shutil
+import signal
 from pathlib import Path
 from typing import Any
 
@@ -42,12 +43,13 @@ async def git(cwd: Path | str, *args: str, ok: tuple[int, ...] | None = (0,), ti
            "-c", "commit.gpgsign=false",
            "-c", "core.quotepath=false", "-c", "gc.auto=0", *args]
     proc = await asyncio.create_subprocess_exec(*cmd, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
-                                                stderr=asyncio.subprocess.PIPE, env=env)
+                                                stderr=asyncio.subprocess.PIPE, env=env, start_new_session=True)
     try:
         out, err = await asyncio.wait_for(proc.communicate(), timeout)
     except BaseException:
-        with contextlib.suppress(ProcessLookupError):
-            proc.kill()
+        # the whole group: `worktree add` checks out in a child that outlives a killed parent and keeps writing
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(proc.pid, signal.SIGKILL)
         raise
     rc = proc.returncode if proc.returncode is not None else -1
     o, e = out.decode("utf-8", "replace"), err.decode("utf-8", "replace")

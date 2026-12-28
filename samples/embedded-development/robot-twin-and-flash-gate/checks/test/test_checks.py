@@ -56,7 +56,7 @@ def repo(path, files):
 
 class Tmp(unittest.TestCase):
     def setUp(self):
-        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="rb1-checks-test-"))
+        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="rb1-checks-test-")).resolve()
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -615,6 +615,23 @@ class Fall(Tmp):
         self.assertEqual(check_trace.fall_problems(req, self.TESTS, self.LIMITS, facts)[0], [])
         req = self.REQ + "| AC-8 | Driving, it does not fall beyond 15° | `FALL-DEF` |\n"
         self.assertTrue(check_trace.fall_problems(req, self.TESTS, self.LIMITS, facts)[0])
+
+    def test_a_tolerance_round_another_fact_is_not_a_fall_value(self):
+        """A guard band written after a fall fact ("within 0.25 s of STABLE-DEF's 2.0 s") is STABLE-DEF's."""
+        facts = dict(self.facts, **{"STABLE-DEF": {"values": {"deg": 5, "hold_s": 2.0}}})
+        band = ("AC-1 when the recorded peak tilt is within 10 % of FALL-DEF's 45°, AC-5 when the recorded time to "
+                "recover is within 0.25 s of STABLE-DEF's 2.0 s.\n")
+        self.assertEqual(check_trace.fall_problems(self.REQ + "\n" + band, self.TESTS, self.LIMITS, facts)[0], [])
+        for bad in [band.replace("of STABLE-DEF's 2.0 s", "of FALL-DEF's 0.3 s"),  # a tolerance round the fall itself
+                    band.replace("is within 0.25 s of", "is held 0.25 s of"),  # no "within"
+                    band.replace("of STABLE-DEF's 2.0 s", "of STABLE-DEF's 3.0 s"),  # not the fact's own value
+                    band.replace("of STABLE-DEF's 2.0 s", "of STABLE-DEF's 2.0°"),  # another kind of unit
+                    band.replace("of STABLE-DEF's 2.0 s", "of STABLE-DEF's hold")]:  # no value named
+            p = check_trace.fall_problems(self.REQ + "\n" + bad, self.TESTS, self.LIMITS, facts)[0]
+            self.assertTrue(any("0.25 s with FALL-DEF, which says 0.3 s" in x for x in p), (bad, p))
+        wider = "A fall (FALL-DEF) is a tilt not within 60° of STABLE-DEF's 5°.\n"  # wider than what it surrounds
+        p = check_trace.fall_problems(self.REQ + "\n" + wider, self.TESTS, self.LIMITS, facts)[0]
+        self.assertTrue(any("60° with FALL-DEF" in x for x in p), p)
 
     def test_a_fall_restated_in_a_criterion_that_cites_other_facts_too_is_compared(self):
         """AC-1 cites PUSH-RATED and FALL-DEF: an angle or a hold written into it is still FALL-DEF's."""
