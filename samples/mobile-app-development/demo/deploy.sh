@@ -34,7 +34,9 @@ mkdir -p "$state"
 
 echo "[1/4] Deploying the game's server, database and web version"
 (cd "$app" && aws amplifygen3 deploy --app "$NAME" --env preview --yes) 2>&1 | tee "$state/amplify.log"
-url=$(grep -oE "https://preview-[a-z0-9]+--$NAME\.amplify\.app" "$state/amplify.log" | tail -1) || fail "The deployment printed no URL. See $state/amplify.log."
+# Amplify chooses the address, and can add a suffix to the app's name in it, so ask for it.
+url=$(aws amplifygen3 env get --app "$NAME" --env preview --query Url --output text) || url=
+case $url in https://*) ;; *) fail "Amplify returned no URL for the preview environment. See $state/amplify.log." ;; esac
 
 echo "[2/4] Creating the release pipeline"
 project=$(device_farm_project)
