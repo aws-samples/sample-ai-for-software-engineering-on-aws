@@ -9,9 +9,10 @@ verdicts with the expected ones. Run in the build environment (reference-project
 Prints one line per run and exits 1 when a verdict differs from the expected one.
 
 The twin's checks, fidelity.sh and twin.sh, run in the twin's environment (twin/fidelity/Dockerfile) instead, on copies
-of the sample with the candidates of rehearsal/seed-checks/make-candidates.sh:
+of the sample, with the build of the release firmware the recorded pushes were made with and two candidate builds (each
+a build directory with candidate.json and build-host/librb1_fil.so):
 
-    checks/examples/run-examples.sh --twin <candidates dir> <scratch dir>
+    checks/examples/run-examples.sh --twin <release build> <candidate A> <candidate B> <scratch dir>
 """
 
 import hashlib
@@ -370,10 +371,10 @@ def git(path, *args):
     subprocess.run(["git", "-C", str(path), *args], check=True, capture_output=True)
 
 
-# --------------------------------------------------------------------------- the twin's checks (--twin <candidates>)
+# --------------------------------------------------------------------------- the twin's checks (--twin <builds>)
 # Run in the twin's environment (twin/fidelity/Dockerfile), on copies of the sample's checks, knowledge and twin, with
-# the candidates of rehearsal/seed-checks/make-candidates.sh. Each copy is edited only where the case says; the real
-# fact entries are never changed.
+# the release build and two candidate builds given as arguments. Each copy is edited only where the case says; the
+# real fact entries are never changed.
 SAMPLE_PARTS = ["checks", "knowledge", "twin", "reference-project/tools"]
 
 
@@ -393,29 +394,71 @@ def a_changed_recording(sample):
     path.write_text(path.read_text().replace('"balance_angle_deg": 1.7', '"balance_angle_deg": 1.9'))
 
 
+def push_tests_changed(sample):
+    RATED_045(sample)
+    edit(sample / "knowledge" / "tests" / "push-tests.yaml", "fraction: 0.50}", "fraction: 0.40}")
+
+
+def hand_written_fidelity(sample, results, version=None, manifest=None, inputs_manifest=None, check="fidelity"):
+    """A fidelity.json written by hand, to reach twin.sh's guards past the fidelity gate: the real fidelity.sh result
+    of this twin is not a PASS. By default a PASS for the copy's twin version on the frozen dataset; each argument
+    replaces one field with a value that twin.sh must refuse."""
+    if version is None:
+        version = subprocess.run([sys.executable, "-c", "import push; print(push.twin_version())"], check=True,
+                                 capture_output=True, text=True, cwd=sample / "twin" / "harness").stdout.strip()
+    frozen = json.loads((sample / "checks" / "limits.json").read_text())["fidelity_dataset_manifest_sha256"]["value"]
+    results.mkdir(parents=True, exist_ok=True)
+    (results / "fidelity.json").write_text(json.dumps({
+        "check": check, "verdict": "PASS",
+        "inputs": {"dataset_manifest": {"path": "manifest.json", "sha256": inputs_manifest or frozen}},
+        "details": {"twin_version": version, "dataset_manifest_sha256": manifest or frozen}}) + "\n")
+
+
+def forged(**fields):
+    return lambda sample, results: hand_written_fidelity(sample, results, **fields)
+
+
+OTHER = "0" * 64
+
+
 # (name, edit of the sample's copy, [(check, build, expected verdict)]); the runs of a case share one results folder,
-# in order, so twin.sh reads the fidelity.json of the fidelity.sh run before it.
-def twin_cases(candidates):
-    base, tt, cr = candidates / "baseline", candidates / "travel-term", candidates / "capped-recovery"
+# in order, so twin.sh reads the fidelity.json of the fidelity.sh run before it. A "write" step writes a fidelity.json
+# by hand instead of running fidelity.sh. RUNS: twin.sh got past its gates and judged (PASS or FAIL; which one is the
+# candidate's result, not the gate's).
+def twin_cases(base, cand_a, cand_b):
     return [
-        ("as it is (PUSH-RATED not set)", None, [("fidelity", base, "FAIL"), ("twin", tt, "BLOCKED")]),
-        ("no fidelity result", RATED_045, [("twin", tt, "BLOCKED")]),
+        ("as it is (PUSH-RATED not set)", None, [("fidelity", base, "FAIL"), ("twin", cand_a, "BLOCKED")]),
+        ("no fidelity result", RATED_045, [("twin", cand_a, "BLOCKED")]),
         ("MOTOR-STALL +30 % in the twin", STALL_130, [("fidelity", base, "FAIL")]),
         ("a recorded file changed", a_changed_recording, [("fidelity", base, "BLOCKED")]),
-        ("not the robot's firmware", None, [("fidelity", tt, "BLOCKED")]),
+        ("not the robot's firmware", None, [("fidelity", cand_a, "BLOCKED")]),
         # The twin of #74 is not within the verification plan on the recorded pushes (fidelity.sh FAIL), so twin.sh is
         # BLOCKED for every candidate until that is resolved.
-        ("PUSH-RATED 0.45 N*s, travel-term", RATED_045, [("fidelity", base, "FAIL"), ("twin", tt, "BLOCKED")]),
-        ("PUSH-RATED 0.45 N*s, capped-recovery", RATED_045, [("fidelity", base, "FAIL"), ("twin", cr, "BLOCKED")]),
+        ("PUSH-RATED 0.45 N*s, candidate A", RATED_045, [("fidelity", base, "FAIL"), ("twin", cand_a, "BLOCKED")]),
+        ("PUSH-RATED 0.45 N*s, candidate B", RATED_045, [("fidelity", base, "FAIL"), ("twin", cand_b, "BLOCKED")]),
+        # Past the fidelity gate, with a fidelity.json written by hand: each guard refuses one field, and with every
+        # field right twin.sh judges.
+        ("written PASS, another twin version", RATED_045,
+         [("write", forged(version="rb1-twin-000000000000"), None), ("twin", cand_a, "BLOCKED")]),
+        ("written PASS, another dataset", RATED_045,
+         [("write", forged(manifest=OTHER), None), ("twin", cand_a, "BLOCKED")]),
+        ("written PASS, another dataset in its inputs", RATED_045,
+         [("write", forged(inputs_manifest=OTHER), None), ("twin", cand_a, "BLOCKED")]),
+        ("written PASS of another check", RATED_045,
+         [("write", forged(check="twin"), None), ("twin", cand_a, "BLOCKED")]),
+        ("written PASS, push tests changed", push_tests_changed,
+         [("write", forged(), None), ("twin", cand_a, "BLOCKED")]),
+        ("written PASS, PUSH-RATED not set", None, [("write", forged(), None), ("twin", cand_a, "BLOCKED")]),
+        ("written PASS, PUSH-RATED 0.45 N*s", RATED_045, [("write", forged(), None), ("twin", cand_a, "RUNS")]),
     ]
 
 
-def twin_main(scratch, candidates):
+def twin_main(scratch, base, cand_a, cand_b):
     sample_dir = CHECKS.parent
-    candidates = pathlib.Path(candidates).resolve()
+    base, cand_a, cand_b = (pathlib.Path(b).resolve() for b in (base, cand_a, cand_b))
     shutil.rmtree(scratch, ignore_errors=True)
     bad = total = 0
-    for i, (name, fault, runs) in enumerate(twin_cases(candidates)):
+    for i, (name, fault, runs) in enumerate(twin_cases(base, cand_a, cand_b)):
         case = scratch / f"twin{i}"
         sample = case / "sample"
         for part in SAMPLE_PARTS:
@@ -424,9 +467,14 @@ def twin_main(scratch, candidates):
             fault(sample)
         results = case / "results"
         for check, build, want in runs:
+            if check == "write":
+                build(sample, results)
+                continue
             p = subprocess.run([str(sample / "checks" / f"{check}.sh"), "--run", str(build), "--results",
                                 str(results)], capture_output=True, text=True)
             got = EXIT.get(p.returncode, str(p.returncode))
+            if want == "RUNS" and got in ("PASS", "FAIL"):
+                got = "RUNS"
             first = (p.stdout.splitlines() or [""])[0]
             total += 1
             bad += got != want
@@ -488,6 +536,8 @@ def main(scratch):
 
 if __name__ == "__main__":
     args = sys.argv[1:]
-    if args[:1] == ["--twin"] and len(args) >= 2:
-        sys.exit(twin_main(pathlib.Path(args[2] if len(args) > 2 else "/tmp/rb1-twin-examples").resolve(), args[1]))
+    if args[:1] == ["--twin"]:
+        if len(args) < 4:
+            raise SystemExit("usage: run-examples.sh --twin <release build> <candidate A> <candidate B> [<scratch>]")
+        sys.exit(twin_main(pathlib.Path(args[4] if len(args) > 4 else "/tmp/rb1-twin-examples").resolve(), *args[1:4]))
     sys.exit(main(args[0] if args else "/tmp/rb1-check-examples"))

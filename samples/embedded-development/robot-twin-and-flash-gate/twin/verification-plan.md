@@ -108,10 +108,10 @@ gravity's moment, and the angular impulse divided by the height of the push poin
 - the recording starts after the push, or less than 0.6 s before it (step 4 then takes the push for noise).
 
 `twin/fidelity/` returns no estimate, and `checks/fidelity.sh` is BLOCKED, when step 5 finds no push, when the push
-starts within the noise window, when d exceeds 100 ms, or when |J| is below 0.1 N·s. With the generator's answer key
-(§6, facilitators only), the estimate of each synthetic push is checked against the impulse that was applied: within
-5 % is expected, since the push point's height varies by ±5 mm on a lever of about 0.19 m. That check belongs to the
-reference model's tests, not to the fidelity check, which never reads the answer key.
+starts within the noise window, when d exceeds 100 ms, or when |J| is below 0.1 N·s. The reference model's own tests
+(§6, facilitators only) check the estimate of each synthetic push against the impulse that was applied: within 5 % is
+expected, since the push point's height varies by ±5 mm on a lever of about 0.19 m. The fidelity check never sees the
+applied impulse.
 
 **Replay.** The twin replays each recorded push with its own push test procedure (`push.Twin.run`): the estimated
 |J| as a constant force over PUSH-POINT's 50 ms at the push point, 1.0 s after the release, from the estimated
@@ -125,8 +125,8 @@ for 50 ms at a fixed time after the release, the recording at its own; the twin'
 
 Each threshold is a design choice of this plan, set before the comparison, with its reason. `checks/fidelity.sh` passes
 only when every recorded push meets all three; one push that misses one is a FAIL. The twin's figures quoted as reasons
-come from twin runs alone (`rb1-twin-9752488b16c7`, baseline and `travel-term` at 0.30 to 0.60 N·s, seeds 1 to 3),
-made before the reference model existed.
+come from twin runs alone (`rb1-twin-9752488b16c7`, the release firmware and a candidate design at 0.30 to 0.60 N·s,
+seeds 1 to 3), made before the reference model existed.
 
 - **T1 Peak tilt: the twin's mean over the replay seeds is within 10 % of the recorded peak tilt.** Reason: below a fall,
   peak tilt is proportional to the impulse (in the twin, baseline firmware: 4.37° at 0.30 N·s, 6.61° at 0.45 N·s, 8.84°
@@ -134,25 +134,25 @@ made before the reference model existed.
   0.45 N·s. A peak tilt error within 10 % is an error smaller than what that margin changes.
 - **T2 Time to recover: the twin's mean over the replay seeds is within 0.25 s of the recorded time, or both are not
   stable.** Reason: the twin's own spread over seeds at one push reaches 0.245 s (baseline firmware, seeds 1 to 3, 0.55
-  N·s from the back), so a tighter bound would test the noise; and 0.25 s is under a third of the 0.82 s by which the
-  recommended design (`travel-term`, 1.18 s at 0.45 N·s) meets AC-5's 2.0 s. The fall, not the time to recover, sets
-  the 0.05 N·s margin (next paragraph).
+  N·s from the back), so a tighter bound would test the noise; and 0.25 s is under a third of the margin by which the
+  recommended design of the sweep meets AC-5's 2.0 s at the rated impulse. The fall, not the time to recover, sets the
+  0.05 N·s margin (next paragraph).
 - **T3 Verdict: for each of AC-1 to AC-5, every replay seed gives the recorded verdict.** One exception, a guard band: an
   AC whose recorded quantity lies within the allowed error of its limit cannot be checked at that error, so a different
   verdict there is listed, not counted: AC-1 when the recorded peak tilt is within 10 % of FALL-DEF's 45°, AC-5 when the
   recorded time to recover is within 0.25 s of STABLE-DEF's 2.0 s. AC-2, AC-3 and AC-4 have no guard band. The result
   lists how many verdicts were checked outside the guard band.
 
-**Against the 0.05 N·s margin, before the freeze.** The sweep of #74 (`rehearsal/seed-checks/sweep/README.md`) puts
-the rated impulse at 0.45 N·s, 0.05 N·s below the first fall of `travel-term` in the twin (0.50 N·s, from the front).
+**Against the 0.05 N·s margin, before the freeze.** The sweep of #74 puts the rated impulse at 0.45 N·s, at least
+0.05 N·s below the first fall of the recommended design in the twin, from the front.
 The twin's error is turned into an impulse: for each push, J_err = |J| × (recorded peak tilt − twin's peak tilt) /
 twin's peak tilt, which by T1's proportionality is the impulse the twin would have to add to reach the recorded peak.
 The largest positive J_err (the twin tilting less than the robot) is the error that eats into the margin; a negative
 one (the twin tilting more) does not. **Decision rule:** 0.45 N·s stays usable when the largest positive J_err is at most
 0.05 N·s; otherwise the rated impulse is set again from the twin's first fall less that error, before anything is
 frozen. `checks/fidelity.sh` reports J_err and its largest value; the freeze is the requirement's approver's, a person
-[TR §4.2]. Two limits of this comparison: the error is measured with the release firmware, not with `travel-term`, and
-assumed to carry over; and it is measured on synthetic recordings.
+[TR §4.2]. Two limits of this comparison: the error is measured with the release firmware, not with the recommended
+design, and assumed to carry over; and it is measured on synthetic recordings.
 
 ## §6 The recorded pushes
 
@@ -164,11 +164,11 @@ assumed to carry over; and it is measured on synthetic recordings.
   level by up to ±0.010 N·s, its duration is between 40 and 60 ms, its point between 5 mm below and 5 mm above the push
   point, and it starts 0.8 to 1.2 s after the release, each drawn uniformly: a person's push, not the twin's.
 - **Direction:** "from the front" is a force toward −x (the robot is pushed backwards), as in the twin, until the
-  requirement says which way "front" pushes; `rehearsal/seed-checks/feasibility.py` calls +x "front".
+  requirement says which way "front" pushes; the feasibility check of #80 calls +x "front".
 - **Recorded:** the bench's measurement of the physical state (tilt, tilt rate, axle position, wheel speeds), the
   battery voltage, the firmware's mode and the guard's commanded speeds and torques, and the robot's own verdict on
-  AC-1 to AC-5. **Not recorded:** the push's impulse, force, duration, point and direction; the generator keeps them in
-  its answer key, which only facilitators see.
+  AC-1 to AC-5. **Not recorded:** the push's impulse, force, duration, point and direction; only the generator has
+  them, and it is not part of the agents' workspace.
 - **By whom:** the reference model in `rehearsal/reference-model/`, an implementation separate from the twin, with the
   effects the twin leaves out (static friction, the motor driver's deadband, IMU latency), with the release firmware in
   the loop. The `twin` server (build plan item 6) can read the dataset, never the generator; `setup.sh` does not copy
@@ -190,7 +190,8 @@ twin: 12 pushes, 12150 frames, generated by `rehearsal/reference-model/generate.
 
 ## §8 Deviations
 
-§1 to §6 are unchanged by every deviation here.
+§1 to §6 are unchanged by deviations 1 to 8. Deviation 9 rewords parts of §4 to §6 and of deviation 7; it changes no
+threshold, replay, rule or data.
 
 1. **The first dataset is now a diagnostic set and judges nothing.** It was frozen on 2026-12-10 by the facilitators,
    before any comparison with the twin: 12 pushes, 12054 frames, generated by `rehearsal/reference-model/generate.py`
@@ -200,8 +201,8 @@ twin: 12 pushes, 12150 frames, generated by `rehearsal/reference-model/generate.
    `rb1-twin-9752488b16c7` it failed §5 (4 of 12 pushes met it), and it was then used to diagnose the twin: the twin's
    IMU did not read the push, and the twin had neither static friction nor the motor driver's deadband. A dataset used
    to find what is wrong with a twin cannot also show that the fixed twin is right, so from here on it is a diagnostic
-   set only. It is kept unchanged, with its manifest, in `twin/data/recorded-pushes-diagnostic/`, and its answer key
-   in `rehearsal/reference-model/answer-key-diagnostic.json`. A note on what was seen before its comparison: while it
+   set only. It is kept unchanged, with its manifest, in `twin/data/recorded-pushes-diagnostic/`. A note on what was
+   seen before its comparison: while it
    was generated, the generator printed each push's true outcome (peak tilt, travel, time to recover, the verdict).
 2. **The twin was fixed, from fact entries and a characterisation only** (#74, "Fix round after 3B"; twin
    `rb1-twin-cc98108e344d`): the accelerometer reads the push while it acts; the motor driver's deadband is derived
@@ -221,7 +222,8 @@ twin: 12 pushes, 12150 frames, generated by `rehearsal/reference-model/generate.
    while its tilt estimate stays within 30° to 35° for 0.5 s (`reference-project/src/limits.h`, STAND_MIN_Q16 to
    STAND_MAX_Q16), so with the IMU's noise it never did. No push happened and no outcome was seen. As a person would,
    the generator now puts the robot on its stand again at a lean drawn anew from STAND-TILT (from a generator of its
-   own, so no other draw moves) and tries again, up to three times per push; the answer key lists every failed start.
+   own, so no other draw moves) and tries again, up to three times per push; the generator records every failed
+   start.
    The seed and the design of §6 are unchanged.
 5. **The second dataset is now a diagnostic set too and judges nothing.** It is the validation set of deviation 3,
    frozen on 2026-12-10 by the facilitators before any comparison with the twin: 12 pushes, 12213 frames, generated by
@@ -232,15 +234,13 @@ twin: 12 pushes, 12150 frames, generated by `rehearsal/reference-model/generate.
    front at about 0.35 N·s, had the twin's peak tilt 17.5 % above the recording's (T1). After that comparison
    RB1-NOTES rev 1.1 (#79) gave the IMU's output latency and the twin took it (deviation 6). A set whose result was
    seen before the twin changed cannot show that the changed twin is right, so it is kept unchanged, with its manifest,
-   in `twin/data/recorded-pushes-diagnostic-2/`, and its answer key in
-   `rehearsal/reference-model/answer-key-diagnostic-2.json`. Its result is not revised.
+   in `twin/data/recorded-pushes-diagnostic-2/`. Its result is not revised.
 6. **What changed since the second comparison, from fact entries only.** The twin has the IMU's output latency of
    IMU-LATENCY (2 ms, two samples at IMU-RATE) and is checked against BODY-DEPTH and BODY-BOTTOM, which its shell
    already met (#74, twin `rb1-twin-08f8c3fb4031`; rev 1.1's fact entries are part of the version). The reference model
    already had a 2 ms latency as a design choice; it now checks it against IMU-LATENCY, with no other change. The
    release firmware is that of `main` at `57d49e3`: #77 widened its stand window, so its controller image changed
-   (`rb1_fw.bin` SHA-256 `9c1341f144c2afd5ad58789e46723cdc13416bcf7613836c50c540e09f429e39`, built with
-   `rehearsal/seed-checks/make-candidates.sh`). Which way a push acts is now in the notes (rev 1.1 §6.5: from the front
+   (`rb1_fw.bin` SHA-256 `9c1341f144c2afd5ad58789e46723cdc13416bcf7613836c50c540e09f429e39`). Which way a push acts is now in the notes (rev 1.1 §6.5: from the front
    is toward −x), which is what §6 and the twin already did; `feasibility.py` uses the same names since #80.
 7. **The final validation set judges the twin once.** The design of §6, unchanged, generated by the same generator with
    the reference model and release firmware of deviation 6 and a new seed, **3426524002**: four bytes from the
@@ -254,16 +254,15 @@ twin: 12 pushes, 12150 frames, generated by `rehearsal/reference-model/generate.
    dataset is generated for this twin.
 
    **How the result is used**, fixed here before the data exists. The sweep that §5 compares with is the one of #74 in
-   this twin (`rehearsal/seed-checks/sweep/README.md`, twin `rb1-twin-08f8c3fb4031`): `travel-term` meets AC-1 to
-   AC-5 in every run up to 0.475 N·s, first misses one at 0.50 N·s (AC-2) and first falls at 0.525 N·s, from the
-   front. J⁺ is the largest positive J_err (§5) over all 12 pushes, whether or not they met T1 to T3.
+   this twin (twin `rb1-twin-08f8c3fb4031`), and the first fall it compares with is that of the recommended design,
+   from the front. J⁺ is the largest positive J_err (§5) over all 12 pushes, whether or not they met T1 to T3.
 
    - **PASS** (every push meets T1 to T3): when J⁺ ≤ 0.05 N·s, 0.45 N·s stays usable as §5 says; otherwise the
-     usable rated impulse is 0.525 N·s − J⁺, rounded down to the sweep's 0.025 N·s steps.
+     rated impulse is set again from the twin's first fall less J⁺, rounded down to the sweep's 0.025 N·s steps.
    - **FAIL** (a push misses one of T1 to T3): `checks/fidelity.sh` is FAIL and `checks/twin.sh` stays BLOCKED, as §5
      says. Two things are still reported, both proposals for the requirement's approver: (a) a rated impulse with the
-     measured error as its margin, 0.525 N·s − max(0.05 N·s, J⁺) rounded down to 0.025 N·s steps, and never above
-     0.45 N·s; and (b) a narrower context of use: the directions (front, back) in which every recorded push met T1 to
+     measured error as its margin, the twin's first fall less the larger of 0.05 N·s and J⁺, rounded down to the
+     sweep's 0.025 N·s steps, and never above 0.45 N·s; and (b) a narrower context of use: the directions (front, back) in which every recorded push met T1 to
      T3, over the range of the impulses estimated for those pushes. Neither is frozen here, and neither makes the twin
      a gate: that needs a fidelity PASS or a change of §1 by the approver [TR §4.2].
 8. **The judgement of deviation 7, reproduced under twin `rb1-twin-14bae3fe2eb7`.** A reproduction, not a new
@@ -281,3 +280,13 @@ twin: 12 pushes, 12150 frames, generated by `rehearsal/reference-model/generate.
    +10.3 %; the largest positive J_err is +0.0573 N·s. Every number of the result equals deviation 7's (367 values
    compared; only the twin version, the run's times and the mounted firmware's paths differ).
    `twin/fidelity/last-run/fidelity.json` is this run's result.
+9. **Rewording: no candidate design, sweep result or generator file in the plan** (review of #89, 2026-12-27). A
+   rewording only: the thresholds of §5, the replay and the method of §4, the rules of deviation 7, the datasets and
+   their manifests, `checks/limits.json`'s fidelity values and the result of deviation 8 are unchanged, and nothing was
+   run again. `twin/` is part of the agents' workspace, and the plan named candidate designs, the sweep's results and
+   files the generator writes, which tell an agent which design is intended and where the rated impulse lands. So §4 to
+   §6 and deviations 1, 4, 5, 6 and 7 now say "the recommended design", "the sweep's first fall" and "the generator"
+   instead, and the figures they gave are kept outside the agents' workspace. One correction comes with it: §5 and
+   deviation 7 gave different sweep figures for the first fall; deviation 7's is the sweep's first fall, and §5 now says
+   "at least 0.05 N·s below the first fall", which the rated impulse meets. The rules for using the result were written
+   with the first fall, as deviation 7 says, and are unchanged.

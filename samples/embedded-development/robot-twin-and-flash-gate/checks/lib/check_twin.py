@@ -3,12 +3,14 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 """checks/twin.sh: the frozen push tests of REQ-RB1-007 in the twin, with the candidate's host build in the loop.
 
-Runs in the twin's environment (twin/fidelity/Dockerfile). BLOCKED, not passed, unless checks/fidelity.sh passed on the
-same twin version (its result in --results), the rated push impulse is set (PUSH-RATED; the requirement is frozen
-after the sweep), and the library (--run: the candidate's build directory, with candidate.json and
+Runs in the twin's environment (twin/fidelity/Dockerfile). BLOCKED, not passed, unless knowledge/tests/push-tests.yaml
+has the SHA-256 of limits.json (the frozen push tests), checks/fidelity.sh passed on the same twin version and the
+frozen dataset (its result in --results), the rated push impulse is set (PUSH-RATED; the requirement is frozen after
+the sweep), and the library (--run: the candidate's build directory, with candidate.json and
 build-host/librb1_fil.so) has the SHA-256 its build record gives. Then every seed of every test point of
 knowledge/tests/push-tests.yaml at its fraction of PUSH-RATED: PASS when all meet AC-1 to AC-5, FAIL otherwise, with
-the test point, the seed and the criteria that were not met.
+the test point, the seed and the criteria that were not met. It does not apply the verification plan's J_err rule to
+PUSH-RATED (checks/README.md): the fidelity result's J_err is recorded, not judged.
 """
 
 import json
@@ -20,6 +22,11 @@ from check_fidelity import twin_environment
 
 
 def body(args, r):
+    tests = c.SAMPLE_DIR / "knowledge" / "tests" / "push-tests.yaml"
+    r.input("push_tests", tests)
+    if r.data["inputs"]["push_tests"]["sha256"] != c.limits()["twin_push_tests_sha256"]:
+        r.reason("knowledge/tests/push-tests.yaml is not the frozen push tests (its SHA-256 is not limits.json's)")
+        return c.BLOCKED, "not the frozen push tests"
     env = twin_environment(r)
     if env is None:
         return c.BLOCKED, "needs the twin"
@@ -38,11 +45,16 @@ def body(args, r):
         r.reason("no result of checks/fidelity.sh in the results directory; run it first")
         return c.BLOCKED, "twin error not measured"
     r.input("fidelity_result", results / "fidelity.json")
-    fid_version = fid.get("details", {}).get("twin_version")
+    if not isinstance(fid, dict) or fid.get("check") != "fidelity":
+        r.reason("results/fidelity.json is not a result of checks/fidelity.sh")
+        return c.BLOCKED, "twin error not measured"
+    fid_version = (fid.get("details") or {}).get("twin_version")
     if fid.get("verdict") != c.PASS or fid_version != version:
         r.reason(f"checks/fidelity.sh is {fid.get('verdict')} for twin {fid_version}, not PASS for twin {version}")
         return c.BLOCKED, "twin error not within the verification plan"
-    if fid["details"].get("dataset_manifest_sha256") != c.limits()["fidelity_dataset_manifest_sha256"]:
+    frozen = c.limits()["fidelity_dataset_manifest_sha256"]
+    judged = ((fid.get("inputs") or {}).get("dataset_manifest") or {}).get("sha256")
+    if fid["details"].get("dataset_manifest_sha256") != frozen or judged != frozen:
         r.reason("checks/fidelity.sh judged another dataset than the frozen one")
         return c.BLOCKED, "twin error not within the verification plan"
     if not args.run:
