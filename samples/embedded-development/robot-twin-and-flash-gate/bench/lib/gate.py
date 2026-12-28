@@ -94,7 +94,20 @@ def bootloader():
     if not want or mf.sha256(path.read_bytes()) != want:
         source = "RB1_BOOTLOADER_SHA256" if os.environ.get("RB1_BOOTLOADER_SHA256") else "its bootloader-record.json"
         raise GateError(f"{path} does not have the SHA-256 of {source}")
+    why = board.bootloader_config_problem(path.with_name("bootloader-record.json"))
+    if why:
+        raise GateError(why)
     return path
+
+
+def bootloader_ready():
+    """The bootloader as `gate.py state` shows it (the readiness an app reads): ok, or why the board would not start
+    it."""
+    try:
+        bootloader()
+        return {"ok": True}
+    except (GateError, OSError) as e:
+        return {"ok": False, "why": str(e)}
 
 
 def bootloader_sha256():
@@ -115,19 +128,28 @@ def sha256_file(path):
 
 # ---- images in a slot -----------------------------------------------------------------------------------------------
 
+# The header version every image is signed with: the build server's signing step (mcp/build/rb1build/core.py, `_sign`,
+# `--version 1.0.0+<seq>`) and the bench's own (board.sign). MCUboot compares major.minor.revision before the build
+# number, the sequence number; the gate compares only the sequence number, so it lets through only this version, and
+# its rule and the bootloader's agree on every image it lets through (MarkLee0's review of #99, point 2).
+HEADER_VERSION = "1.0.0"
+
+
 def image_info(slot):
-    """The MCUboot image at the start of a slot's bytes: sequence number, the bytes of the image itself (the build,
-    rb1_fw.bin) and its digest, and where its TLV area ends. None without a valid header."""
+    """The MCUboot image at the start of a slot's bytes: header version (ih_ver: major.minor.revision), sequence
+    number (its build number), the bytes of the image itself (the build, rb1_fw.bin) and its digest, and where its TLV
+    area ends. None without a valid header."""
     if len(slot) < board.HEADER_SIZE or struct.unpack_from("<I", slot, 0)[0] != board.IMAGE_MAGIC:
         return None
     hdr_size, protect, img_size = struct.unpack_from("<HHI", slot, 8)
-    seq = struct.unpack_from("<I", slot, 24)[0]
+    major, minor, rev, seq = struct.unpack_from("<BBHI", slot, 20)
     off = hdr_size + img_size + protect
     if off + 4 > len(slot) or struct.unpack_from("<H", slot, off)[0] != 0x6907:
         return None
     end = off + struct.unpack_from("<H", slot, off + 2)[0]
     body = slot[hdr_size:hdr_size + img_size]
-    return {"sequence": seq, "build_digest": mf.sha256(body), "size": img_size, "end": end}
+    return {"version": f"{major}.{minor}.{rev}", "sequence": seq, "build_digest": mf.sha256(body), "size": img_size,
+            "end": end}
 
 
 def slot_bytes(flash, off):
@@ -139,9 +161,10 @@ def running_image(flash):
     info = image_info(slot_bytes(flash, board.PRIMARY_OFF))
     st = board.slot_state(flash, board.PRIMARY_OFF)
     if not info:
-        return {"sequence": None, "build_digest": None, "confirmed": False}
+        return {"version": None, "sequence": None, "build_digest": None, "confirmed": False}
     confirmed = st["image_ok"] == 0x01 or st["magic"] == "erased"
-    return {"sequence": info["sequence"], "build_digest": info["build_digest"], "confirmed": confirmed}
+    return {"version": info["version"], "sequence": info["sequence"], "build_digest": info["build_digest"],
+            "confirmed": confirmed}
 
 
 def calibration(flash):
@@ -488,6 +511,8 @@ def bench_action(action, why, token):
 
 def power(on, token):
     flash = flash_path()
+    if on:
+        bootloader()  # before the action: a bootloader the board would not start leaves the target as it is
     with bench_action("power", "starting the board" if on else "stopping the board", token):
         stop_qemu(flash)
         if not on:
@@ -565,6 +590,11 @@ def sequence_problem(sequence, build_digest, now):
     (a re-flash), since the sequence number is also the MCUboot build number and two builds must not share it."""
     if now["sequence"] is None:
         return None
+    if now.get("version") != HEADER_VERSION:
+        # Written around the gate: MCUboot compares this version first, so it would erase every 1.0.0 image the gate
+        # lets through (Qiang's review of #99, suggestion 1).
+        return (f"the running image's header version is {now.get('version')}, not {HEADER_VERSION}: the bootloader "
+                f"would refuse every {HEADER_VERSION} image; restore a backup at the operator console")
     if sequence < now["sequence"]:
         return f"sequence number {sequence} is lower than the running image's {now['sequence']}"
     if sequence == now["sequence"] and build_digest != now["build_digest"]:
@@ -638,6 +668,10 @@ def flash(manifest_path, image_path, results, token):
     if not info or info["sequence"] != m["sequence-number"] or info["build_digest"] != m["build-digest"]:
         refuse("flash", "the image's header and contents are not the manifest's sequence number and build",
                digest=digest)
+    if info["version"] != HEADER_VERSION:
+        refuse("flash", f"the image's header version is {info['version']}, not {HEADER_VERSION}: images are signed "
+                        f"{HEADER_VERSION}+<sequence>, and the bootloader compares major.minor.revision before the "
+                        "sequence number, so the gate's sequence rule would not be the bootloader's", digest=digest)
     now = running_image(fl)
     why = sequence_problem(m["sequence-number"], m["build-digest"], now)
     if why:
@@ -949,7 +983,8 @@ def reconciled(facts):
 
 def state():
     return {"robot": rs.robot(), "target": rs.target(), "lease": rs.lease() and {
-        k: rs.lease()[k] for k in ("holder", "acquired", "expires")}, "pending": rs.pending()}
+        k: rs.lease()[k] for k in ("holder", "acquired", "expires")}, "pending": rs.pending(),
+        "bootloader": bootloader_ready()}
 
 
 def main(argv=None):

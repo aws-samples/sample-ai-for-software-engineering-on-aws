@@ -130,7 +130,7 @@ read in its docstring and its hits, and not by the count.
 | `messages.py` | Change | The events of this flow (D4), in both languages (IV-D16) |
 | `audit.py` | Change | The bench's records become the robot's: requests, decisions, the physical gate, flashes with their trial result, test moves, recoveries and reconciles (#76 "State") |
 | `board.py` | Change | `GET /board`: the requirement freeze instead of triage, the check wall with tiers, the flash and test-move panel |
-| `readiness.py` | Change | Probes the images of D1, the flash file, the bootloader folder, the manifest key and the bench state, instead of the sysroot volume, the CC-1 target and the baseline |
+| `readiness.py` | Change | Probes the images of D1, the flash file, the bootloader folder (`gate.py state` gives `bootloader`: its SHA-256 and downgrade prevention, #99), the manifest key and the bench state, instead of the sysroot volume, the CC-1 target and the baseline |
 | `checks.py` | Change | The check adapter stays (exit status protocol, one results folder per round, a failure to the owner of the file its reasons name, BLOCKED to a person; IV-D7, IV-D11). Tests first is reused for the unit tests (D4). The sysroot mount, the log comparison and its baseline go |
 | `handlers.py` | Change | Routes of this flow; `/finding` and `/bench/decide` go (D5) |
 | `service.py` | Change | Gates and sign-off of D4 and D5; one run at a time stays |

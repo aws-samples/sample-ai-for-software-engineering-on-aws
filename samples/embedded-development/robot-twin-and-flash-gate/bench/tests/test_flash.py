@@ -336,6 +336,25 @@ class Flash(fx.GateCase):
         self.assertFalse(board.slot_state(self.flash, board.SECONDARY_OFF)["header"], "MCUboot erases the image")
         self.assertRuns(2)
 
+    def test_a_trial_names_the_bootloaders_downgrade_erase(self):
+        """Qiang's review of #99, suggestion 2: run_trial's `or DOWNGRADE_REFUSED in ln`. A hand-signed 0.9.0+9 written
+        into the secondary slot around the gate (the gate refuses its version): MCUboot logs the erase at INF level,
+        not as an `E:` line, and the trial's bootloader lines name it; nothing swapped, 1 runs."""
+        board.write_slot(self.flash, board.SECONDARY_OFF,
+                         board.sign(fx.ENV["bin"]["travel-term"], fx.ENV["key"], 9, version="0.9.0"))
+        b = gate.start_board(self.flash, "around-the-gate")
+        try:
+            out = gate.run_trial(b, self.flash, 9, mf.sha256(fx.ENV["bin"]["travel-term"].read_bytes()))
+        finally:
+            gate.detach(b)
+        self.assertEqual(out["swap"], ["refused (downgrade prevention)"])
+        self.assertEqual(out["trial"], "not started: the bootloader did not swap the image in")
+        self.assertTrue([ln for ln in out["bootloader"] if gate.DOWNGRADE_REFUSED in ln], out["bootloader"])
+        self.assertEqual(out["result"], "not swapped")
+        self.assertEqual((out["kept"]["sequence"], out["kept"]["selftest"], out["kept"]["confirmed"]), (1, 0, True))
+        self.assertFalse(board.slot_state(self.flash, board.SECONDARY_OFF)["header"], "MCUboot erases the image")
+        self.assertCalibration()
+
     def test_a_test_move(self):
         self.power_on()
         with self.assertRaisesRegex(rs.GateError, "the motion switch is off"):

@@ -164,6 +164,9 @@ PREVIOUS_GONE = ("there is no `recover previous`: the bootloader refuses an imag
                  "(downgrade prevention, RB1-NOTES §5.4) and erases it from the secondary slot. Going back is "
                  "`recover backup --backup FILE`, or the old code signed again with a higher sequence number and "
                  "flashed through the gate")
+PREVIOUS_GONE_ZH = ("没有 `recover previous`：引导程序拒绝序号更低的镜像（防降级，RB1-NOTES §5.4），会把它从副槽擦掉。"
+                    "要回到旧版本，用 `recover backup --backup FILE` 恢复备份，或者把旧代码用更高的序号重新签名，"
+                    "再通过门禁刷写")
 
 
 def backup_problem(src, data, cal):
@@ -188,7 +191,9 @@ def recover(kind, backup=None, digest=None, by=None):
     prefix, under the flash's physical gate before the decision and again right before the write; the backup's checks
     again at the time of use, under the lock; backed up first and read back after."""
     if kind == "previous":
-        gate.refuse("recover", PREVIOUS_GONE)
+        # The record keeps the English reason, as for every refusal; the person reads it in the console's language.
+        rs.record("gate", action="recover", passed=False, why=PREVIOUS_GONE)
+        raise rs.GateError(PREVIOUS_GONE if LANG == "en" else PREVIOUS_GONE_ZH)
     if kind != "backup":
         raise rs.GateError("recovery is `recover backup --backup FILE`")
     by = by or rs.who()

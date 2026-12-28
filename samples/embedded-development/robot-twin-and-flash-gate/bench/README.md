@@ -41,7 +41,7 @@ flash path, never balance, interrupt timing or a real flash part.
 | Flash at address 0 | Flash offset 0 is `0x21000000`, so MCUboot jumps to `0x21010200` | The PSRAM's address |
 | An erased flash reads 0xff | The simulator is set to erase to 0xff (Zephyr's board default is 0x00); a new flash file is written as 0xff | A new file of zeros reads as a bad trailer |
 | — | The MPU is off in MCUboot (`CONFIG_ARM_MPU=n`) | So it can jump into the PSRAM |
-| The bootloader refuses a lower sequence number [RB1-NOTES p.6 §5.4] | The same, by MCUboot's software downgrade prevention, which compares the image versions (see "Downgrade prevention" below); there is no hardware security counter | A hardware counter needs a trusted store the emulated board lacks (README, "Action gate") |
+| The bootloader refuses a lower sequence number [RB1-NOTES p.6 §5.4] | The same, by MCUboot's software downgrade prevention, which compares the image versions (see "Downgrade prevention" below); there is no hardware security counter. An equal sequence number passes the bootloader: another build with the same number swaps in (`test_takes_the_same_sequence_number`), and only the flash gate refuses it | A hardware counter needs a trusted store the emulated board lacks (README, "Action gate") |
 
 The layout itself is the notes': calibration `0xC000` (4 KiB), primary slot `0x10000` and secondary slot `0x50000`
 (256 KiB, 64 sectors each), scratch `0x90000` (8 KiB, two sectors), 4 KiB sectors, a write block of 4 bytes.
@@ -72,7 +72,11 @@ the SHA-256 of each, the size, the crypto library, the SHA-256 of the public key
 commits. `board.Board` starts only a `bootloader.bin` with the SHA-256 that the `bootloader-record.json` beside it
 records (or that its caller gives), and refuses any other before QEMU starts. The record beside it only shows that the
 two files match: a team pins the digest it trusts with `RB1_BOOTLOADER_SHA256`, which the boot-path tests and the flash
-gate take over the record when it is set.
+gate take over the record when it is set. The board also refuses a record whose `config` does not have
+`CONFIG_MCUBOOT_DOWNGRADE_PREVENTION` and `CONFIG_BOOT_VERSION_CMP_USE_BUILD_NUMBER` set to `y` (a bootloader built
+before them matches its own record), with "rebuild it with `bench/tools/build-mcuboot.sh`"; `gate.py state` shows the
+same under `bootloader`, and `gate.py power on` refuses before it changes the target. It reads what the build wrote:
+it catches an old build, not an edited record. A bool that is off is recorded as `n`.
 Two builds from the same inputs gave the same `bootloader.bin`. The Python requirements of Zephyr and MCUboot (version ranges), the
 apt packages cmake, ninja-build and device-tree-compiler and the `ubuntu:24.04` tag are recorded in
 `build-versions.txt`, not pinned; what the board relies on is `bootloader.bin`, checked by its SHA-256.
@@ -98,7 +102,10 @@ shows `Swap type: test` (or `perm`) for the refused image: that line is read bef
 The compare takes major, minor and revision first and the build number only when those are equal. Without
 `CONFIG_BOOT_VERSION_CMP_USE_BUILD_NUMBER` it ignores the build number. The bench signs every image
 `1.0.0+<sequence>`, so the sequence number decides; an image signed `1.1.0+2` would pass over `1.0.0+5`, and the
-boot-path tests show both cases. The check compares versions, not a security counter
+boot-path tests show both cases. The flash gate compares only the sequence number, so it refuses an image whose header
+version (`ih_ver`) is not `1.0.0`, and any flash while the running image's is not (`gate.HEADER_VERSION`): then its
+rule and the bootloader's agree on every image it lets through. The build server's signing step signs only
+`1.0.0+<sequence>` (`mcp/build/rb1build/core.py`, `_sign`). The check compares versions, not a security counter
 (`CONFIG_MCUBOOT_DOWNGRADE_PREVENTION_SECURITY_COUNTER` is off), and anything that can write the flash file can still
 write the primary slot: it protects the swap, not the flash.
 
@@ -535,9 +542,13 @@ that nothing was written.
 | `test_refusals.py` `OtherQemu` (4 tests added) | A QEMU on a path with a space is found, refused before the write and stopped; the same with several spaces, `=` and `,` (written `,,`) in the path, `-mem-path FILE`, `-object`'s JSON form and a relative path with a space; a QEMU whose `mem-path` cannot be `stat`ed refuses the write and the reconcile; `board.json` naming another flash file than `RB1_FLASH` refuses the reconcile, a symbolic link to `RB1_FLASH` gives `known` | 4 pass | 4 pass |
 | `test_refusals.py` `test_recover_previous_is_refused_with_the_reason` | `recover previous` is refused, whatever the secondary slot holds, with the reason (downgrade prevention) and the two ways back; no request, nothing written | pass | pass |
 | `test_refusals.py` `RecoveryAtTheTimeOfUse` (2 tests) | While the person types the digest prefix the backup file changes, or the calibration area changes: each refused at the start, after the approval, nothing written | 2 pass | 2 pass |
+| `test_refusals.py` `HeaderVersion` (3 tests), `RunningHeaderVersion` | An image signed `0.9.0+9`, `1.1.0+9` or `2.0.0+1` over `1.0.0+1` is refused for its header version before any request; while the running image is `1.1.0+2`, a `1.0.0+3` flash is refused before any request (#99) | 4 pass | 4 pass |
+| `test_refusals.py` `BootloaderRecord` (2 tests) | A bootloader record without the two downgrade settings, or with `CONFIG_BOOT_VERSION_CMP_USE_BUILD_NUMBER=n`: `gate.py state` gives `bootloader` not ok with the reason, `board.check_bootloader` refuses, `power on` refuses and the target stays `off`; a record with both `y` is ready (#99) | 2 pass | 2 pass |
+| `test_refusals.py` `test_recover_previous_is_refused_in_chinese_with_the_console_in_chinese` | With the console in Chinese the refusal of `recover previous` is Chinese; the record keeps the English reason (#99) | pass | pass |
+| `test_flash.py` `test_a_trial_names_the_bootloaders_downgrade_erase` | A hand-signed `0.9.0+9` written into the secondary slot around the gate: `run_trial` gives swap `refused (downgrade prevention)`, `not swapped`, and its bootloader lines name the erase (an INF line, not `E:`); 1 runs (#99) | pass | pass |
 
-`test_refusals.py` (85 tests) in 84.2 s and `test_flash.py` (15 tests) in 107.2 s on 8.2.2 (in the board image on an
-arm64 host); 140.3 s and 130.9 s on 11.1.3. Every read of a running image's self-test now waits for 2 s of firmware
+`test_refusals.py` (92 tests) in 110.5 s and `test_flash.py` (16 tests) in 107.4 s on 8.2.2 (in the board image on an
+arm64 host); 114.4 s and 134.6 s on 11.1.3. Every read of a running image's self-test now waits for 2 s of firmware
 time.
 
 Not tested here: the interactive console (its subcommands are); power loss during the write beyond killing the
