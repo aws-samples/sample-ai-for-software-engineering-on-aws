@@ -374,22 +374,77 @@ class BootPaths(unittest.TestCase):
         self.assertEqual(image[h_off:h_off + h_n], signed_again[h_off:h_off + h_n], "the SHA-256 TLV changed")
         self.assertRefused(bytes(image))
 
-    # ---- the known limit ----
+    # ---- downgrade prevention [RB1-NOTES p.6 §5.4] ----
+    # CONFIG_MCUBOOT_DOWNGRADE_PREVENTION=y and CONFIG_BOOT_VERSION_CMP_USE_BUILD_NUMBER=y (tools/mcuboot/mcuboot.conf).
+    # Before a test or permanent swap MCUboot 2.5.0 compares the secondary slot's version with the primary slot's,
+    # major.minor.revision first and the build number (the sequence number) only when those are equal; a lower one is
+    # erased and the primary slot's image starts (boot/bootutil/src/loader.c, check_downgrade_prevention()). Every
+    # image here is written straight into the flash file, around the flash gate, which refuses a lower sequence number
+    # on its own (bench/tests).
 
-    def test_accepts_a_lower_sequence_number_written_around_the_gate(self):
-        """This bootloader is built without downgrade prevention (CONFIG_MCUBOOT_DOWNGRADE_PREVENTION=n in
-        tools/mcuboot/mcuboot.conf; README, "Differences from the robot notes"), so it does not compare sequence
-        numbers: an older image with a valid signature written straight into the flash file is swapped in and kept.
-        Only the flash gate refuses it."""
-        self.factory("travel-term", 5)
-        self.secondary("baseline", 2)
+    DOWNGRADE_ERASED = "I: Image 0 in slot 1 erased due to downgrade prevention"
+
+    def assertDowngradeRefused(self, kind, running_seq, run=1):
+        """MCUboot reads the swap type, erases the secondary slot instead of swapping, and starts the primary slot's
+        image; another reset finds nothing to swap."""
+        b = self.start(run=run)
+        b.cont()
+        lines = b.wait_boots(1, BOOT_WAIT_S)
+        self.assertSwap(lines, kind)
+        self.assertRuns(b, running_seq)  # the sequence number the firmware reports over the link, and the slot's
+        self.assertIn(self.DOWNGRADE_ERASED, lines, lines)
+        self.assertFalse(board.slot_state(self.flash, board.SECONDARY_OFF)["header"], "MCUboot erases the image")
+        b.system_reset()
+        lines = b.wait_boots(2, BOOT_WAIT_S)
+        self.assertSwap(lines, "none")
+        self.assertNotIn(self.DOWNGRADE_ERASED, lines, lines)
+        self.assertRuns(b, running_seq)
+
+    def assertSwappedIn(self, name, seq):
+        """The test swap took the secondary slot's image: it runs, confirmed, and the primary slot holds its build."""
         b = self.start()
         b.cont()
-        self.assertSwap(b.wait_boots(1, BOOT_WAIT_S), "test")
-        self.assertRuns(b, 2)
-        b.system_reset()
-        self.assertSwap(b.wait_boots(2, BOOT_WAIT_S), "none")
-        self.assertRuns(b, 2)
+        lines = b.wait_boots(1, BOOT_WAIT_S)
+        self.assertSwap(lines, "test")
+        self.assertNotIn(self.DOWNGRADE_ERASED, lines, lines)
+        self.assertRuns(b, seq)
+        body = ENV["bin"][name].read_bytes()
+        self.assertEqual(board.read(self.flash, board.PRIMARY_OFF + board.HEADER_SIZE, len(body)), body)
+
+    def test_refuses_a_lower_sequence_number_written_around_the_gate(self):
+        """`baseline` as sequence 2, validly signed, as a test image over `travel-term` sequence 5."""
+        self.factory("travel-term", 5)
+        self.secondary("baseline", 2)
+        self.assertDowngradeRefused("test", 5)
+
+    def test_refuses_a_lower_sequence_number_as_a_permanent_swap(self):
+        """The same image marked permanent (image-ok set in the secondary slot, `imgtool sign --confirm`)."""
+        self.factory("travel-term", 5)
+        board.write_slot(self.flash, board.SECONDARY_OFF,
+                         board.sign(ENV["bin"]["baseline"], ENV["key"], 2, confirm=True))
+        self.assertDowngradeRefused("perm", 5)
+
+    def test_takes_the_same_sequence_number(self):
+        """An equal version passes MCUboot (the flash gate takes it only for the same build, a re-flash)."""
+        self.factory("travel-term", 5)
+        self.secondary("baseline", 5)
+        self.assertSwappedIn("baseline", 5)
+
+    def test_compares_major_minor_revision_before_the_build_number(self):
+        """1.1.0+2 over 1.0.0+5 is taken, 0.9.0+9 over 1.0.0+5 is refused: the build number counts only when
+        major.minor.revision are equal. The bench always signs 1.0.0+<sequence>, so the sequence number decides."""
+        self.factory("travel-term", 5)
+        board.write_slot(self.flash, board.SECONDARY_OFF,
+                         board.sign(ENV["bin"]["baseline"], ENV["key"], 2, version="1.1.0"))
+        self.assertSwappedIn("baseline", 2)
+        self.assertEqual(self.primary()["version"], "1.1.0")
+        for b in self.boards:
+            b.kill()
+        board.new_flash(self.flash)
+        self.factory("travel-term", 5)
+        board.write_slot(self.flash, board.SECONDARY_OFF,
+                         board.sign(ENV["bin"]["baseline"], ENV["key"], 9, version="0.9.0"))
+        self.assertDowngradeRefused("test", 5, run=2)
 
 
 if __name__ == "__main__":

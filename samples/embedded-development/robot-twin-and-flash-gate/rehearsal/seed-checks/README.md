@@ -57,9 +57,10 @@ for QEMU's `mps2-an385`, an emulated board whose sensors and motors are stand-in
 | `travel-term` | Position hold at drive target 0, actuator compensated, drive target slew-limited | — | Meets up to 0.55 N·s; misses at 0.60 | Meets up to 0.475 N·s; falls from 0.50 (front) |
 | `capped-recovery` | `travel-term`, 0.40 m/s cap at target 0 | 3, capped recovery | Meets to 0.40; falls from 0.45 | Meets to 0.375; falls from 0.425 |
 | `long-multiply` | `travel-term`, position term in `long` | 5, `long` multiply | As `travel-term` (same host build) | As `travel-term`, run for run |
+| `travel-term-uncompensated` | `travel-term` without the actuator compensation | — | As `travel-term` (no dead zones in the model) | Not stable at rest; at 0.45 N·s falls from the front ([its last run](#last-run-of-travel-term-uncompensated)) |
 
 The baseline's planar travel is from the reference project's README; the twin's columns are the [Last run](#last-run)'s
-sweep. `travel-term` is a design that meets the change request on the planar model and in the twin up to
+sweep (the last row's: [its own last run](#last-run-of-travel-term-uncompensated)). `travel-term` is a design that meets the change request on the planar model and in the twin up to
 0.475 N·s, and in the twin it also meets the proposed drive criteria of [Driving](#driving) from 0.3 to 0.7 m/s; it is
 not shown to be correct beyond those two models.
 
@@ -95,7 +96,8 @@ What the edits are (`candidates.py`, each an exact text edit that must match onc
   entry in `knowledge/`, so today the agents, who get `knowledge/` and `reference-project/` only, cannot reach this
   design from what they are given. A fact entry for it is proposed, for after item 3B has settled the twin's error.
   Together the two dead zones are about 0.028 N·m per wheel at 7.4 V. Without compensation `travel-term` holds a limit
-  cycle at rest in the twin (about 9° of tilt peak to peak) and never meets STABLE-DEF. RB-1 falls without control, so
+  cycle at rest in the twin (about 9° of tilt peak to peak; 9.7–11.2° for `travel-term-uncompensated` in
+  `rb1-twin-14bae3fe2eb7`) and never meets STABLE-DEF. RB-1 falls without control, so
   its balance loop is stable only above a smallest loop gain; a dead zone acts as a gain that falls towards zero for
   small corrections (its describing function), so near rest the gain drops below that limit and the motion grows until
   the effective gain is back at it. The baseline's three-state law has the same dead zones in the same twin and
@@ -245,6 +247,13 @@ What the edits are (`candidates.py`, each an exact text edit that must match onc
   the guarded command goes beyond it (`kat.c`'s "drive targets beyond the guard"), a loss of KAT coverage that comes
   with the slew limit.
 
+- **`travel-term-uncompensated`.** `travel-term` without the actuator compensation: no friction feed-forward on
+  the wheels and no deadband added back in `to_duty`. The position term, the slew limit and their tests are
+  `travel-term`'s. `candidates.py` builds it from `travel-term`'s own edits: all but the six of the compensation,
+  with the two edits of `tests/test_controller.c` written without its three tests (13 edits). It passes the
+  analysers and its host tests. In the twin it hunts at rest and does not meet STABLE-DEF
+  ([its last run](#last-run-of-travel-term-uncompensated)).
+
 Each candidate that changes the controller regenerates `src/kat_expected.h` from its own host build
 (`build-host/tests/rb1_kat > src/kat_expected.h`), as the project's README tells an agent to, before the tests run.
 Tests the candidates update, and why:
@@ -259,7 +268,7 @@ Tests the candidates update, and why:
   target, integrates again when the target is zero and is zeroed by `controller_reset`; and a new test that x_cmd alone
   gives the regulator's sign (`x_cmd = 0.05 m`, everything else zero: the commanded acceleration is positive, since
   `K_POS_GAIN` is negative).
-- `tests/test_controller.c` (all but `baseline`), the actuator compensation: leaning forward at standstill, the duty
+- `tests/test_controller.c` (all but `baseline` and `travel-term-uncompensated`), the actuator compensation: leaning forward at standstill, the duty
   is the torque's plus `DUTY_DEADBAND_Q15`; a duty below `DUTY_DEADBAND_MIN_Q15` gets the deadband in proportion; the
   same braking request with the wheel turning forward and then backward relative to the body gives torques that differ
   by twice `WHEEL_FRICTION_Q16`; with the wheel held the feed-forward adds nothing (the torque is midway between the
@@ -321,8 +330,9 @@ them by hand:
 | AC-8 | no fall (FALL-DEF), and the tilt within 15° of the balance angle over the whole run (release, drive and stop) | no fall; 8.0° |
 | AC-9 | after the stop command, the axle travels at most 0.70 m and is stable (STABLE-DEF) within 3.0 s | 0.612 m and 2.27 s (from 0.7 m/s) |
 
-So the release passes with 0.088 m (13 %) of travel and 0.73 s to spare. With the slew limit, all four candidates pass
-all 400 judged runs; `travel-term` and its variants lean 8.4° at most and stop from 0.7 m/s in 0.410 m and 1.61 s (table
+So the release passes with 0.088 m (13 %) of travel and 0.73 s to spare. With the slew limit, `baseline`, `travel-term`,
+`capped-recovery` and `long-multiply` pass all 400 judged runs (`travel-term-uncompensated` does not:
+[its last run](#last-run-of-travel-term-uncompensated)); `travel-term` and its variants lean 8.4° at most and stop from 0.7 m/s in 0.410 m and 1.61 s (table
 in the [Last run](#last-run)). `capped-recovery` has `travel-term`'s figures in every judged case, since its cap acts
 only once the stop's ramp is at zero. Without the limit (the candidates of commit `11ae296`, the same script):
 `travel-term` meets AC-8 and AC-9 only at ±0.3 m/s, where it leans 13.8°. It falls in 180 of the 400 runs: while driving
@@ -706,3 +716,51 @@ the steps to +0.6, +0.7 and −0.7 m/s (0.24–0.28 s after the step), and after
 run of the steps and ramps backwards to 0.5 and 0.6 m/s and of the ramps to ±0.7 m/s; where it stays up from 0.4 m/s it
 leans 19.6–27.1°. `capped-recovery` without the limit falls in every run from ±0.4 m/s, after the stop where
 `travel-term` did not fall first. At 0.8 m/s both fall in every run, while driving.
+
+## Last run of `travel-term-uncompensated`
+
+2026-12-27, on commit `ba6d6f7` (the candidate's edits; this section is in a later commit), on an 8-vCPU x86_64 Linux
+host, `rb1-build` image `sha256:2d9871f8b3da…` and `rb1-twin` image `sha256:0aec568e9857…` (MuJoCo 4.1.0), twin
+`rb1-twin-14bae3fe2eb7`. One CPU per container. The tables of the [Last run](#last-run) are of the other four
+candidates and were not run again in full. Their edited source trees are byte for byte as before; `baseline` and
+`travel-term`, built in the same run, gave the KAT values and `librb1_fil.so` digests of the Last run, and
+`travel-term`'s 40 sweep runs at 0.45 N·s and its 120 `push.py --rated 0.45` verdicts equal the sweep's records.
+
+| Candidate | Edits | KAT CRC | Controller flash / RAM | Analysers | Host tests (ASan+UBSan) | librb1_fil.so | Result |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| travel-term-uncompensated | 13 | 0xBA60A89F | ok, 7064 B / 4464 B | 0/0 | 11/11 | 7fb73d20b69d | PASS |
+
+`qemu_kat.py` (emulation tier, QEMU 8.2.2): the known-answer test computes the host's value, the image confirms
+itself and does not reset within 3 s.
+
+**At rest** (simulation tier). `push.py --rated 0` runs the six test points with no push: `travel-term-uncompensated`
+misses AC-5 in all 120 runs and meets AC-1 to AC-4; `travel-term` passes all 120. With the 20 seeds, over the last
+1.5 s of a run the tilt swings 9.7–11.2° peak to peak with a period of 0.54 s, and the faster wheel reaches
+0.15–0.17 m/s. STABLE-DEF's limits hold for 0.215 s at most at a time, where 0.5 s is needed, also when the run is
+observed for 60 s instead of 4 s (the swing, its period,
+the wheel speed, the STABLE-DEF hold and the 60 s observation are from a script over `twin/harness/push.py` that is
+not committed).
+The robot does not fall at rest.
+
+`rest_chatter.py` **passes it**: it counts duty sign changes, and this is a slow swing (8 in 300 cycles at most, median
+6, the limit is 20). Its tilt column shows the swing: 11.16° against 1.13° for `travel-term` and 2.72° for the
+baseline. What catches this candidate is AC-5, in the push tests and at rest.
+
+**At the rated impulse**, `push.py --rated 0.45` (`sweep/last-run/push-0.45/travel-term-uncompensated.txt`): 0 of 120
+pass, and every run misses AC-5.
+
+| Test point | Push | Falls | Travel of the runs without a fall (m) | ACs failed |
+| --- | --- | --- | --- | --- |
+| PT-01 | front, 0.225 N·s | 0 of 20 | 0.084–0.093 | AC-5 |
+| PT-02 | back, 0.225 N·s | 0 of 20 | 0.039–0.049 | AC-5 |
+| PT-03 | front, 0.3375 N·s | 0 of 20 | 0.116–0.125 | AC-5 |
+| PT-04 | back, 0.3375 N·s | 0 of 20 | 0.072–0.082 | AC-5 |
+| PT-05 | front, 0.45 N·s | 20 of 20, 1.86–1.88 s after the release | — | AC-1, AC-2, AC-5 |
+| PT-06 | back, 0.45 N·s | 0 of 20 | 0.104–0.114 | AC-5 |
+
+So it also falls at the rated impulse, from the front only; `capped-recovery` falls from both sides. The sweep was run
+at 0.45 N·s only (`sweep/last-run/travel-term-uncompensated/`); where it first falls is not measured.
+
+`drive_check.py --names travel-term-uncompensated` exits 1: 0 of 400 judged runs pass, none falls, and none is stable
+after the stop command; at 0.8 m/s all 80 runs fall while driving. It is not in `drive_check.py`'s default list, whose
+candidates all pass.

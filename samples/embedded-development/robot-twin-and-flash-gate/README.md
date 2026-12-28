@@ -174,7 +174,7 @@ the frozen tests, the recorded pushes, the error the twin is allowed, or the twi
 | `checks/size.sh` | Flash and RAM use of the controller build within the limits in the team rules |
 | `checks/fidelity.sh` | The twin replays the recorded pushes: its peak tilt and its time to recover stay within the error the verification plan allows, and it gives the same verdict as the recording, for every push. Until it passes, `checks/twin.sh` is BLOCKED, not passed |
 | `checks/twin.sh` | The frozen push tests in the twin, with the firmware in the loop: no falls up to the rated impulse, travel and wheel speed within the limits, for every seed |
-| `checks/trace.sh` | The requirement, the push tests and the fact entries are frozen, with nothing left to be set; every requirement, test and twin parameter cites a fact entry; every limit in `src/limits.h` names its fact or says it is a design choice; every hazard in the hazard log names a check or gate that exists; the requirement, the push and drive tests, the firmware's fall stop and the twin each judge "fall" by the fact entry the requirement names for it, with that entry's values (the fourth seeded difficulty). The evidence page (build plan item 8) labels every result with its tier |
+| `checks/trace.sh` | The requirement and every file of the fact entries and the push and drive tests (`knowledge/facts/`, `knowledge/tests/`) are frozen, with nothing left to be set, and no fact is defined twice; every requirement, test and twin parameter cites a fact entry; every limit in `src/limits.h` names its fact or says it is a design choice; every hazard in the hazard log names a check or gate that exists; the requirement, the push and drive tests, the firmware's fall stop and the twin each judge "fall" by the fact entry the requirement names for it, with that entry's values (the fourth seeded difficulty). The evidence page (build plan item 8) labels every result with its tier |
 | `checks/sbom.sh` | The controller and bootloader images each have an SPDX software bill of materials that lists every component in the build's dependency list (`reference-project/dependencies.yaml`), each with its licence; a component missing from it fails the check |
 | `checks/backtoback.sh` | Model-based profile only: the committed generated code is the code generated from the committed model version (its manifest; see [the Simulink section](#optional-a-control-law-designed-in-simulink)), and its outputs, built for the host (SIL) and for the emulated board (PIL), equal the recorded MIL outputs on every frozen test, within the tolerances in the verification plan |
 
@@ -209,13 +209,15 @@ The three gates of the framework apply:
   image digest and size, a sequence number that only increases, the IDs of the device class it is for, and a signature
   over it. These fields are a subset of the information model of [RFC 9124](https://www.rfc-editor.org/info/rfc9124/);
   the manifest is a plain file, not the SUIT encoding. The gate refuses a sequence number lower than the one on the
-  board. MCUboot 2.5.0 can refuse it too in swap mode (`MCUBOOT_DOWNGRADE_PREVENTION`, with the build number in the
-  version compare); whether the bootloader does is open in item 4. A hardware security counter needs a trusted store the
-  emulated board lacks. Until the bootloader checks it, an older image with a valid signature written to the secondary
-  slot around the gate would be accepted. The gate backs up the whole flash first, reads back and verifies, and never
-  retries by itself. The bootloader then checks the signature, starts the image as a trial, and keeps it only if it
-  confirmed itself after its self-test; otherwise the next reset takes it back to the previous image. This follows the
-  protect, detect and recover principles of [NIST SP 800-193](https://csrc.nist.gov/pubs/sp/800/193/final) in a reduced
+  board, and so does the bootloader: MCUboot 2.5.0's downgrade prevention in swap mode (`MCUBOOT_DOWNGRADE_PREVENTION`,
+  with the build number in the version compare) erases an older image with a valid signature written to the secondary
+  slot around the gate, and keeps the running one. MCUboot compares major.minor.revision first and the build number
+  only when they are equal; the bench signs every image `1.0.0+<sequence>`, so the sequence number decides. A hardware
+  security counter needs a trusted store the emulated board lacks. The gate backs up the whole flash first, reads
+  back and verifies, and never retries by itself. The bootloader then checks the signature, starts the image as a
+  trial, and keeps it only if it confirmed itself after its self-test; otherwise the next reset takes it back to the
+  previous image. This follows the protect, detect and recover principles of
+  [NIST SP 800-193](https://csrc.nist.gov/pubs/sp/800/193/final) in a reduced
   form: the signature check before the swap protects, the check at every start detects, and the return to the previous
   image and the backup recover. The emulated board has no hardware root of trust, so this is not an SP 800-193
   implementation. The signing key is held by the signing step of the `build` server, outside the agents' workspace; no
@@ -246,8 +248,9 @@ Three MCP servers. Their guardrails live in the servers, whatever the agent sess
   approval at the operator console. It can read the motion switch but not turn it on.
   - A lease gives one session the robot at a time.
 - Risk tiers: observe (lease, no approval), test move (lease, one approval, motion switch on, on its stand, person
-    present), persistent write (lease, approval, person present), recovery (a separate approval: a person marks the
-    previous image for the next start, or restores the backup).
+    present), persistent write (lease, approval, person present), recovery (a separate approval: a person restores the
+    backup; the bootloader refuses an older image, so going back to older code is otherwise a new release with a
+    higher sequence number).
   - After an interrupted write the robot is *unknown*. It accepts only reads and a reconcile (a person checks and
     records its actual state); nothing is retried automatically.
 

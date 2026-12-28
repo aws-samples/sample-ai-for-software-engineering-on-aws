@@ -106,6 +106,103 @@ class EqualSequence(fx.GateCase):
         self.assertEqual(len(self.events("request")), 1)
 
 
+def signed_as(name, seq, version, confirm=False):
+    """The image of (name, seq) signed with another header version than the bench's 1.0.0 (board.sign)."""
+    return board.sign(ENV["bin"][name], ENV["key"], seq, confirm=confirm, version=version)
+
+
+class HeaderVersion(fx.GateCase):
+    """The gate lets through only header version 1.0.0, the version every image is signed with: MCUboot compares
+    major.minor.revision before the build number, the gate only the sequence number (MarkLee0's review of #99, point
+    2; Qiang's, suggestion 1). baseline 1.0.0+1 runs. Each would pass the gate's sequence rule (0.9.0+9, 1.1.0+9) or be
+    refused by it for another reason (2.0.0+1); each is refused for its version, before any request."""
+
+    def request_version(self, version, seq):
+        payload = signed_as("travel-term", seq, version)
+        img = self.dir / f"travel-term-{version}+{seq}.signed.bin"
+        img.write_bytes(payload)
+        return gate.flash(self.manifest("travel-term", seq, payload=payload), img, self.results("travel-term"),
+                          self.token)
+
+    def assertVersionRefused(self, version, seq):
+        self.answer("refused")
+        why = self.assertRefused(lambda: self.request_version(version, seq),
+                                 f"the image's header version is {version}, not 1.0.0")
+        self.assertIn("compares major.minor.revision before the sequence number", why)
+        self.assertFalse(self.events("request"), "a request was made")
+
+    def test_0_9_0_with_a_higher_sequence_number(self):
+        self.assertVersionRefused("0.9.0", 9)
+
+    def test_1_1_0_with_a_higher_sequence_number(self):
+        self.assertVersionRefused("1.1.0", 9)
+
+    def test_2_0_0_with_the_running_sequence_number(self):
+        self.assertVersionRefused("2.0.0", 1)
+
+
+class RunningHeaderVersion(fx.GateCase):
+    """An image signed 1.1.0+2 runs, written around the gate: MCUboot would erase every 1.0.0 image the gate lets
+    through, so the gate refuses before any request (Qiang's review of #99, suggestion 1: the bench gets stuck)."""
+
+    def setUp(self):
+        super().setUp()
+        board.write_slot(self.flash, board.PRIMARY_OFF, signed_as("baseline", 2, "1.1.0", confirm=True))
+
+    def test_a_flash_is_refused_while_the_running_image_is_not_1_0_0(self):
+        self.answer("refused")
+        self.assertRefused(lambda: self.request_flash("travel-term", 3),
+                           "the running image's header version is 1.1.0, not 1.0.0")
+        self.assertFalse(self.events("request"), "a request was made")
+
+
+class BootloaderRecord(fx.GateCase):
+    """A bootloader record of a build before #99 matches its bootloader.bin but has no downgrade prevention: the board
+    does not start it, and `gate.py state` says why (MarkLee0's review of #99, point 1). A stand-in bootloader.bin; no
+    QEMU starts."""
+
+    def setUp(self):
+        super().setUp()
+        for k in ("RB1_BOOTLOADER_DIR", "RB1_BOOTLOADER_SHA256"):
+            saved = os.environ.pop(k, None)
+            if saved is not None:
+                self.addCleanup(os.environ.__setitem__, k, saved)
+        self.boot = self.dir / "bootloader"
+        self.boot.mkdir(exist_ok=True)
+        (self.boot / "bootloader.bin").write_bytes(b"a stand-in bootloader")
+        os.environ["RB1_BOOTLOADER_DIR"] = str(self.boot)
+        self.addCleanup(os.environ.pop, "RB1_BOOTLOADER_DIR", None)
+
+    def record(self, config):
+        (self.boot / "bootloader-record.json").write_text(json.dumps(
+            {"files": {"bootloader.bin": mf.sha256(b"a stand-in bootloader")}, "config": config}))
+
+    def test_an_old_style_record_is_refused(self):
+        old = {"CONFIG_BOOT_SWAP_USING_SCRATCH": "y", "CONFIG_BOOT_VALIDATE_SLOT0": "y"}  # the keys before #99
+        for config, shown in ((old, "CONFIG_MCUBOOT_DOWNGRADE_PREVENTION=None, "
+                                    "CONFIG_BOOT_VERSION_CMP_USE_BUILD_NUMBER=None"),
+                              ({**old, "CONFIG_MCUBOOT_DOWNGRADE_PREVENTION": "y",
+                                "CONFIG_BOOT_VERSION_CMP_USE_BUILD_NUMBER": "n"},
+                               "CONFIG_BOOT_VERSION_CMP_USE_BUILD_NUMBER=n")):
+            with self.subTest(config=config):
+                self.record(config)
+                ready = gate.state()["bootloader"]
+                self.assertFalse(ready["ok"])
+                self.assertIn(shown, ready["why"])
+                self.assertIn("rebuild it with bench/tools/build-mcuboot.sh", ready["why"])
+                with self.assertRaisesRegex(ValueError, "does not refuse a lower sequence number"):
+                    board.check_bootloader(self.boot / "bootloader.bin")
+                with self.assertRaisesRegex(rs.GateError, "rebuild it with bench/tools/build-mcuboot.sh"):
+                    gate.power(True, self.token)
+                self.assertIsNone(rs.board_process(), "a board was started")
+                self.assertEqual(rs.target()["state"], "off")
+
+    def test_a_record_with_downgrade_prevention_is_ready(self):
+        self.record({"CONFIG_MCUBOOT_DOWNGRADE_PREVENTION": "y", "CONFIG_BOOT_VERSION_CMP_USE_BUILD_NUMBER": "y"})
+        self.assertEqual(gate.state()["bootloader"], {"ok": True})
+        board.check_bootloader(self.boot / "bootloader.bin")
+
+
 class AtTheTimeOfUse(fx.GateCase):
     """What can change during the approval wait is checked again before anything is written (review 🔴1, 🟡1, 🟡2,
     🟡5)."""
@@ -312,7 +409,7 @@ class Target(fx.GateCase):
         with self.assertRaisesRegex(rs.GateError, "the target is unknown"):
             gate.power(True, self.token)
         with self.assertRaisesRegex(rs.GateError, "the target is unknown"):
-            console.recover("previous", None, "000000", "alice (test)")
+            console.recover("backup", "none.bin", "000000", "alice (test)")
         self.assertEqual(gate.state()["target"]["state"], "unknown")  # reads still work
 
     def test_an_interrupted_action_leaves_the_target_unknown(self):
@@ -695,18 +792,30 @@ class Recovery(fx.GateCase):
         self.assertRefused(lambda: console.recover("backup", src.name, mf.sha256(src.read_bytes())[:6],
                                                    "alice (test)"), "is not a backup the bench made")
 
-    def test_recover_previous_offers_only_an_older_image(self):
-        """S3: after a revert the secondary slot holds the newer image that just failed (here long-multiply,
-        sequence 3, while 1 runs); an equal sequence number is not older either."""
-        for name, seq in (("long-multiply", 3), ("travel-term", 1)):
+    def test_recover_previous_is_refused_with_the_reason(self):
+        """`recover previous` (#76) is gone, since the bootloader refuses a lower sequence number [RB1-NOTES p.6 §5.4]:
+        refused with that reason and the two ways back, whatever the secondary slot holds; no request is made."""
+        for name, seq in (("travel-term", 2), ("baseline", 1)):
             with self.subTest(seq=seq):
                 board.write_slot(self.flash, board.SECONDARY_OFF, fx.signed(name, seq))
-                info, _ = gate.previous_image(self.flash)
-                self.assertEqual(info["sequence"], seq)
-                self.assertRefused(lambda: console.recover("previous", None, info["build_digest"][:6],
-                                                           "alice (test)"),
-                                   f"the secondary slot's image (sequence {seq}) is not older than the running "
-                                   "image (sequence 1)")
+                why = self.assertRefused(lambda: console.recover("previous", None, "000000", "alice (test)"),
+                                         "there is no `recover previous`")
+                self.assertIn("downgrade prevention", why)
+                self.assertIn("`recover backup --backup FILE`", why)
+                self.assertIn("signed again with a higher sequence number", why)
+        self.assertFalse(self.events("request"))
+
+    def test_recover_previous_is_refused_in_chinese_with_the_console_in_chinese(self):
+        """MarkLee0's review of #99, minor: with --lang zh the reason was English among Chinese text. The record keeps
+        the English reason."""
+        self.addCleanup(setattr, console, "LANG", console.LANG)
+        console.LANG = "zh"
+        with self.assertRaises(rs.GateError) as cm:
+            console.recover("previous", None, "000000", "alice (test)")
+        for text in ("没有 `recover previous`", "防降级", "`recover backup --backup FILE`", "更高的序号"):
+            self.assertIn(text, str(cm.exception))
+        self.assertNotIn("there is no", str(cm.exception))
+        self.assertIn("there is no `recover previous`", self.events("gate")[-1]["why"])
         self.assertFalse(self.events("request"))
 
     def test_the_motion_switch_stays_off_and_flashing_is_shown_during_a_recovery(self):
@@ -735,8 +844,8 @@ class Recovery(fx.GateCase):
 class RecoveryAtTheTimeOfUse(fx.GateCase):
     """Review of 0578c3e: console.recover passed no check to gate.begin, so what it checked before the request was not
     checked again at the time of use, after the person typed the digest prefix. Here the flash or the backup changes
-    while the prefix is typed: refused at the start, nothing written. travel-term 2 runs; baseline 1, the previous
-    image, is in the secondary slot."""
+    while the prefix is typed: refused at the start, nothing written. travel-term 2 runs; baseline 1 is in the
+    secondary slot."""
 
     factory = ("travel-term", 2)
 
@@ -749,8 +858,7 @@ class RecoveryAtTheTimeOfUse(fx.GateCase):
 
     def recover_while(self, change, kind, backup=None):
         """console.recover, with change() done while the person types the digest prefix (the shown digest's)."""
-        shown = (gate.previous_image(self.flash)[0]["build_digest"] if kind == "previous"
-                 else mf.sha256((rs.state_dir() / "backups" / backup).read_bytes()))
+        shown = mf.sha256((rs.state_dir() / "backups" / backup).read_bytes())
         seen = {}
 
         def person(prompt):
@@ -766,19 +874,6 @@ class RecoveryAtTheTimeOfUse(fx.GateCase):
         self.assertEqual(self.flash.read_bytes(), seen["flash"], "a refused recovery changed the flash")
         self.assertEqual(rs.target()["state"], "off")
         return str(cm.exception)
-
-    def test_the_secondary_slot_replaced_while_the_prefix_is_typed(self):
-        why = self.recover_while(lambda: board.write_slot(self.flash, board.SECONDARY_OFF,
-                                                          fx.signed("long-multiply", 3)), "previous")
-        self.assertIn("the secondary slot changed since the request", why)
-        self.assertNotEqual(gate.previous_image(self.flash)[0]["sequence"], 1)
-
-    def test_the_running_image_replaced_while_the_prefix_is_typed(self):
-        """The previous rule at the time of use: baseline 1 now runs, so the secondary slot's baseline 1 is not
-        older."""
-        why = self.recover_while(lambda: board.write_slot(self.flash, board.PRIMARY_OFF,
-                                                          fx.signed("baseline", 1, confirm=True)), "previous")
-        self.assertIn("the secondary slot's image (sequence 1) is not older than the running image (sequence 1)", why)
 
     def test_the_backup_changed_while_the_prefix_is_typed(self):
         bak = gate.backup(self.flash, "test")[0]

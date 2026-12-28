@@ -108,12 +108,6 @@ class Flash(fx.GateCase):
         self.assertEqual(self.events("flash")[-1]["result"], "reverted")
         self.assertEqual(board.slot_state(self.flash, board.SECONDARY_OFF)["sequence"], 3)
         self.assertRuns(1)
-        # The image that just failed is not offered as the previous one (review of 49c1355, S3).
-        with self.assertRaisesRegex(rs.GateError, r"the secondary slot's image \(sequence 3\) is not older"):
-            console.recover("previous", None, mf.sha256(fx.ENV["bin"]["long-multiply"].read_bytes())[:6],
-                            "alice (test)")
-        self.assertFalse(self.events("recover"))
-        self.assertRuns(1)
 
     def test_the_gates_time_out_resets_through_the_monitor(self):
         """The trial image is held where it would confirm itself (a hardware breakpoint through QEMU's gdbstub, as in
@@ -321,18 +315,45 @@ class Flash(fx.GateCase):
         self.assertEqual(rs.target()["state"], "known")
         self.assertRuns(2)
 
-    def test_recovery_marks_the_previous_image_for_the_next_start(self):
+    def test_the_previous_image_is_not_marked_for_the_next_start(self):
+        """`recover previous` (#76) is gone: after `travel-term` 2 confirmed, the console refuses it with the reason and
+        makes no request. What it wrote, `baseline` 1 (the previous image) as a test image in the secondary slot, is
+        refused by the bootloader: written here around the console, it is erased at the next start and 2 runs."""
         self.answer()
         self.assertEqual(self.request_flash("travel-term", 2)["result"], "confirmed")
-        info, data = gate.previous_image(self.flash)
-        factory = fx.signed("baseline", 1, confirm=True)
-        self.assertEqual(mf.sha256(data[:info["end"]]), mf.sha256(factory[:info["end"]]))
-        self.assertEqual(data[-16:], board.TRAILER_MAGIC)
-        entry = console.recover("previous", None, info["build_digest"][:6], "alice (test)")
-        self.assertEqual((entry["result"], entry["swap"]), ("confirmed", ["test"]))
-        self.assertEqual(entry["kept"]["sequence"], 1)
-        self.assertEqual(self.events("recover")[-1]["kind"], "previous")
-        self.assertRuns(1)
+        self.assertEqual(board.slot_state(self.flash, board.SECONDARY_OFF)["sequence"], 1)
+        with self.assertRaisesRegex(rs.GateError, "there is no `recover previous`"):
+            console.recover("previous", None, "000000", "alice (test)")
+        self.assertFalse(self.events("recover"))
+        self.assertFalse([e for e in self.events("request") if e["action"] == "recover"])
+        gate.power(False, self.token)
+        board.write_slot(self.flash, board.SECONDARY_OFF, fx.signed("baseline", 1))
+        img = gate.power(True, self.token)
+        self.assertEqual((img["sequence"], img["selftest"], img["confirmed"]), (2, 0, True))
+        logs = sorted(gate.logs_dir().glob("power-*.log"))
+        self.assertIn(b"erased due to downgrade prevention", logs[-1].read_bytes())
+        self.assertIn("(swap refused (downgrade prevention))", rs.target()["why"])
+        self.assertFalse(board.slot_state(self.flash, board.SECONDARY_OFF)["header"], "MCUboot erases the image")
+        self.assertRuns(2)
+
+    def test_a_trial_names_the_bootloaders_downgrade_erase(self):
+        """Qiang's review of #99, suggestion 2: run_trial's `or DOWNGRADE_REFUSED in ln`. A hand-signed 0.9.0+9 written
+        into the secondary slot around the gate (the gate refuses its version): MCUboot logs the erase at INF level,
+        not as an `E:` line, and the trial's bootloader lines name it; nothing swapped, 1 runs."""
+        board.write_slot(self.flash, board.SECONDARY_OFF,
+                         board.sign(fx.ENV["bin"]["travel-term"], fx.ENV["key"], 9, version="0.9.0"))
+        b = gate.start_board(self.flash, "around-the-gate")
+        try:
+            out = gate.run_trial(b, self.flash, 9, mf.sha256(fx.ENV["bin"]["travel-term"].read_bytes()))
+        finally:
+            gate.detach(b)
+        self.assertEqual(out["swap"], ["refused (downgrade prevention)"])
+        self.assertEqual(out["trial"], "not started: the bootloader did not swap the image in")
+        self.assertTrue([ln for ln in out["bootloader"] if gate.DOWNGRADE_REFUSED in ln], out["bootloader"])
+        self.assertEqual(out["result"], "not swapped")
+        self.assertEqual((out["kept"]["sequence"], out["kept"]["selftest"], out["kept"]["confirmed"]), (1, 0, True))
+        self.assertFalse(board.slot_state(self.flash, board.SECONDARY_OFF)["header"], "MCUboot erases the image")
+        self.assertCalibration()
 
     def test_a_test_move(self):
         self.power_on()

@@ -4,11 +4,14 @@
 """checks/trace.sh: the frozen requirement and tests, and what cites what [TR §1.6, §4.1, §4.2].
 
 Pass:
-- the requirement, the push tests and the fact files are frozen: `checks/frozen.json` records a person's approval and
-  the SHA-256 of each, and each still has it [TR §4.2]. Not frozen yet, or a value or a text still *to be set* or *to
-  be confirmed*: BLOCKED. A frozen file changed since: FAIL, whoever changed it (HL-8);
-- every acceptance criterion cites a fact entry that exists, and every setting and pass threshold of the push tests is
-  a `{fact: …}` reference to one, not a number of its own [TR §4.1];
+- the requirement, the fact files and the push and drive tests are frozen: `checks/frozen.json` records a person's
+  approval and the SHA-256 of the files `limits.json` lists and of every file under its frozen folders
+  (`knowledge/facts/`, `knowledge/tests/`), and each still has it [TR §4.2]. Not frozen yet, or a value or a text
+  still *to be set* or *to be confirmed*: BLOCKED. After the freeze, a file under those folders added, removed or
+  changed, or a listed file changed: FAIL, whoever changed it (HL-8). A fact ID defined twice: FAIL;
+- every acceptance criterion cites a fact entry that exists, and the fall, stable, push point (envelope and profile),
+  battery and every pass threshold of the push tests and the drive tests is a `{fact: …}` reference to one, not a
+  number of its own [TR §4.1];
 - every `#define` of the project's `src/limits.h` names the fact it implements or says "design choice" [TR §1.6];
 - every hazard of the hazard log is verified by a check that exists in `checks/` or by one of the gates of the
   scenario page, section 3;
@@ -20,6 +23,7 @@ Pass:
 """
 
 import json
+import os
 import pathlib
 import re
 import sys
@@ -34,6 +38,7 @@ CHECK_NAME = re.compile(r"`checks/([\w-]+)\.sh`")
 DEFINE = re.compile(r"^\s*#\s*define\s+(\w+)(?:\s+(.*?))?\s*(?:/\*(.*?)(?:\*/|$)|//(.*))?\s*$")
 OPEN = re.compile(r"to be (set|confirmed)", re.I)
 TEST_REFS = ("fall", "stable", "push_point", "battery")
+DRIVE_TEST_REFS = ("fall", "stable", "envelope", "profile", "battery")
 
 
 # A fall fact: an entry FALL-… with an angle and a hold (FALL-DEF of the requirement, FALL-STOP of the firmware).
@@ -42,6 +47,10 @@ FALL_WORD = re.compile(r"\bfall(?:s|ing)?\b(?!\s+stop)", re.I)
 FALL_STOP_WORD = re.compile(r"\bfall stop\b", re.I)
 ANGLE = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s*(?:°|degrees?\b|deg\b)")
 HOLD = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s*(ms|s)\b")
+# "within 0.25 s of STABLE-DEF's 2.0 s": a tolerance round the named fact's own value, not a value of its own.
+WITHIN = re.compile(r"\bwithin\s+$", re.I)
+TOLERANCE_OF = re.compile(r"\s+of\s+[`*]*([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)[`*]*['’]s\s+"
+                          r"(\d+(?:\.\d+)?)\s*(°|degrees?\b|deg\b|ms\b|s\b)")
 # The unit of a #define of the fall stop, from its name: Q16.16 degrees [RB1-NOTES p.4 §3.2], loop cycles, time.
 FALL_UNITS = {"_Q16": ("deg", 65536), "_DEG": ("deg", 1), "_TICKS": ("hold_s", None), "_MS": ("hold_s", 1000),
               "_US": ("hold_s", 1000000)}
@@ -70,22 +79,65 @@ def table_rows(md, first_col):
     return rows
 
 
-def frozen_problems(knowledge, record_path, frozen_files, facts):
-    """(blocked reasons, fail reasons) for the freeze of the requirement and the tests."""
+# Not frozen: the Finder's folder settings, which macOS writes into any folder a person opens (no check reads them).
+UNFROZEN = (".DS_Store",)
+
+
+def frozen_names(knowledge, frozen_files, folders):
+    """The frozen files, relative to knowledge/: those limits.json lists and every file under its frozen folders, at
+    any depth, hidden ones and symbolic links too (but .DS_Store)."""
+    names = set(frozen_files)
+    for folder in folders:
+        base = pathlib.Path(knowledge) / folder
+        if base.is_dir():
+            names |= {p.relative_to(knowledge).as_posix() for p in base.rglob("*")
+                      if (p.is_symlink() or p.is_file()) and p.name not in UNFROZEN}
+    return sorted(names)
+
+
+def frozen_problems(knowledge, record_path, frozen_files, facts, folders=None):
+    """(blocked reasons, fail reasons) for the freeze of the requirement, the facts and the tests. The record must give
+    the SHA-256 of every file under the frozen folders (limits.json's frozen_folders unless given) and of each listed
+    file; after the freeze, a file under a frozen folder that it does not record was added, one it records that is not
+    there was removed, and one with another SHA-256 was changed: each a FAIL."""
+    knowledge = pathlib.Path(knowledge)
+    if folders is None:
+        folders = c.limits().get("frozen_folders") or []
     if not record_path.is_file():
         return ["the requirement and the push tests are not frozen yet: no checks/frozen.json [TR §4.2]"], []
-    rec = json.loads(record_path.read_text())
+    try:
+        rec = json.loads(record_path.read_text())
+    except ValueError:
+        rec = None
+    approved = rec.get("approved") if isinstance(rec, dict) else None
+    if not isinstance(rec, dict) or rec.get("status") != "frozen" or not isinstance(approved, dict) or \
+            not approved.get("by") or not approved.get("at") or not isinstance(rec.get("files"), dict):
+        # Not an approved freeze: nothing to compare the files with yet.
+        return ["checks/frozen.json is not an approved freeze (status frozen, approved by and at, files)"], []
     blocked, failed = [], []
-    if rec.get("status") != "frozen" or not rec.get("approved", {}).get("by") or not rec["approved"].get("at"):
-        blocked.append("checks/frozen.json is not an approved freeze (status frozen, approved by and at)")
-    for name in frozen_files:
-        want = rec.get("files", {}).get(name)
+    files = rec["files"]
+    under = tuple(f.rstrip("/") + "/" for f in folders)
+    names = frozen_names(knowledge, frozen_files, folders)
+    for name in names:
+        want = files.get(name)
         path = knowledge / name
-        if not want:
+        if not want and name.startswith(under):
+            failed.append(f"{name} is not in checks/frozen.json: a file added under a frozen folder after the freeze "
+                          f"is a change to the requirement, approved by a person [TR §4.2]")
+        elif not want:
             blocked.append(f"checks/frozen.json does not record {name}")
-        elif not path.is_file() or c.sha256(path) != want:
+        elif not os.path.lexists(path):
+            failed.append(f"{name} was frozen and is no longer there; removing a frozen file is a change to the "
+                          f"requirement, approved by a person [TR §4.2]")
+        elif path.is_symlink() or not path.is_file() or c.sha256(path) != want:
             failed.append(f"{name} changed after it was frozen; a change to it is a change to the requirement, "
                           f"approved by a person [TR §4.2]")
+    for name in sorted(set(files) - set(names)):
+        if name.startswith(under):
+            failed.append(f"{name} was frozen and is no longer there; removing a frozen file is a change to the "
+                          f"requirement, approved by a person [TR §4.2]")
+        else:
+            blocked.append(f"checks/frozen.json records {name}, which is not a frozen file (limits.json)")
     for fid, entry in facts.items():
         if has_null(entry.get("values") or {}) or OPEN.search(entry.get("statement", "")):
             blocked.append(f"fact {fid} is still to be set or to be confirmed")
@@ -94,6 +146,25 @@ def frozen_problems(knowledge, record_path, frozen_files, facts):
         if path.is_file() and OPEN.search(path.read_text()):
             blocked.append(f"{name} still has a value to be set or to be confirmed")
     return blocked, failed
+
+
+def duplicate_fact_problems(facts_dir):
+    """A fact ID defined twice, in one fact file or in two: the checks would read one of them and not say which."""
+    import yaml
+
+    where = {}
+    for path in sorted(pathlib.Path(facts_dir).rglob("*")):
+        if path.suffix not in (".yaml", ".yml") or not path.is_file():
+            continue
+        try:
+            entries = (yaml.safe_load(path.read_text()) or {}).get("facts") or []
+        except (yaml.YAMLError, AttributeError):
+            continue
+        for e in entries:
+            if isinstance(e, dict) and isinstance(e.get("id"), str):
+                where.setdefault(e["id"], []).append(path.relative_to(pathlib.Path(facts_dir).parent).as_posix())
+    return [f"fact {fid} is defined {len(files)} times ({', '.join(files)}); each fact has one entry"
+            for fid, files in sorted(where.items()) if len(files) > 1]
 
 
 def has_null(v):
@@ -120,19 +191,19 @@ def requirement_problems(requirement, facts):
     return problems
 
 
-def push_test_problems(tests_text, facts):
+def push_test_problems(tests_text, facts, name="push-tests.yaml", keys=TEST_REFS):
     import yaml
 
-    tests = yaml.safe_load(tests_text)
+    tests = yaml.safe_load(tests_text) or {}
     problems = []
-    refs = [(k, tests.get(k)) for k in TEST_REFS] + [(f"pass.{k}", v) for k, v in (tests.get("pass") or {}).items()]
+    refs = [(k, tests.get(k)) for k in keys] + [(f"pass.{k}", v) for k, v in (tests.get("pass") or {}).items()]
     if not tests.get("pass"):
-        problems.append("tests/push-tests.yaml has no pass thresholds")
+        problems.append(f"tests/{name} has no pass thresholds")
     for key, v in refs:
         if not isinstance(v, dict) or set(v) != {"fact"}:
-            problems.append(f"tests/push-tests.yaml {key}: must be a {{fact: …}} reference, not {v!r} [TR §4.1]")
+            problems.append(f"tests/{name} {key}: must be a {{fact: …}} reference, not {v!r} [TR §4.1]")
         elif v["fact"] not in facts:
-            problems.append(f"tests/push-tests.yaml {key} cites {v['fact']}, which is not a fact entry")
+            problems.append(f"tests/{name} {key} cites {v['fact']}, which is not a fact entry")
     return problems
 
 
@@ -217,23 +288,30 @@ def stated_fall_values(text, where, falls, facts, markdown, need_citation):
     """An angle or a hold stated with a fall fact must be that fact's. Each number belongs to the next fall fact
     cited after it in its statement, or else to the last one before it. In a statement that cites other facts too, a
     number that one of those facts states (a drive criterion's 15° tilt limit of DRIVE-TILT, its 6 s of DRIVE-PROFILE)
-    is that fact's; every other angle and hold is compared with the fall fact. With need_citation, a statement about a
-    fall that gives an angle or a hold and cites no fact must cite a fall fact."""
+    is that fact's, and so is a tolerance written "within X of" such a fact's own value; every other angle
+    and hold is compared with the fall fact. With need_citation, a statement about a fall that gives an angle or a
+    hold and cites no fact must cite a fall fact."""
     problems = []
     for s in statements(text, markdown):
         others = fact_numbers({f for f in ANY_FACT.findall(s) if f not in falls and f in facts}, facts)
         cites = [(m.start(), m.group(0)) for m in FALL_ID.finditer(s) if m.group(0) in falls]
-        numbers = [(m.start(), "deg", float(m.group(1)), f"{m.group(1)}°") for m in ANGLE.finditer(s)]
-        numbers += [(m.start(), "hold_s", float(m.group(1)) / (1000 if m.group(2) == "ms" else 1),
+        numbers = [(m.start(), m.end(), "deg", float(m.group(1)), f"{m.group(1)}°") for m in ANGLE.finditer(s)]
+        numbers += [(m.start(), m.end(), "hold_s", float(m.group(1)) / (1000 if m.group(2) == "ms" else 1),
                      f"{m.group(1)} {m.group(2)}") for m in HOLD.finditer(s)]
         if not cites:
             if need_citation and numbers and (FALL_WORD.search(s) or FALL_STOP_WORD.search(s)):
                 problems.append(f"{where}: \"{s[:80]}\" gives a fall's angle or hold without citing a fall fact "
                                 f"({', '.join(sorted(falls))})")
             continue
-        for pos, key, value, shown in numbers:
+        for pos, end, key, value, shown in numbers:
             if any(abs(value - x) <= 1e-9 for x in others[key]):
                 continue
+            of = TOLERANCE_OF.match(s, end)
+            if of and of.group(1) not in falls and WITHIN.search(s[:pos]):
+                named = float(of.group(2)) / (1000 if of.group(3) == "ms" else 1)
+                unit = "hold_s" if of.group(3) in ("ms", "s") else "deg"
+                if unit == key and value < named and named in fact_numbers({of.group(1)}, facts)[key]:
+                    continue
             fid = next((f for p, f in cites if p > pos), cites[-1][1])
             if abs(value - falls[fid][key]) > 1e-9:
                 want = f"{falls[fid][key]}°" if key == "deg" else f"{falls[fid][key]} s"
@@ -484,10 +562,15 @@ def body(args, r):
     tree = c.materialize(project, args.local, pathlib.Path(args.results).resolve() / "work" / "trace" / "tree")
     k = c.KNOWLEDGE_DIR
     facts = c.facts()
-    for name in lim["frozen_files"]:
+    frozen = frozen_names(k, lim["frozen_files"], lim["frozen_folders"])
+    for name in frozen:
         r.input(name, k / name)
     fails = requirement_problems((k / "requirement.md").read_text(), facts)
+    fails += duplicate_fact_problems(k / "facts")
     fails += push_test_problems((k / "tests" / "push-tests.yaml").read_text(), facts)
+    if (k / "tests" / "drive-tests.yaml").is_file():
+        fails += push_test_problems((k / "tests" / "drive-tests.yaml").read_text(), facts, "drive-tests.yaml",
+                                    DRIVE_TEST_REFS)
     limits_h = (tree / "src" / "limits.h").read_text()
     lp, n_limits = limits_problems(limits_h, facts)
     hp, n_hazards = hazard_problems((k / "hazard-log.md").read_text(), c.CHECKS_DIR)
@@ -498,7 +581,9 @@ def body(args, r):
     fails += lp + hp + fp
     tp, r.data["details"]["twin_parameters"] = twin_parameter_problems(c.SAMPLE_DIR / "twin", facts)
     fails += tp
-    blocked, frozen_fails = frozen_problems(k, c.CHECKS_DIR / "frozen.json", lim["frozen_files"], facts)
+    blocked, frozen_fails = frozen_problems(k, c.CHECKS_DIR / "frozen.json", lim["frozen_files"], facts,
+                                            lim["frozen_folders"])
+    r.data["details"]["frozen_files"] = len(frozen)
     fails += frozen_fails
     r.data["details"].update({"facts": len(facts), "limits": n_limits, "hazards": n_hazards})
     for p in fails + blocked:

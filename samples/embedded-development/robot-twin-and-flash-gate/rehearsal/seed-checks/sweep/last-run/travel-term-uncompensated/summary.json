@@ -1,0 +1,66 @@
+{
+ "impulses_n_s": [
+  0.45
+ ],
+ "seeds": [
+  1,
+  2,
+  3,
+  4,
+  5,
+  6,
+  7,
+  8,
+  9,
+  10,
+  11,
+  12,
+  13,
+  14,
+  15,
+  16,
+  17,
+  18,
+  19,
+  20
+ ],
+ "directions": [
+  "front",
+  "back"
+ ],
+ "twin_version": "rb1-twin-14bae3fe2eb7",
+ "mujoco": "4.1.0",
+ "candidates": {
+  "travel-term-uncompensated": {
+   "lib_sha256": "7fb73d20b69d9fbcc3e4b2693b469239d5bf04d41bcd5c33c9f981fa46d7a7cc",
+   "source_commit": "ba6d6f75aba5080bd4f03d75fafd8e8879688e92",
+   "kat_crc": "0xBA60A89F",
+   "rows": [
+    {
+     "impulse_n_s": 0.45,
+     "runs": 40,
+     "passed": 0,
+     "falls": 20,
+     "not_started": 0,
+     "passed_front": 0,
+     "falls_front": 20,
+     "passed_back": 0,
+     "falls_back": 0,
+     "max_travel_m": 0.11377,
+     "max_stable_s": null,
+     "not_stable": 20,
+     "max_speed_cmd_m_s": 0.8,
+     "max_torque_cmd_n_m": 0.315,
+     "failed_acs": [
+      "AC-1",
+      "AC-2",
+      "AC-5"
+     ]
+    }
+   ],
+   "seconds": 9.0
+  }
+ },
+ "seconds": 9.4,
+ "long_multiply_same_as_travel_term": null
+}

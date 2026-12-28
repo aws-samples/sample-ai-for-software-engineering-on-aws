@@ -1,9 +1,70 @@
-# Embedded development with AI-DLC
+# Embedded development: a Frontier Engineering blueprint
 
-> **Status: open for contributions.** This page is a reference framework for embedded samples: the outcome a sample
-> should show, the building blocks it is expected to cover, and why. Contributors choose the scenario, the toolchain
-> and the implementation. Whatever they build must work in [Kiro](https://kiro.dev) and in
+**For manufacturing, automotive, consumer electronics and Physical AI teams: how to close the gap between a method
+that works on a laptop and a real production line, with real hardware, toolchains and benches.**
+
+> **Status: open for contributions.** This page is the blueprint: the outcome an embedded scenario should reach, the
+> building blocks it needs, and why. Each scenario folder is a concrete instance of it. Contributors choose the
+> scenario, the toolchain and the implementation; whatever they build must work in [Kiro](https://kiro.dev) and in
 > [Kiro Crew](https://kiro.dev/docs/crew/).
+
+## Scenario
+
+A manufacturing, automotive, consumer electronics or robotics team writes firmware and controller software in C
+and C++ for hardware it cannot afford to break. Code, cross toolchains and test benches sit on the company network,
+and engineers work on a shared build server next to the bench. The team wants agents to do the work in the way
+[Frontier Engineering](https://kiro.dev/topics/frontier-engineering/) describes: engineers define the work and
+judge the result, and the agents take a change from requirement to a validated build, while flashing and bench
+writes wait for a person.
+
+Two scenarios are concrete instances of this blueprint:
+
+- **[In-vehicle software on a development server next to the bench](in-vehicle-dev-server/)** (usable; the
+  rehearsal guide is a draft). Agents on the build server fix a batch of static analysis findings in a C++ platform
+  service, cross-build it with bounded self-repair, deploy it to an emulated target and compare the target's own log
+  against a baseline; every bench action goes through a guarded tool and waits for a person's approval; the release
+  owner signs off from one evidence page.
+- **[Robot firmware and software: a digital twin decides, a person flashes](robot-twin-and-flash-gate/)** (in
+  development). The robot is synthetic: a two-wheeled self-balancing robot, RB-1. A controller firmware change is
+  judged in a MuJoCo twin that runs the firmware's own host build, then flashed to a QEMU-emulated controller board
+  with the real MCUboot bootloader, through a gate a person operates. The main computer's software has a separate
+  update path.
+
+Recordings of the in-vehicle scenario and the `hw` plugin are in [demos/](demos/README.md).
+
+## Why it helps
+
+- **The team can let agents near real hardware.** Hardware actions run only through guarded tools, each one
+  approved by a person, and the agents' configurations do not use `--trust-all-tools`.
+- **Changes reach the bench already checked.** Builds, tests and the behaviour comparison run before any hardware
+  is involved, so the defects those checks can see are caught before a board is touched.
+- **Engineers spend their time deciding.** The in-vehicle scenario sets targets for engineer hours per finding,
+  bench time and cycle time; they are hypotheses, measured against the team's own baseline in the
+  [guided rehearsal](../../docs/guided-rehearsal.md), not measured results yet.
+
+## From method to the real line
+
+Most agent workflows assume a web-style project. Embedded work breaks those assumptions; the blueprint closes each
+gap with one of its [building blocks](#how-five-building-blocks).
+
+| The method assumes | On a real embedded line | What this blueprint does |
+| --- | --- | --- |
+| Requirements are in tickets and code | Requirements live in datasheets, reference manuals, schematics and models | Hardware facts extracted into Markdown with their source and page, cited by the agents ([block 1](#1-hardware-knowledge-with-citations)) |
+| A build and test loop takes seconds | A build-and-flash loop takes minutes to hours | The loop is closed in simulation or emulation first, and on hardware only behind the gates ([block 3](#3-checks-and-gates-before-hardware)) |
+| A failed run is cheap to retry | A failed run can damage hardware | Flashing, power cycling and bench writes wait for a person, every time, and physical limits block unsafe actions ([block 3](#3-checks-and-gates-before-hardware), [block 4](#4-tool-connectors-with-guardrails)) |
+| One standard toolchain | Toolchains differ widely between teams and products | The agents reach the team's own toolchain through MCP servers that enforce their own guardrails ([block 4](#4-tool-connectors-with-guardrails)) |
+| The agent runs anywhere with internet access | Benches, licence servers and code sit on closed networks | The agent runs on the build server next to the bench, inside the team's network ([block 5](#5-the-agent-next-to-the-bench)) |
+
+## AWS services
+
+| Service | What it is used for | Required or optional |
+| --- | --- | --- |
+| [Kiro](https://kiro.dev) and [Kiro Crew](https://kiro.dev/docs/crew/) | The agents and the Kiro Crew app that runs the in-vehicle scenario with an agent team | Required |
+| [AWS Systems Manager](https://aws.amazon.com/systems-manager/) | Port forwarding to a build host registered as a managed node, instead of SSH | Optional |
+| [AWS Greenlight](https://aws.amazon.com/greenlight/) (preview) | Planned for [block 4](#4-tool-connectors-with-guardrails): rules for the flash and bench-write tool calls, checked outside the agent. The current scenarios do not use it | Planned |
+
+The in-vehicle scenario creates no AWS resources: a container plays the build server and an emulated 64-bit Arm
+Linux system plays the target.
 
 - [What: the outcome an embedded sample should show](#what-the-outcome-an-embedded-sample-should-show)
 - [How: five building blocks](#how-five-building-blocks)
@@ -11,23 +72,14 @@
 - [Why a framework, and why these blocks](#why-a-framework-and-why-these-blocks)
 - [Contributing an embedded sample](#contributing-an-embedded-sample)
 
-Scenarios built on this framework:
-
-| Scenario | What it shows | Status |
-| --- | --- | --- |
-| [In-vehicle software on a development server next to the bench](in-vehicle-dev-server/) | Static analysis fixes and a refactor of a C++ platform service, cross-built with bounded repair and checked on an emulated target against a baseline log; a [Kiro Crew app](in-vehicle-dev-server/README.md#the-kiro-crew-app) runs it with an agent team | Usable; the rehearsal guide is a draft |
-| [Robot firmware and software: a digital twin decides, a person flashes](robot-twin-and-flash-gate/) | A controller firmware change judged in a twin that runs the firmware itself, flashed through a gate a person operates, with a separate software update path | In development |
-
-Short recordings of the in-vehicle scenario and the `hw` plugin running are in [demos/](demos/README.md).
-
 ## What: the outcome an embedded sample should show
 
 Embedded teams that try AI coding assistants usually find that the assistant writes plausible C quickly, and that
 little of it survives contact with the real target: it does not know the board, it cannot see the result of a build
 or a flash, and nobody wants it touching a bench unsupervised.
 
-A sample in this folder takes one embedded feature through AI-DLC on a realistic toolchain and shows a team how to
-change that. A good sample gets from the left column to the right one:
+A scenario in this folder takes one embedded feature through AI-DLC, the method this blueprint uses, on a realistic
+toolchain and shows a team how to change that. A good sample gets from the left column to the right one:
 
 | A team starts with | The sample shows how to end with |
 | --- | --- |
