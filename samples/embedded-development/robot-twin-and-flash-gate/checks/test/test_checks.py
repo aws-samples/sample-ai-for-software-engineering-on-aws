@@ -67,7 +67,8 @@ class Settings(unittest.TestCase):
         k = SAMPLE / "knowledge"
         docs = {"[TR": flat((k / "team-rules.md").read_text()),
                 "[RB1-NOTES": flat((k / "rb1-robot-notes.md").read_text()),
-                "[REQ-RB1-007": flat((k / "requirement.md").read_text())}
+                "[REQ-RB1-007": flat((k / "requirement.md").read_text()),
+                "[VP": flat((SAMPLE / "twin" / "verification-plan.md").read_text())}
         data = json.loads((CHECKS / "limits.json").read_text())
         for key, entry in data.items():
             if key.startswith("_"):
@@ -101,7 +102,7 @@ class Settings(unittest.TestCase):
 
 class Verdicts(Tmp):
     def test_an_option_cannot_loosen_a_limit(self):
-        for name in ("build", "static", "unit", "size", "trace", "sbom"):
+        for name in ("build", "static", "unit", "size", "trace", "sbom", "fidelity", "twin"):
             rc, out = sh(CHECKS / f"{name}.sh", "--results", self.tmp / "r", "--flash-bytes", "1000000")
             self.assertEqual(rc, 2, f"{name}: {out}")
 
@@ -126,6 +127,32 @@ class Verdicts(Tmp):
         for name in ("fidelity", "twin"):
             rc, out = sh(CHECKS / f"{name}.sh", "--results", self.tmp / "r")
             self.assertEqual(rc, 3, out)
+
+    def test_the_twin_checks_are_blocked_without_their_inputs(self):
+        """Outside the twin's environment, or in it without a firmware build, or with the requirement not frozen."""
+        rc, out = sh(CHECKS / "fidelity.sh", "--run", self.tmp / "none", "--results", self.tmp / "r")
+        self.assertEqual(rc, 3, out)
+        rc, out = sh(CHECKS / "twin.sh", "--run", self.tmp / "none", "--results", self.tmp / "r")
+        self.assertEqual(rc, 3, out)
+        self.assertIsNone(c.facts()["PUSH-RATED"]["values"]["n_s"])
+        self.assertTrue(any(x in out for x in ("needs the twin", "requirement not frozen")), out)
+
+    def test_the_twin_check_is_blocked_on_push_tests_that_are_not_the_frozen_ones(self):
+        """twin.sh is bound to the frozen push tests by their SHA-256 in limits.json, before it reads anything else, so
+        a fidelity result under the twin version of edited push tests cannot make it judge them."""
+        sample = self.tmp / "sample"
+        for part in ("checks", "knowledge"):
+            shutil.copytree(SAMPLE / part, sample / part, ignore=shutil.ignore_patterns("__pycache__"))
+        rc, out = sh(sample / "checks" / "twin.sh", "--results", self.tmp / "r0")
+        self.assertEqual(rc, 3, out)
+        self.assertNotIn("not the frozen push tests", out)
+        tests = sample / "knowledge" / "tests" / "push-tests.yaml"
+        tests.write_text(tests.read_text().replace("fraction: 0.50}", "fraction: 0.40}", 1))
+        rc, out = sh(sample / "checks" / "twin.sh", "--results", self.tmp / "r1")
+        self.assertEqual(rc, 3, out)
+        self.assertIn("not the frozen push tests", out)
+        self.assertEqual(json.loads((self.tmp / "r1" / "twin.json").read_text())["inputs"]["push_tests"]["sha256"],
+                         c.sha256(tests))
 
 
 GOOD_FLAGS = ["-mcpu=cortex-m3", "-mthumb", "-Os", "-Wall", "-Wextra", "-Werror", "-ffunction-sections",
