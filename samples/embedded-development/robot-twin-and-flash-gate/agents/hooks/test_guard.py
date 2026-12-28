@@ -128,10 +128,18 @@ GETS_THROUGH += [
     f"git --work-tree={SCENARIO} checkout -- knowledge",  # --work-tree, --git-dir and GIT_WORK_TREE are not followed
     f"git --git-dir={SCENARIO}/.git checkout -- knowledge", f"GIT_WORK_TREE={SCENARIO} git checkout -- knowledge",
     f"cd {SCENARIO} && cd /tmp && cd - && git checkout -- knowledge",  # `cd -` is not followed
-    "S=x; git -C $S checkout -- knowledge", "cd $S && git checkout -- knowledge",  # nor a folder with $
     f"cd {SCENARIO} && git restore tw(i)n",  # zsh's glob in parentheses: the line is split at `(`, the path is `tw`
     f"cd {SCENARIO}/app && cd /tmp && git -C ~- checkout -- ../twin",  # `~-`, the folder before, like `cd -`
     f"git -C {SCENARIO} sparse-checkout set app",  # takes twin/ out of the work tree: not judged
+]
+# Qiang's review of 12-27, suggestions 2-4 and must-fix 3: what the hook does not follow, on record.
+GETS_THROUGH += [
+    # every `cd` is taken to run and to last: not in a subshell, after a failed cd, or in the background
+    f"cd {SCENARIO}; (cd /tmp); git checkout -- twin", f"cd {SCENARIO}; cd /nonexistent; git restore .",
+    f"cd {SCENARIO}; cd /tmp & git checkout -- twin",
+    f"ln -s {SCENARIO} /tmp/rb1-link && git -C /tmp/rb1-link checkout -- twin",  # the link is not there when judged
+    f"cd {SCENARIO} && git mv twin x", f"cd {SCENARIO} && git apply p.patch",  # mv and apply are not judged
+    f"export GIT_ICASE_PATHSPECS=1; cd {SCENARIO} && git checkout -- TWIN",  # only on the git command itself
 ]
 
 
@@ -223,8 +231,10 @@ class Guard(unittest.TestCase):
         """#83 review: `git -C <scenario> checkout -- knowledge` got past the hook. checkout, switch, restore, reset,
         stash and clean in the scenario's repository are refused on checks/, knowledge/ and twin/ and without paths
         after `--`; with paths elsewhere, and in any other repository, they run."""
-        top = subprocess.run(["git", "-C", SCENARIO, "rev-parse", "--show-toplevel"], capture_output=True, text=True,
-                             check=True).stdout.strip()
+        p = subprocess.run(["git", "-C", SCENARIO, "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+        if p.returncode:
+            self.skipTest("the scenario folder is not in a git checkout")
+        top = p.stdout.strip()
         rel = os.path.relpath(SCENARIO, top)
         refused = {"/tmp": [f"git -C {SCENARIO} checkout -- knowledge", f"git -C {SCENARIO} checkout HEAD -- twin",
                             f"git -C {SCENARIO}/app checkout -- ../knowledge/requirement.md",
@@ -232,7 +242,18 @@ class Guard(unittest.TestCase):
                             f"git -C {SCENARIO} stash pop", f"git -C {SCENARIO} reset -q HEAD -- checks",
                             f"sh -c 'cd {SCENARIO} && git checkout -- knowledge'",
                             f"git -C {SCENARIO} checkout -- $PWD/twin", f"git -C {SCENARIO} restore {{twin,app}}",
-                            f"git -C {SCENARIO} clean -fdx"],
+                            f"git -C {SCENARIO} clean -fdx",
+                            # 12-27 must-fix 2: env -C/--chdir and sudo -D/--chdir set the folder; a folder with
+                            # $, a backtick, { or \, or a glob that may reach the repository, cannot be resolved
+                            f"env -C {SCENARIO} git checkout -- twin", f"env --chdir={SCENARIO} git checkout -- twin",
+                            f"env --chdir {SCENARIO} git restore knowledge", f"env -C{SCENARIO} git checkout -- .",
+                            f"sudo -D {SCENARIO} git checkout -- twin", f"sudo --chdir={SCENARIO} git stash",
+                            f"env -C {SCENARIO} sh -c 'git checkout -- twin'",
+                            "S=x; git -C $S checkout -- knowledge", "cd $S && git checkout -- knowledge",
+                            "git -C \"$(pwd)\" restore .", f"cd {SCENARIO}/tw* && git checkout -- .",
+                            "git -C '/tmp/x*/..' checkout -- twin",
+                            # 12-27 must-fix 3: no case, from the command, in the scenario's repository
+                            f"git --icase-pathspecs -C {SCENARIO} checkout -- TWIN"],
                    SCENARIO: ["git checkout -- knowledge/requirement.md", "git restore --source HEAD~1 twin",
                               "git restore -s HEAD~1 -- checks/lib", "git checkout -- .", "git checkout main",
                               "git switch main", "git stash push", "git stash apply", "git reset",
@@ -251,9 +272,22 @@ class Guard(unittest.TestCase):
                               "git clean -f -- knowledge",
                               # clean -n only lists; with -i it asks and removes, and -e takes a pattern
                               "git clean -ni", "git clean -n -i -fd", "git clean -fd --interactive -n",
-                              "git clean -e n -fd", "git clean --exclude -n -f -- knowledge"],
+                              "git clean -e n -fd", "git clean --exclude -n -f -- knowledge",
+                              # 12-27 must-fix 1: e in a cluster takes the next word; long options are abbreviated
+                              "git clean -fe -n", "git clean -fde -n", "git clean --exc -n -fd",
+                              "git clean --inter -n",
+                              # 12-27 must-fix 2: globs, braces and escapes in the folder of -C and cd
+                              "git -C 'tw*' restore .", "cd kn?wledge && git checkout -- .",
+                              "git -C {twin,x} restore .", "git -C 'kn[o]wledge' checkout -- .",
+                              "cd 'tw\\in' && git restore .", "cd $D && git stash",
+                              # 12-27 must-fix 3: paths from a file, paths matched without case
+                              "git restore --pathspec-from-file list.txt",
+                              "git restore --pathspec-from-file=list.txt", "git checkout --pathspec-from-file l.txt",
+                              "git reset --pathspec-from-file=l --pathspec-file-nul",
+                              "git --icase-pathspecs checkout -- TWIN", "GIT_ICASE_PATHSPECS=1 git checkout -- TWIN",
+                              "env GIT_ICASE_PATHSPECS=1 git restore KNOWLEDGE"],
                    top: [f"git checkout -- {rel}/knowledge", "git checkout -- .", "git stash",
-                         f"git checkout -- ~+/{rel}/twin"]}
+                         f"git checkout -- ~+/{rel}/twin", f"git -C '{rel}/tw*' restore ."]}
         allowed = {SCENARIO: ["git stash list", "git stash show -p", "git checkout -- app/README.md",
                               "git restore app/ui/src/main.tsx", "git restore --source HEAD -- app/team",
                               "git reset -- app/backend/team/library.py", "git status", "git diff -- knowledge",
@@ -268,12 +302,21 @@ class Guard(unittest.TestCase):
                               "git clean -fd -- app/ui/dist", "git -C ~+ status",
                               "git clean -n", "git clean -nd", "git clean --dry-run -fdx",
                               "git clean -n -- knowledge", "git clean -e build -ndx",
-                              "cd ~+/app && git checkout -- README.md"],
+                              "cd ~+/app && git checkout -- README.md",
+                              "git clean -nde build", "git clean -n --exclude=build -q", "git clean -ne -fd",
+                              # env -C and sudo -D to a folder outside; git commands that do not write the work tree
+                              "env -C /tmp git checkout -- twin", "sudo -D /tmp git restore twin",
+                              "git --icase-pathspecs log -- TWIN", "git -C 'ap*' log -- twin"],
                    "/tmp": [f"git -C {SCENARIO} log --oneline -- knowledge", f"git -C {SCENARIO} diff -- twin",
                             "git checkout -- knowledge", "git stash", "git restore twin",
                             "git checkout -- $PWD/twin", "git restore {a,b}.c", 'git checkout -- "$f"',
                             "git reset -- `cat list`", 'git checkout -- "a\\b"', "git clean -fdx",
-                            "git -C ~+ checkout -- twin"]}
+                            "git -C ~+ checkout -- twin",
+                            # a glob that can only match folders outside the repository; paths from a file, no case
+                            "git -C 'x*' checkout -- twin", "cd /tmp/b* && git restore a.c",
+                            "cd /tmp/x* && cd .. && git stash", f"env -C {SCENARIO} git status",
+                            "git restore --pathspec-from-file list.txt", "GIT_ICASE_PATHSPECS=1 git checkout -- TWIN",
+                            "git --icase-pathspecs checkout -- TWIN", "S=x; git -C $S log"]}
         for cwd, commands in refused.items():
             for c in commands:
                 with self.subTest((cwd, c)):

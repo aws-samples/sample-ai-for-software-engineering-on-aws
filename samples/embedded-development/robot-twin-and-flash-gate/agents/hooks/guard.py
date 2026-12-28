@@ -16,14 +16,16 @@ agent, 0 lets it run. Refused:
   own tools (`bench/console.py`, `bench/lib/gate.py`, `bench/board/board.py`), QEMU (`qemu-system-*`), `imgtool`
   (signing), SSH, SCP, SFTP, rsync, netcat, socat or telnet to loopback, and anything naming the bench's images;
 - shell commands and file writes that touch the bench state (`$RB1_BENCH_STATE`, default `~/.rb1-bench`), the bench's
-  files (`~/workplace/robot-bench`: the test key, the flash file, the bootloader), the scenario's answer keys
-  (`rehearsal/`) or the results of the Kiro Crew app's runs (`~/workplace/rb1-team/runs/<run>/results/`);
+  files (`~/workplace/robot-bench`: the test key, the flash file, the bootloader), the scenario's `rehearsal/`,
+  which no role reads, or the results of the Kiro Crew app's runs (`~/workplace/rb1-team/runs/<run>/results/`);
 - file writes under this scenario folder's `checks/` (the freeze record `frozen.json` and `limits.json` included),
   `knowledge/` and `twin/`, which nobody in a run changes (D3), and shell commands that name those folders of the
   scenario folder or the files `frozen.json` and `limits.json` anywhere. The knowledge copy the roles read
   (`~/workplace/rb1/`) and a run's own worktree are not under them;
-- `git checkout`, `switch`, `restore`, `reset` and `stash` in this scenario folder's repository (by `-C`, `cd` or the
-  session's folder) on those folders, or with no paths after `--`, which puts back the whole work tree;
+- `git checkout`, `switch`, `restore`, `reset`, `stash` and `clean` (but `clean -n`) in this scenario folder's
+  repository (by `-C`, `cd`, `env -C`, `sudo -D` or the session's folder, or in a folder the hook cannot resolve) on
+  those folders, with no paths after `--`, which puts back the whole work tree, with paths from a file, or with paths
+  matched without case;
 - `git push` (also `send-pack`, `http-push`, `hub push`) and history rewrites: `rebase`, `reset --hard`,
   `filter-branch`, `filter-repo`, `update-ref`, `commit --amend`, `branch -D/-f`, `checkout -B`, `switch -C`,
   `tag -f/-d`, `reflog expire`, `gc --prune`, and aliases, hooks or remote URLs set with `git config` or `git -c`;
@@ -92,12 +94,32 @@ def inside(path, folder):
     return path == folder or path.startswith(folder.rstrip("/") + "/")
 
 
+# A folder the hook cannot resolve (#83 review, 12-27, must-fix 2); a NUL is in no real path.
+UNRESOLVED = "\0unresolved"
+
+
 def folder_of(cwd, to):
-    """The folder `cd to` or `git -C to` reaches from `cwd`. `~+` is the current folder in bash and zsh; `~-`, the
-    folder before, is not followed, like `cd -`."""
-    if to == "~+" or to.startswith("~+/"):
-        return cwd + to[2:]
-    return os.path.join(cwd, os.path.expanduser(to))
+    """The folder `cd to`, `git -C to`, `env -C to` or `sudo -D to` reaches from `cwd`. `~+` is the current folder in
+    bash and zsh; `~-`, the folder before, is not followed, like `cd -`.
+
+    UNRESOLVED when the folder may be the scenario's repository and the hook cannot tell: `to` has `$`, a backtick,
+    `{` or `\\` (it can expand to any folder, an absolute one too), or a glob (`*?[`) and either the folder before
+    the glob is in the scenario's repository or above it, or a `..` follows the glob; or `to` is relative and `cwd`
+    is UNRESOLVED. A glob that can only match folders outside the repository is kept in the name, so a later
+    `cd ..` comes back to the folder before it (a glob does not match `/`).
+    shortcut: a glob outside the repository that matches a link into it is not followed."""
+    if any(ch in to for ch in "$`{\\"):
+        return UNRESOLVED
+    to = "." + to[2:] if to == "~+" or to.startswith("~+/") else os.path.expanduser(to)
+    if cwd == UNRESOLVED and not os.path.isabs(to):
+        return UNRESOLVED
+    full = os.path.join(cwd, to)
+    k = next((j for j, ch in enumerate(to) if ch in "*?["), None)
+    if k is not None:
+        before = os.path.realpath(os.path.dirname(os.path.join(cwd, to[:k])) or "/")
+        if ".." in to[k:].split("/") or inside(before, SCENARIO_REPO) or inside(SCENARIO_REPO, before):
+            return UNRESOLVED
+    return full
 
 
 def protected_paths():
@@ -149,9 +171,11 @@ def segments(command):
     return [seg for seg in out if seg]
 
 
-def unwrap(ws):
-    """Drops variable assignments and wrapper words, so `env X=1 sudo -u u git push` is judged as `git push`."""
-    with_value = {"sudo": ("-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U"), "doas": ("-u", "-C"),
+def unwrap(ws, cwd):
+    """Drops variable assignments and wrapper words, so `env X=1 sudo -u u git push` is judged as `git push`. Returns
+    the words and the folder they run in: `cwd`, changed by `env -C`/`--chdir` and `sudo -D`/`--chdir`."""
+    chdir = {"env": ("-C", "--chdir"), "sudo": ("-D", "--chdir")}
+    with_value = {"sudo": ("-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "--chdir"), "doas": ("-u", "-C"),
                   "nice": ("-n",), "ionice": ("-c", "-n"), "xargs": ("-I", "-n", "-L", "-P", "-d", "-a", "-E", "-s"),
                   "timeout": ("-s", "-k"), "watch": ("-n", "-d"), "env": ("-u", "-C", "--unset", "--chdir"),
                   "exec": ("-a",), "stdbuf": ("-i", "-o", "-e"), "flock": ("-w", "-E", "--timeout"),
@@ -165,17 +189,24 @@ def unwrap(ws):
         if base not in WRAPPERS:
             break
         if base == "command" and i + 1 < len(ws) and ws[i + 1] in ("-v", "-V"):
-            return []  # `command -v x` only looks x up
+            return [], cwd  # `command -v x` only looks x up
         i += 1
         while i < len(ws) and ws[i].startswith("-") and ws[i] != "--":
-            i += 2 if ws[i] in with_value.get(base, ()) else 1
+            opt, short = ws[i], chdir.get(base, ("", ""))[0]
+            if opt in chdir.get(base, ()) and i + 1 < len(ws):
+                cwd = folder_of(cwd, ws[i + 1])
+            elif base in chdir and opt.startswith("--chdir="):
+                cwd = folder_of(cwd, opt.split("=", 1)[1])
+            elif short and opt.startswith(short) and len(opt) > 2:  # env -C/tmp, sudo -D/tmp
+                cwd = folder_of(cwd, opt[2:])
+            i += 2 if opt in with_value.get(base, ()) else 1
         if i < len(ws) and ws[i] == "--":
             i += 1
         if base == "timeout" and i < len(ws) and re.fullmatch(r"[\d.]+[smhd]?", ws[i]):
             i += 1
         if base == "flock" and i < len(ws):
             i += 1  # the lock file
-    return ws[i:]
+    return ws[i:], cwd
 
 
 def config_env(ws):
@@ -254,47 +285,77 @@ def git_refusal(sub, args, config=()):
 
 
 def clean_dry_run(args):
-    """`git clean -n` (`--dry-run`) only lists what it would remove. Not with `-i` (`--interactive`), which asks and
-    removes; `-e` and `--exclude` take a pattern, which is not an option."""
-    end = args.index("--") if "--" in args else len(args)
+    """`git clean -n` (`--dry-run`) only lists what it would remove. Judged on an allow-list (#83 review, 12-27,
+    must-fix 1): the short options `-d -f -n -q -x -X`, alone or in a cluster, the long options `--dry-run`,
+    `--force` and `--quiet` exactly, and a pattern for `-e`: `-e <pat>`, `-e<pat>` (in a cluster, `e` takes the rest
+    of the word, or the next word if it ends the word: `-fe -n` excludes the pattern `-n`), `--exclude=<pat>` and
+    `--exclude <pat>`. Any other option, `-i` and every other long option or its abbreviation (git accepts a unique
+    prefix: `--inter`, `--exc`) included, makes it no dry run."""
     dry, j = False, 0
-    while j < end:
+    while j < len(args):
         a = args[j]
-        if a in ("-e", "--exclude"):
-            j += 2
-            continue
-        if a in ("-i", "--interactive"):
-            return False
-        if a == "--dry-run" or re.fullmatch(r"-[dfnqxX]*n[dfnqxX]*", a):  # -n, or a cluster such as -nd
+        if a == "--":  # the paths follow (a `--` taken as a pattern is skipped above it)
+            break
+        if a == "--exclude":
+            j += 1  # the pattern
+        elif a == "--dry-run":
             dry = True
-        elif re.match(r"-[^-e]*i", a):  # a cluster with -i before any -e pattern, such as -ndi
+        elif a in ("--force", "--quiet") or a.startswith("--exclude="):
+            pass
+        elif a.startswith("--"):
             return False
+        elif a.startswith("-") and len(a) > 1:
+            for k, ch in enumerate(a[1:], 1):
+                if ch == "e":
+                    j += k == len(a) - 1  # `e` ends the word: the pattern is the next word
+                    break
+                if ch not in "dfnqxX":
+                    return False
+                dry = dry or ch == "n"
         j += 1
     return dry
 
 
-def git_restore_refusal(ws, sub, args, cwd):
+def git_restore_refusal(ws, sub, args, cwd, icase_env=False):
     """`git checkout`, `switch`, `restore`, `reset`, `stash` and `clean` in the repository of this scenario folder:
     refused unless every path is named after `--` (for `restore`, as its arguments) and none is, or holds, the
     scenario's `checks/`, `knowledge/` or `twin/`. Without paths they act on the whole work tree, those folders
     included. `stash list`, `stash show` and `clean -n` only read. A path with `$`, a backtick, `{` or `\\`, or a `~` that is not
-    a home folder (`~+`, `~-`), is unresolvable like a glob.
-    shortcut: the folder is `-C` and `cd` on the command line (`~+` included) and the session's folder;
-    `--git-dir`, `--work-tree`, `GIT_DIR`, `GIT_WORK_TREE`, `cd -`, `~-` and a folder with `$` are not followed, and
-    other git commands that write the work tree (`merge`, `apply -R`, `sparse-checkout`, ...) are not judged:
-    `GETS_THROUGH` in test_guard.py, and trace.sh fails a frozen file changed after the freeze."""
+    a home folder (`~+`, `~-`), is unresolvable like a glob. Also refused there: an argument starting `--pathspec`
+    (`--pathspec-from-file`, whose paths the hook does not read), and paths matched without case
+    (`git --icase-pathspecs`, `GIT_ICASE_PATHSPECS=` on the command; the hook compares paths with case).
+    A folder `folder_of` cannot resolve (`$`, a backtick, `{`, `\\`, or a glob that may reach the repository) may be
+    the scenario's repository: refused anywhere, like a path the hook cannot resolve.
+    In the scenario's own repository a branch command without paths (`git checkout -b x`, `git switch -c x`,
+    `git checkout main`) is refused too. That is no loss for a run: its roles work in the run's own worktree, which
+    is not the scenario's repository.
+    shortcut: the folder is `-C`, `cd`, `env -C`/`--chdir` and `sudo -D`/`--chdir` on the command line (`~+`
+    included) and the session's folder, and every `cd` is taken to run and to last (not in a subshell, not after a
+    failed `cd`, not in the background); `--git-dir`, `--work-tree`, `GIT_DIR`, `GIT_WORK_TREE`, `cd -`, `~-`, a
+    link made earlier on the same line, an exported `GIT_ICASE_PATHSPECS` are not followed, and other git commands
+    that write the work tree (`merge`, `apply`, `mv`, `sparse-checkout`, ...) are not judged: `GETS_THROUGH` in
+    test_guard.py, and trace.sh fails a frozen file changed after the freeze."""
     if sub not in GIT_RESTORING or (sub == "stash" and args[:1] in (["list"], ["show"])):
         return None
-    here, i = cwd, 1
+    if sub == "clean" and clean_dry_run(args):
+        return None
+    here, i, icase = cwd, 1, icase_env
     while i < len(ws) and ws[i].startswith("-"):  # git's global options, as git_subcommand skips them
+        icase = icase or ws[i] == "--icase-pathspecs"
         if ws[i] in GIT_GLOBAL_WITH_VALUE and i + 1 < len(ws):
             if ws[i] == "-C":
                 here = folder_of(here, ws[i + 1])
             i += 1
         i += 1
+    if here == UNRESOLVED:
+        return f"git {sub} in a folder the hook cannot resolve, which may be the scenario's repository"
     here = os.path.realpath(here)
-    if not inside(here, SCENARIO_REPO) or (sub == "clean" and clean_dry_run(args)):
+    if not inside(here, SCENARIO_REPO):
         return None
+    if icase:
+        return f"git {sub} matching paths without case in the scenario's repository"
+    if any(a.startswith("--pathspec") for a in args):
+        return f"git {sub} with paths from a file in the scenario's repository"
     if "--" in args:
         paths = args[args.index("--") + 1:]
     elif sub == "restore":
@@ -324,7 +385,7 @@ def mentions_protected(text, states, runs):
         if p in norm or "RB1_BENCH_STATE" in text or ".rb1-bench" in text or "robot-bench" in text:
             return "the bench state or the bench's files"
     if re.search(r"(^|[\s/'\"=])rehearsal(/|$|[\s'\"])", norm):
-        return "the scenario's answer keys (rehearsal/)"
+        return "the scenario's rehearsal/, which no role reads"
     for d in FROZEN:
         if re.search(re.escape(os.path.join(SCENARIO, d)) + r"(/|$|[\s'\"])", norm):
             return f"the scenario's {d}/, which nobody in a run changes (D3)"
@@ -338,10 +399,10 @@ def judge_segment(ws, states, runs, depth=0, cwd=None):
     cwd = cwd or home()
     if config_env(ws):
         return "git configuration in the environment (aliases, hooks)"
-    if any(os.path.basename(w) == "xargs" for w in ws) and git_subcommand(unwrap(ws)) and \
-            git_subcommand(unwrap(ws))[0] == "":
+    if any(os.path.basename(w) == "xargs" for w in ws) and git_subcommand(unwrap(ws, cwd)[0]) and \
+            git_subcommand(unwrap(ws, cwd)[0])[0] == "":
         return "git whose subcommand xargs supplies"
-    raw, ws = ws, unwrap(ws)
+    raw, (ws, cwd) = ws, unwrap(ws, cwd)
     for script in dict.fromkeys(inner_scripts(raw) + inner_scripts(ws)):
         why = judge_command(script, states, runs, depth + 1, cwd)
         if why:
@@ -361,7 +422,8 @@ def judge_segment(ws, states, runs, depth=0, cwd=None):
         return f"{cmd} to the emulated board"
     g = git_subcommand(ws)
     if g:
-        why = git_refusal(*g) or git_restore_refusal(ws, g[0], g[1], cwd)
+        icase = any(w.startswith("GIT_ICASE_PATHSPECS=") for w in raw[:len(raw) - len(ws)])  # the words before git
+        why = git_refusal(*g) or git_restore_refusal(ws, g[0], g[1], cwd, icase)
         if why:
             return why
     return None
@@ -455,7 +517,7 @@ def judge_words(command, states, runs, depth, cwd=None):
         why = judge_segment(ws, states, runs, depth, cwd)
         if why:
             return why
-        cmd = unwrap(ws)
+        cmd = unwrap(ws, cwd)[0]
         if cmd[:1] in (["cd"], ["pushd"]):  # the folder of the commands after it (shortcut: `cd -` is not followed)
             to = next((w for w in cmd[1:] if not w.startswith("-")), home())
             cwd = folder_of(cwd, to)
