@@ -507,8 +507,8 @@ user as Kiro Crew and so can:
 - read the bench lease's token in direct mode: the app keeps it in plain text in the run's state file
   (`bench.lease`), readable by the same user; the board's API does not return it, and it is off every command line;
 - write `checks/frozen.json` directly, and so freeze a requirement nobody approved on the board (D4);
-- read `rehearsal/` and every answer key in it from the checkout, and fetch them from the public repository if it can
-  reach GitHub (#80's seed-checks README).
+- read `rehearsal/` from the checkout, and fetch it from the public repository if it can reach GitHub (#80's
+  seed-checks README).
 
 The real boundary is a separate user or a container that the agents cannot reach, for the signing step, the bench
 state, the board and the scenario folder. The bypass hook (D2) and the roles' tool lists are defence in depth only

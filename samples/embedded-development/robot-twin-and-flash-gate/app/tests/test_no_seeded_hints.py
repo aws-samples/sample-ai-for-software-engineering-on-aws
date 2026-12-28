@@ -6,7 +6,10 @@ Chinese and English; the #83 review found the first three kinds in the analyst's
 briefs. The trust boundary the board states (D8: an agent's shell can read the test key and sign) is no hint: it says
 what the gates do not stop, not what a candidate gets wrong."""
 
+import json
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 APP = Path(__file__).resolve().parents[1]
@@ -39,6 +42,25 @@ def test_nothing_the_agents_are_given_or_the_board_shows_names_a_seeded_difficul
                 if re.search(pattern, line, re.I):
                     found.append(f"{path.relative_to(SCENARIO)}:{n}: difficulty {what}: {line.strip()[:120]}")
     assert not found, "\n".join(found)
+
+
+# Qiang's review of 12-27, suggestion 5: the hook told an agent that rehearsal/ holds answer keys. No text the agents
+# are given, see or are refused with says what rehearsal/ holds.
+HOLDS = r"answer.?key|rehearsal.{0,30}(answer|答案)|(answer|答案).{0,30}rehearsal"
+HOOK = SCENARIO / "agents" / "hooks" / "guard.py"
+
+
+def test_nothing_the_agents_are_given_or_refused_with_says_what_rehearsal_holds():
+    found = [f"{path.relative_to(SCENARIO)}:{n}: {line.strip()[:120]}"
+             for path in (*GIVEN, HOOK) for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+             if re.search(HOLDS, line, re.I)]
+    assert not found, "\n".join(found)
+    for command in ("ls rehearsal/", f"cat {SCENARIO}/rehearsal/README.md"):
+        event = {"tool_name": "shell", "cwd": "/tmp", "tool_input": {"command": command}}
+        p = subprocess.run([sys.executable, HOOK], input=json.dumps(event), capture_output=True, text=True,
+                           timeout=30)
+        assert p.returncode == 2 and "bypass hook" in p.stderr, (command, p.stderr)  # still refused
+        assert not re.search(HOLDS, p.stderr, re.I), p.stderr
 
 
 def test_the_patterns_catch_the_briefs_the_review_found():

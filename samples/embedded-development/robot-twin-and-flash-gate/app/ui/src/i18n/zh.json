@@ -1324,7 +1324,7 @@
  "board.Robot.trust.bench": "改闪存文件、bootloader 镜像和 ~/.rb1-bench 里的台架状态：批准它自己的请求、设机器人状态、打开运动开关、绕过关卡直接跑 QEMU",
  "board.Robot.trust.results": "改运行的结果目录 ~/workplace/rb1-team/runs/<run>/results/ 和 app 的 settings.json",
  "board.Robot.trust.frozen": "直接写 checks/frozen.json，冻结一份没人在看板上批准过的需求",
- "board.Robot.trust.rehearsal": "从签出的代码里读 rehearsal/ 和里面的答案，能连 GitHub 时也能从公开仓库拿到",
+ "board.Robot.trust.rehearsal": "从签出的代码里读 rehearsal/，能连 GitHub 时也能从公开仓库拿到",
  "board.Robot.trust.boundary": "真正的边界是 agent 碰不到的单独用户或容器，用来放签名步骤、台架状态、看板和场景目录。旁路钩子和角色的工具清单只是纵深防御。",
  "board.flow.rb.analyst": "需求复核",
  "board.flow.rb.analyst.does": "对照事实条目复核需求，列出碰到的危害和对不上的地方，写 change-review.md",
