@@ -68,12 +68,25 @@ by speed from `drive-spread/all-draws/`, L, the proposals (a) to (c), A⁺ and Q
 `drive_dataset_manifest_sha256`:
 
 ```bash
-docker run --rm -u "$(id -u):$(id -g)" -v "$PWD":/sample:ro -v "$RUN":/run-out -w /sample rb1-twin-fidelity \
-  python3 twin/fidelity/drive_fidelity.py --run /run-out/candidates/baseline --results /run-out/results
-docker run --rm -u "$(id -u):$(id -g)" -e RB1_CANDIDATES=/run-out/candidates -v "$PWD":/sample:ro \
-  -v "$RUN":/run-out -w /sample/twin/fidelity/tests rb1-twin-fidelity python -m unittest -v test_drive_fidelity
+docker run --rm -u "$(id -u):$(id -g)" \
+  -v "$PWD/checks":/sample/checks:ro -v "$PWD/knowledge":/sample/knowledge:ro \
+  -v "$PWD/twin/model":/sample/twin/model:ro -v "$PWD/twin/harness":/sample/twin/harness:ro \
+  -v "$PWD/twin/identify":/sample/twin/identify:ro -v "$PWD/twin/fidelity":/sample/twin/fidelity:ro \
+  -v "$PWD/twin/data/recorded-drives":/sample/twin/data/recorded-drives:ro \
+  -v "$PWD/reference-project/tools":/sample/reference-project/tools:ro \
+  -v "$RUN/candidates/baseline":/run-out/build:ro -v "$RUN/results":/run-out/results -w /sample rb1-twin-fidelity \
+  python3 twin/fidelity/drive_fidelity.py --run /run-out/build --results /run-out/results
+docker run --rm -u "$(id -u):$(id -g)" -e RB1_CANDIDATES=/run-out/candidates \
+  -v "$PWD/checks":/sample/checks:ro -v "$PWD/knowledge":/sample/knowledge:ro \
+  -v "$PWD/twin/model":/sample/twin/model:ro -v "$PWD/twin/harness":/sample/twin/harness:ro \
+  -v "$PWD/twin/identify":/sample/twin/identify:ro -v "$PWD/twin/fidelity":/sample/twin/fidelity:ro \
+  -v "$PWD/reference-project/tools":/sample/reference-project/tools:ro \
+  -v "$RUN/candidates/baseline":/run-out/candidates/baseline:ro -w /sample/twin/fidelity/tests rb1-twin-fidelity \
+  python -m unittest -v test_drive_fidelity
 ```
 
+As for the pushes, the container gets only what the comparison reads: of `twin/data/`, only the frozen recorded drives
+in `twin/data/recorded-drives/`, and the tests none. Not `rehearsal/`, not the recorded pushes, not the other builds.
 `results/drive-fidelity.json` has the layout of `fidelity.json`. The tests use made-up recordings and twin results
 only, never the recorded drives.
 

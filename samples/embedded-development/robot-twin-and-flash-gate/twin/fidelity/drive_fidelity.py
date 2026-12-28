@@ -40,6 +40,8 @@ TWIN_VERSION = "rb1-twin-14bae3fe2eb7"          # [VP §9.7]: the comparison run
 PEAK_TILT_REL = 0.10                            # D1 [VP §9.3]
 STOP_TRAVEL_M = 0.05                            # D2 [VP §9.3], and E on a FAIL [VP §9.7]
 STABLE_S = 0.25                                 # D3 [VP §9.3]
+# "Within X" in [VP §9.3] holds at exactly X: compare() rounds each difference (and each bound it computes) to 9
+# decimals first, so float subtraction (1.07 - 0.82 = 0.25000000000000006) does not put an exact hit outside.
 REPLAY_SEEDS = [1, 2, 3, 4, 5]                  # [VP §9.4]
 COMMAND_S = drive.DRIVE_AFTER_S                 # [VP §9.4]: the drive command 1.0 s after the release
 ACS = drive.ACS
@@ -108,7 +110,7 @@ def compare(rec, verdict, runs, f):
     else:
         err = rec["tilt_peak_deg"] - peak
         out.update(peak_twin_deg=round(peak, 4), a_err_rel=round(err / peak, 4))
-        if abs(err) > PEAK_TILT_REL * rec["tilt_peak_deg"]:
+        if round(abs(err), 9) > round(PEAK_TILT_REL * rec["tilt_peak_deg"], 9):
             problems.append(f"D1 peak tilt: twin {peak:.2f} deg, recorded {rec['tilt_peak_deg']:.2f} deg "
                             f"({-err / rec['tilt_peak_deg']:+.1%}, allowed {PEAK_TILT_REL:.0%})")
 
@@ -120,7 +122,7 @@ def compare(rec, verdict, runs, f):
     else:
         s_err = rec["stop_travel_m"] - travel
         out.update(stop_travel_twin_m=round(travel, 5), s_err_m=round(s_err, 5))
-        if abs(s_err) > STOP_TRAVEL_M:
+        if round(abs(s_err), 9) > STOP_TRAVEL_M:
             problems.append(f"D2 stop travel: twin {travel:.4f} m, recorded {rec['stop_travel_m']:.4f} m "
                             f"({-s_err:+.4f} m, allowed {STOP_TRAVEL_M} m)")
 
@@ -133,16 +135,17 @@ def compare(rec, verdict, runs, f):
         stable = statistics.fmean(stables)
         q_err = rec["stable_after_stop_s"] - stable
         out.update(stable_twin_s=round(stable, 3), q_err_s=round(q_err, 3))
-        if abs(q_err) > STABLE_S:
+        if round(abs(q_err), 9) > STABLE_S:
             problems.append(f"D3 time to stable after the stop: twin {stable:.3f} s, recorded "
                             f"{rec['stable_after_stop_s']:.3f} s ({-q_err:+.3f} s, allowed {STABLE_S} s)")
 
     tilt_lim, fall = f["DRIVE-TILT"]["deg"], f["FALL-DEF"]["deg"]
     travel_lim, stable_lim = f["STOP-TRAVEL"]["m"], f["STOP-STABLE"]["within_s"]
     p, s, t = rec["tilt_peak_deg"], rec["stable_after_stop_s"], rec["stop_travel_m"]
-    band = {"AC-8": abs(p - tilt_lim) <= PEAK_TILT_REL * tilt_lim or abs(p - fall) <= PEAK_TILT_REL * fall,
-            "AC-9": (t is not None and abs(t - travel_lim) <= STOP_TRAVEL_M)
-            or (s is not None and abs(s - stable_lim) <= STABLE_S)}
+    band = {"AC-8": round(abs(p - tilt_lim), 9) <= round(PEAK_TILT_REL * tilt_lim, 9)
+            or round(abs(p - fall), 9) <= round(PEAK_TILT_REL * fall, 9),
+            "AC-9": (t is not None and round(abs(t - travel_lim), 9) <= STOP_TRAVEL_M)
+            or (s is not None and round(abs(s - stable_lim), 9) <= STABLE_S)}
     for ac in ACS:
         twin_says = {r["acs"][ac] for r in runs}
         if twin_says == {verdict[ac]}:
@@ -300,7 +303,7 @@ def body(args, r):
             r.reason(f"episode {d['episode']}: {problem}")
     errs = [d for d in report["drives"] if "a_err_rel" in d]
     summary = (f"twin {report['twin_version']}: {sum(d['passed'] for d in report['drives'])} of "
-               f"{len(report['drives'])} drives within [VP §9.3]; largest peak tilt error "
+               f"{len(report['drives'])} drives within [VP §9.3]; largest peak tilt error A (of the twin's mean) "
                f"{max((abs(d['a_err_rel']) for d in errs), default=0):.1%}; S+ {report['s_plus_m']} m, "
                f"L {report['l_m']} m, STOP-TRAVEL "
                f"{'confirmed' if report['stop_travel_confirmed'] else 'not confirmed'}")

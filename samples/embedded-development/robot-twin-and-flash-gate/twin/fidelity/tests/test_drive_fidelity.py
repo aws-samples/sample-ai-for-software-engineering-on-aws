@@ -127,6 +127,20 @@ class Compare(unittest.TestCase):
         outside = dict(REC, stop_travel_m=0.64)
         self.assertFalse(dfd.compare(outside, MET, [run(travel=0.64, acs={"AC-9": False})], FACTS)["passed"])
 
+    # [VP §9.3] "within X" holds at exactly X, whatever the float subtraction gives (1.07 - 0.82 > 0.25 in floats).
+    def test_d3_within_at_exactly_the_bound(self):
+        cmp = dfd.compare(dict(REC, stable_after_stop_s=1.07), MET, [run(stable=0.82)], FACTS)
+        self.assertTrue(cmp["passed"], cmp)                                 # 0.250 s, allowed 0.25 s
+
+    def test_d2_within_at_exactly_the_bound(self):
+        cmp = dfd.compare(dict(REC, stop_travel_m=0.40), MET, [run(travel=0.35)], FACTS)
+        self.assertTrue(cmp["passed"], cmp)                                 # 0.05 m, allowed 0.05 m
+
+    def test_the_guard_band_includes_its_ends(self):
+        cmp = dfd.compare(dict(REC, stop_travel_m=0.75), MET, [run(travel=0.75, acs={"AC-9": False})], FACTS)
+        self.assertTrue(cmp["passed"], cmp)                                 # 0.75 m: in the band, 0.65 to 0.75 m
+        self.assertEqual((len(cmp["guard_band"]), cmp["verdicts_checked"]), (1, 1))
+
     def test_a_replay_that_does_not_start_or_falls(self):
         self.assertFalse(dfd.compare(REC, MET, [dict(run(), started=False)], FACTS)["passed"])
         fell = {"started": True, "fell": True, "seed": 1, "acs": {"AC-8": False, "AC-9": False}}
