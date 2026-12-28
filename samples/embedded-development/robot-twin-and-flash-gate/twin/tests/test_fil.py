@@ -16,7 +16,7 @@ import fil
 
 class Refusals(unittest.TestCase):
     def setUp(self):
-        self.lib, self.record = support.candidate("baseline")
+        self.lib, self.record = support.build()
         self.tmp = tempfile.mkdtemp()
 
     def tearDown(self):
@@ -70,10 +70,12 @@ class Refusals(unittest.TestCase):
                 fil.Firmware(self.lib, self.record)
 
     def test_a_second_library_in_the_same_process_is_refused(self):
-        fil.Firmware(self.lib, self.record)  # this process's one library (the tests load the baseline only)
-        other_lib, other_record = support.candidate("travel-term")
+        fil.Firmware(self.lib, self.record)  # this process's one library (the tests load the release build only)
+        # The same build at another path: ctypes would load it as a second library, a second firmware instance.
+        other = os.path.join(self.tmp, os.path.basename(self.lib))
+        shutil.copy(self.lib, other)
         with self.assertRaisesRegex(fil.FilRefused, "already loaded"):
-            fil.Firmware(other_lib, other_record)
+            fil.Firmware(other, self.record)
         fil.Firmware(self.lib, self.record)  # the same one again is fine
 
 

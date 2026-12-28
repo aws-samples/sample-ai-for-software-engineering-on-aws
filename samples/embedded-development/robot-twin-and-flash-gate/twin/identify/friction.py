@@ -18,8 +18,8 @@ Two estimates per wheel and direction, then one value for the twin:
 2. Coast-down (coast-fwd, coast-rev). From the cycle after the driver goes off to the last but one cycle at which the
    count still changes, a least-squares parabola through the wheel's angle against time; its curvature is the
    deceleration a, and the friction torque is J a, with J the twin's wheel inertia about its hinge (model/rb1.xml,
-   a uniform disc, the same assumption as the firmware's). The residual of the fit is printed: a coast-down that is
-   not a parabola has a speed-dependent part the twin leaves out.
+   a uniform disc, the same design choice as the firmware's FF_TORQUE_GAIN). The residual of the fit is printed: a
+   coast-down that is not a parabola has a speed-dependent part the twin leaves out.
 3. Steady speed, report only: the last 0.5 s at 80 % duty in coast-fwd and coast-rev, where the motor's torque
    equals the friction: MOTOR-STALL (bridge_duty V / V_nominal - v / MOTOR-NOLOAD).
 

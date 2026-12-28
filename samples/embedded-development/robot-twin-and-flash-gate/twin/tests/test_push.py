@@ -4,6 +4,7 @@
 import csv
 import io
 import unittest
+from unittest import mock
 
 import support
 
@@ -17,11 +18,10 @@ class Twins:
 
     @classmethod
     def get(cls, name):
-        # This process loads the baseline only (one firmware instance per process); other candidates run in
-        # processes of their own (support.runs_elsewhere).
+        # The twin's own tests run the release build only (support.build), one firmware instance in this process.
         assert name == "baseline"
         if cls._twin is None:
-            cls._twin = push.Twin(*support.candidate(name))
+            cls._twin = push.Twin(*support.build())
         return cls._twin
 
 
@@ -36,7 +36,7 @@ class Determinism(unittest.TestCase):
 
     def test_the_same_seed_gives_the_same_result_in_another_process(self):
         here = Twins.get("baseline").run(0.45, "back", 5, trace=False)[0]
-        (there,) = support.runs_elsewhere("baseline", [(0.45, "back", 5)], processes=1)
+        (there,) = support.runs_elsewhere([(0.45, "back", 5)], processes=1)
         self.assertEqual(here, there)
 
     def test_another_seed_gives_another_trace(self):
@@ -45,6 +45,81 @@ class Determinism(unittest.TestCase):
         r2, rows2 = twin.run(0.45, "front", 9)
         self.assertNotEqual(push.trace_csv(rows1), push.trace_csv(rows2))
         self.assertNotEqual(r1["battery_v"], r2["battery_v"])
+
+
+class Reads(dict):
+    """The fact entries, recording which ids are read."""
+
+    def __init__(self, facts):
+        super().__init__(facts)
+        self.read = set()
+
+    def __getitem__(self, key):
+        self.read.add(key)
+        return super().__getitem__(key)
+
+    def get(self, key, default=None):
+        self.read.add(key)
+        return super().get(key, default)
+
+    def __contains__(self, key):
+        self.read.add(key)
+        return super().__contains__(key)
+
+    # A read of all entries (iteration, dict(facts), items, keys, values) counts as reading every id.
+    def __iter__(self):
+        self.read.update(super().keys())
+        return super().__iter__()
+
+    def keys(self):
+        self.read.update(super().keys())
+        return super().keys()
+
+    def items(self):
+        self.read.update(super().keys())
+        return super().items()
+
+    def values(self):
+        self.read.update(super().keys())
+        return super().values()
+
+
+class Version(unittest.TestCase):
+    def test_every_fact_a_push_test_reads_is_in_the_version(self):
+        facts = Reads(push.plant_mod.load_facts())
+        twin = push.Twin(*support.build(), facts=facts)
+        twin.run(SMALL, "front", 1, trace=False)
+        twin.run(SMALL, "front", 1, trace=False, motors=False)  # also the path of a fall
+        self.assertGreater(len(facts.read), 10)
+        self.assertEqual(facts.read - set(push.twin_facts()), set())
+
+    def test_a_read_of_all_the_facts_is_recorded(self):
+        facts = push.plant_mod.load_facts()
+        reads = {
+            "iteration": lambda f: list(f), "dict": dict, "items": lambda f: list(f.items()),
+            "keys": lambda f: list(f.keys()), "values": lambda f: list(f.values()),
+        }
+        for name, read in reads.items():
+            with self.subTest(read=name):
+                r = Reads(facts)
+                read(r)
+                self.assertEqual(r.read, set(facts))
+        r = Reads(facts)
+        self.assertTrue("PWM" in r)
+        self.assertEqual(r.read, {"PWM"})
+
+    def test_the_facts_a_twin_runs_on_are_its_version(self):
+        facts = push.plant_mod.load_facts()
+        self.assertEqual(push.Twin(*support.build(), facts=dict(facts)).version, push.twin_version())
+        changed = dict(facts, **{"MOTOR-STALL": dict(facts["MOTOR-STALL"], n_m=0.50)})
+        self.assertNotEqual(push.Twin(*support.build(), facts=changed).version, push.twin_version())
+
+    def test_every_fact_the_friction_identification_reads_is_in_the_version(self):
+        import friction
+        facts = Reads(push.plant_mod.load_facts())
+        with mock.patch.object(friction.plant, "load_facts", return_value=facts):
+            friction.identify()
+        self.assertEqual(facts.read - set(push.twin_facts()), set())
 
 
 class Impulse(unittest.TestCase):
@@ -81,6 +156,16 @@ class Judge(unittest.TestCase):
         self.assertEqual(modes[-1], 1)  # then idle, motors off, on the stand
         self.assertEqual({int(x[10]) for x in rows if x[1] == "free"}, {2})
 
+    def test_the_stand_pose_is_the_middle_of_stand_tilt(self):
+        facts = push.plant_mod.load_facts()
+        for deg_min, deg_max in ((facts["STAND-TILT"]["deg_min"], facts["STAND-TILT"]["deg_max"]), (31, 36)):
+            with self.subTest(stand_tilt=(deg_min, deg_max)):
+                stand = dict(facts["STAND-TILT"], deg_min=deg_min, deg_max=deg_max)
+                twin = push.Twin(*support.build(), facts=dict(facts, **{"STAND-TILT": stand}))
+                _, rows = twin.run(SMALL, "front", 1)
+                tilts = {float(x[2]) for x in rows if x[1] == "stand"}
+                self.assertEqual(tilts, {-(deg_min + deg_max) / 2})
+
 
 class SmallPushes(unittest.TestCase):
     def test_baseline_meets_every_criterion_at_a_small_push(self):
@@ -104,21 +189,6 @@ class SmallPushes(unittest.TestCase):
                 self.assertEqual({k: r["acs"][k] for k in ("AC-1", "AC-3", "AC-4", "AC-5")},
                                  {"AC-1": True, "AC-3": True, "AC-4": True, "AC-5": True})
         self.assertGreater(max(r["travel_m"] for r in runs), twin.tests["travel_m"])
-
-    def test_travel_term_hunts_at_small_pushes(self):
-        # Since the twin has the driver's deadband and the wheel hinges' friction, travel-term never settles: its
-        # position term and those two dead zones keep it in a limit cycle (about 9 degrees of tilt peak to peak,
-        # wheels up to 0.16 m/s) that starts before the push. So it meets AC-1 to AC-4 at a small push and misses
-        # AC-5. Before them it met every criterion here (twin/README.md, "Limit cycle").
-        seeds = Twins.get("baseline").tests["seeds"]
-        runs = support.runs_elsewhere("travel-term", [(SMALL, d, s) for d in push.DIRECTIONS for s in seeds])
-        self.assertEqual(len(runs), 40)
-        for r in runs:
-            self.assertEqual(r["candidate"], "travel-term")
-            with self.subTest(seed=r["seed"], direction=r["direction"]):
-                self.assertEqual(r["acs"], {"AC-1": True, "AC-2": True, "AC-3": True, "AC-4": True, "AC-5": False},
-                                 push.verdict_line(r))
-                self.assertIsNone(r["stable_s"])
 
 
 if __name__ == "__main__":

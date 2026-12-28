@@ -636,7 +636,7 @@ class Mounts(Env):
             s.call("run_check", check=c)
         trace = ("twin/README.md", "twin/model", "twin/harness", "twin/tests", "twin/identify", "twin/params.yaml")
         want = {**{c: () for c in ("build", "static", "unit", "size", "sbom")}, "trace": trace,
-                "twin": ("twin/model", "twin/harness", "reference-project/tools"),
+                "twin": ("twin/model", "twin/harness", "twin/identify", "reference-project/tools"),
                 "fidelity": ("twin", "reference-project")}
         self.assertEqual({c: v["ro"] for c, v in seen.items()},
                          {c: [str(self.sample / r) for r in ("checks", "knowledge", *m)] for c, m in want.items()})
@@ -774,7 +774,7 @@ class Mounts(Env):
         # Which paths each check can read, then what it sees of twin/.
         want = {"unit": ("00010000000", None),
                 "trace": ("00010011001", ["README.md", "harness", "identify", "model", "params.yaml", "tests"]),
-                "twin": ("00010001101", ["harness", "model"]),
+                "twin": ("00010001101", ["harness", "identify", "model"]),
                 "fidelity": ("00011111111", ["README.md", "data", "harness", "identify", "model", "params.yaml",
                                             "tests"])}
         for check, (readable, listing) in want.items():

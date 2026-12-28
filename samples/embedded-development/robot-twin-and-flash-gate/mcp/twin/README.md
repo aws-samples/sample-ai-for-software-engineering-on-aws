@@ -40,7 +40,7 @@ their host paths:
 
 | Call | Read-only | Read-write |
 | --- | --- | --- |
-| `run_push_tests` | `twin/model`, `twin/harness`, `knowledge`, `reference-project/tools`; the run's library and record | the run's output folder |
+| `run_push_tests` | `twin/model`, `twin/harness`, `twin/identify`, `knowledge`, `reference-project/tools`; the run's library and record | the run's output folder |
 
 So the push tests cannot read `twin/data/` (the recorded pushes) or `rehearsal/`. The server's state (results, logs,
 audit) is never mounted. Results are copied out after the container has ended: `results.jsonl`, `verdicts.txt`,
