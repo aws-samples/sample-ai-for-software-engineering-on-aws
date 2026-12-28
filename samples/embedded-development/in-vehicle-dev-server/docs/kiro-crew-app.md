@@ -457,8 +457,8 @@ data directory (the service hands it to the checks; a run's work tree is under `
 in it): one that no longer holds (a link swapped since 设置 saved it) starts no container and is BLOCKED for a person
 with the reason. Between that check and Docker resolving the mount source itself there is a short window, which is
 accepted: swapping a folder on that path needs write access above the baseline, and anyone with that access, an
-agent's shell included (it runs as the same user, D2), can already read those files directly; a check container has
-only `runs/<run>` mounted read-write. A run in progress keeps who approves its bench requests: `POST /bench/decide`
+agent's shell included (it runs as the same user, D2), can already read those files directly; a check container can
+write only its round's results folder, the rest of `runs/<run>` is mounted read-only. A run in progress keeps who approves its bench requests: `POST /bench/decide`
 reads that run's own team, and a restart does not rewrite it from 设置.
 
 The agents do not get the servers: as before, only the app runs checks and bench actions. What a person approves,

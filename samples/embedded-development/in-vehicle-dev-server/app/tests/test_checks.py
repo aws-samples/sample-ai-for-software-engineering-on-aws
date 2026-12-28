@@ -148,7 +148,7 @@ def test_a_check_gets_its_arguments_its_results_dir_and_a_snapshot_at_the_head(t
     line = bench.log.read_text().splitlines()[-1]
     root = tmp_path / "runs" / "r1"
     ch = bench.dir / "checks"
-    assert f"-v {ch}:{ch}:ro -v {root}:{root} " in line and "-e GIT_CONFIG_VALUE_0=*" in line
+    assert f"-v {ch}:{ch}:ro -v {root}:{root}:ro -v {results}:{results} " in line and "-e GIT_CONFIG_VALUE_0=*" in line
     assert "--name vstatd-check-" in line
     after = run_round(bench, team, wt, head, n=5, phase="after_bench", triage=triage)
     assert after["checks"][0]["verdict"] == "USAGE" and after["checks"][0]["reasons"] == ["没有 --run（logdiff 要它）"]
@@ -470,11 +470,15 @@ def mounts_of(line: str) -> dict[str, bool]:
 
 
 def assert_reads_checks_and_knowledge(line: str, sample: Path, root: Path, knowledge: bool = True, also=()) -> None:
-    """*line* mounts the scenario's checks/, its knowledge/ (when *knowledge*) and *also* read-only and the run's
-    folder *root* writable, and nothing else: not the scenario folder, nor rehearsal/ or a folder above it."""
+    """*line* mounts the scenario's checks/, its knowledge/ (when *knowledge*), *also* and the run's folder *root*
+    read-only and the folder it is given as ``--results`` writable, and nothing else: not the scenario folder, nor
+    rehearsal/ or a folder above it."""
     got = mounts_of(line)
+    words = line.split()
+    results = words[words.index("--results") + 1]
+    assert Path(results).parent.parent == root
     assert got == {str(sample / "checks"): False, **({str(sample / "knowledge"): False} if knowledge else {}),
-                   str(root): True, **{str(p): False for p in also}}, line
+                   str(root): False, results: True, **{str(p): False for p in also}}, line
     rehearsal = sample / "rehearsal"
     assert not [h for h in map(Path, got) if h == rehearsal or rehearsal in h.parents or h in rehearsal.parents], line
 
@@ -898,6 +902,45 @@ def test_a_link_in_place_of_the_snapshot_worktree_leaves_its_target_alone(tmp_pa
     made = asyncio.run(checks.snapshot(wt, head))
     assert not made.is_symlink() and sh(made, "rev-parse", "HEAD").strip() == head
     assert (other / "uncommitted.txt").read_text(encoding="utf-8") == "work\n"
+def test_the_app_follows_no_link_a_check_left_in_the_results(tmp_path, monkeypatch):
+    """A check writes the round's results folder; what the app opens there afterwards must be its own file."""
+    bench = Bench(tmp_path, monkeypatch)
+    team = team_of(bench, bench.check("static", owner="dev"), bench.check("unit", owner="dev"))
+    wt, head = repo(tmp_path)
+    results = tmp_path / "runs" / "r1" / "results" / "1"
+    results.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.write_text("untouched\n", encoding="utf-8")
+    for name in ("unit.run.log", "unit.cmd", "static.run.log"):
+        (results / name).symlink_to(outside)
+    run_round(bench, team, wt, head)
+    assert outside.read_text(encoding="utf-8") == "untouched\n"
+    assert not [p for p in results.iterdir() if p.is_symlink()]
+
+
+def test_what_is_not_a_plain_file_in_the_results_neither_stops_nor_feeds_the_app(tmp_path, monkeypatch):
+    """A FIFO would hang the app (it reads and writes on its event loop), a folder would end the round in an error."""
+    bench = Bench(tmp_path, monkeypatch)
+    team = team_of(bench, bench.check("static", owner="dev"), bench.check("unit", owner="dev"))
+    wt, head = repo(tmp_path)
+    results = tmp_path / "runs" / "r1" / "results" / "1"
+    results.mkdir(parents=True)
+    os.mkfifo(results / "static.cmd")
+    os.mkfifo(results / "static.json")
+    os.mkfifo(results / "static.run.log")
+    (results / "unit.cmd").mkdir()
+    wall = run_round(bench, team, wt, head)
+    assert [r["verdict"] for r in wall["checks"]] == ["PASS", "PASS"]
+    os.mkfifo(results / "pipe")
+    (results / "link").symlink_to(results / "static.cmd")
+    files = mod("resultfiles")
+    (results / "folder.json").mkdir()
+    fds = len(os.listdir("/dev/fd"))
+    assert [files.read_text(results / n) for n in ("pipe", "link", "absent", "folder.json")] == [None] * 4
+    assert len(os.listdir("/dev/fd")) == fds
+    # the board and the scorecard read the checks' results too
+    assert [mod(m)._json(results / "folder.json") for m in ("board", "scorecard")] == [None, None]
+    assert not files.is_plain(results / "link", results) and files.is_plain(results / "unit.cmd", results)
 
 
 def test_stopping_the_run_cancels_its_checks(tmp_path, monkeypatch):
