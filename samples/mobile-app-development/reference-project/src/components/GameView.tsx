@@ -3,6 +3,8 @@ import { Platform, Pressable, StyleSheet, Text, useWindowDimensions, View, type 
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Arena, SIDE_COLOR, type Effect, type EffectKind, type FloatText, type FlyingProjectile, type Reaction } from './Arena';
 import { ItemIcon } from './art';
+import { paint } from './palette';
+import { FONT } from './ui';
 import { haptics } from '../lib/haptics';
 import { ITEM_INFO, SPECIAL_ITEMS, type Inventory, type ItemId } from '../shared/items';
 import {
@@ -161,13 +163,13 @@ function resolveFlight(e: Engine, f: Flight, mySide: Side | null, now: number) {
       e.floats.push({ id: e.nextId++, x: PLAYER_POS[s].x, y: head, text: `-${th.damage[s]}`, color: SIDE_COLOR[s], size: 44, t0: now });
     }
     const b = th.blocked?.[s] ?? 0;
-    if (b > 0) e.floats.push({ id: e.nextId++, x: PLAYER_POS[s].x, y: head + 36, text: `锅盖挡下 ${b}`, color: '#495057', size: 22, t0: now + 0.15 });
+    if (b > 0) e.floats.push({ id: e.nextId++, x: PLAYER_POS[s].x, y: head + 36, text: `锅盖挡下 ${b}`, color: paint.ink, size: 22, t0: now + 0.15 });
   }
   if (th.damage[target] > 0 && th.damage[th.side] === 0) e.reactions[th.side] = { kind: 'happy', t0: now };
   const prefix = th.item === 'tomato' || th.outcome === 'timeout' ? '' : `${ITEM_INFO[th.item].name}：`;
   e.caption = prefix + OUTCOME_TEXT[th.outcome];
   if (th.outcome === 'direct') {
-    e.floats.push({ id: e.nextId++, x: WORLD.width / 2, y: 190, text: th.item === 'melon' ? '轰！' : '正中！', color: '#f08c00', size: 64, t0: now });
+    e.floats.push({ id: e.nextId++, x: WORLD.width / 2, y: 190, text: th.item === 'melon' ? '轰！' : '正中！', color: paint.cinnabar, size: 64, t0: now });
   }
 }
 
@@ -401,6 +403,7 @@ export function GameView(p: GameViewProps) {
             timerSeconds={timerSeconds}
             lagHp={scene.lagHp}
             hud={p.hud === false ? 'none' : 'full'}
+            fixedRatio={p.layout === 'landscape'}
           />
         )}
       </View>
@@ -431,7 +434,7 @@ export function GameView(p: GameViewProps) {
           </View>
           {showBar && (
             <Text style={styles.landDesc}>
-              <Text style={{ fontWeight: '800', color: '#ffd43b' }}>{ITEM_INFO[selected].name}</Text>
+              <Text style={{ fontWeight: '800', color: paint.goldLight }}>{ITEM_INFO[selected].name}</Text>
               {'：'}
               {ITEM_INFO[selected].description}
             </Text>
@@ -492,13 +495,13 @@ function ItemRail({
             style={({ pressed }) => [
               styles.railChip,
               { width: size, height: size },
-              on && { borderColor: SIDE_COLOR[side], backgroundColor: '#fff7e6' },
+              on && { borderColor: SIDE_COLOR[side], backgroundColor: paint.goldLight },
               empty && styles.chipEmpty,
               pressed && !empty && { transform: [{ scale: 0.92 }] },
             ]}
           >
             <ItemIcon item={it} size={size * 0.62} dim={empty} />
-            <View style={[styles.badge, styles.badgeSmall, { backgroundColor: empty ? '#ced4da' : on ? SIDE_COLOR[side] : '#495057' }]}>
+            <View style={[styles.badge, styles.badgeSmall, { backgroundColor: empty ? '#b9b49f' : on ? SIDE_COLOR[side] : paint.ink }]}>
               <Text style={[styles.badgeText, { fontSize: 10 }]}>{count === Infinity ? '∞' : count}</Text>
             </View>
           </Pressable>
@@ -542,18 +545,18 @@ function ItemBar({
               }}
               style={({ pressed }) => [
                 styles.chip,
-                on && { borderColor: SIDE_COLOR[side], backgroundColor: '#fff7e6' },
+                on && { borderColor: SIDE_COLOR[side], backgroundColor: paint.goldLight },
                 empty && styles.chipEmpty,
                 pressed && !empty && { transform: [{ scale: 0.94 }] },
               ]}
             >
               <ItemIcon item={it} size={narrow ? 32 : 38} dim={empty} />
               {!narrow && (
-                <Text style={[styles.chipName, empty && { color: '#adb5bd' }]} numberOfLines={1}>
+                <Text style={[styles.chipName, empty && { color: '#8d8a78' }]} numberOfLines={1}>
                   {ITEM_INFO[it].name}
                 </Text>
               )}
-              <View style={[styles.badge, narrow && styles.badgeSmall, { backgroundColor: empty ? '#ced4da' : on ? SIDE_COLOR[side] : '#495057' }]}>
+              <View style={[styles.badge, narrow && styles.badgeSmall, { backgroundColor: empty ? '#b9b49f' : on ? SIDE_COLOR[side] : paint.ink }]}>
                 <Text style={styles.badgeText}>{count === Infinity ? '∞' : count}</Text>
               </View>
             </Pressable>
@@ -561,7 +564,7 @@ function ItemBar({
         })}
       </View>
       <Text style={styles.desc} numberOfLines={2}>
-        <Text style={{ fontWeight: '800', color: '#ffd43b' }}>{ITEM_INFO[selected].name}</Text>
+        <Text style={{ fontWeight: '800', color: paint.goldLight }}>{ITEM_INFO[selected].name}</Text>
         {'  '}
         {ITEM_INFO[selected].description}
         {!enabled ? '  （轮到你时拖动画面出手）' : ''}
@@ -573,7 +576,7 @@ function ItemBar({
 const styles = StyleSheet.create({
   wrap: { width: '100%', alignItems: 'center' },
   arena: {
-    borderRadius: 18,
+    borderRadius: 6,
     overflow: 'hidden',
     ...Platform.select({
       web: { boxShadow: '0 10px 30px rgba(10, 40, 80, 0.25)' } as object,
@@ -581,10 +584,10 @@ const styles = StyleSheet.create({
     }),
   },
   hud: { minHeight: 52, justifyContent: 'center', alignItems: 'center', paddingVertical: 8 },
-  hudPill: { paddingHorizontal: 18, paddingVertical: 7, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.12)' },
-  hudPillAim: { backgroundColor: '#ffffff' },
-  hudText: { fontSize: 16, fontWeight: '700', color: '#ffffff', textAlign: 'center' },
-  hudAim: { color: '#c92a2a', fontVariant: ['tabular-nums'] },
+  hudPill: { paddingHorizontal: 18, paddingVertical: 7, borderRadius: 6, borderWidth: 1, borderColor: 'rgba(243, 216, 143, 0.45)', backgroundColor: 'rgba(13, 36, 48, 0.6)' },
+  hudPillAim: { backgroundColor: paint.paper },
+  hudText: { fontSize: 16, fontWeight: '700', color: paint.silkLight, textAlign: 'center' },
+  hudAim: { color: paint.cinnabarDeep, fontVariant: ['tabular-nums'] },
   bar: { gap: 8 },
   land: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 },
   leftRail: { alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center', gap: 10 },
@@ -593,46 +596,46 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: 'rgba(255,255,255,0.16)',
+    backgroundColor: 'rgba(13, 36, 48, 0.6)',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.25)',
+    borderColor: 'rgba(243, 216, 143, 0.6)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  backText: { color: '#ffffff', fontSize: 30, fontWeight: '700', marginTop: -4 },
+  backText: { color: paint.goldLight, fontSize: 30, fontWeight: '700', marginTop: -4 },
   railChip: {
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 14,
-    borderWidth: 2.5,
-    borderColor: 'transparent',
-    backgroundColor: '#ffffff',
+    borderRadius: 8,
+    borderWidth: 2,
+    borderColor: paint.gold,
+    backgroundColor: paint.paper,
   },
-  landTitle: { fontSize: 17, fontWeight: '900', color: '#ffffff' },
-  landSub: { fontSize: 12, color: '#bcd6ee', lineHeight: 17, marginTop: -4 },
-  landHint: { padding: 10, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.12)' },
-  landHintText: { fontSize: 15, fontWeight: '800', color: '#ffffff', lineHeight: 21 },
-  landDesc: { fontSize: 13, color: '#d4e6f7', lineHeight: 19 },
+  landTitle: { fontFamily: FONT, fontSize: 18, fontWeight: '900', color: paint.goldLight, letterSpacing: 1 },
+  landSub: { fontSize: 12, color: '#c9d5c0', lineHeight: 17, marginTop: -4 },
+  landHint: { padding: 10, borderRadius: 6, borderWidth: 1, borderColor: 'rgba(243, 216, 143, 0.45)', backgroundColor: 'rgba(13, 36, 48, 0.6)' },
+  landHintText: { fontSize: 15, fontWeight: '800', color: paint.silkLight, lineHeight: 21 },
+  landDesc: { fontSize: 13, color: '#d8dfca', lineHeight: 19 },
   chips: { flexDirection: 'row', gap: 8, justifyContent: 'space-between' },
   chip: {
     flex: 1,
     alignItems: 'center',
     paddingVertical: 8,
     paddingHorizontal: 4,
-    borderRadius: 16,
-    borderWidth: 2.5,
-    borderColor: 'transparent',
-    backgroundColor: '#ffffff',
+    borderRadius: 8,
+    borderWidth: 2,
+    borderColor: paint.gold,
+    backgroundColor: paint.paper,
     ...Platform.select({
       web: { boxShadow: '0 3px 10px rgba(10, 40, 80, 0.12)', cursor: 'pointer' } as object,
       default: { elevation: 2 },
     }),
   },
-  chipEmpty: { backgroundColor: 'rgba(255,255,255,0.35)' },
-  chipName: { fontSize: 13, fontWeight: '600', color: '#343a40', marginTop: 2 },
+  chipEmpty: { backgroundColor: 'rgba(251, 245, 228, 0.35)', borderColor: 'rgba(211, 162, 60, 0.35)' },
+  chipName: { fontSize: 13, fontWeight: '600', color: paint.ink, marginTop: 2 },
   badge: { position: 'absolute', top: 4, right: 6, minWidth: 20, height: 20, borderRadius: 10, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5 },
   badgeSmall: { top: 2, right: 2, minWidth: 16, height: 16, borderRadius: 8, paddingHorizontal: 3 },
   badgeText: { color: '#ffffff', fontSize: 12, fontWeight: '800' },
-  desc: { fontSize: 14, color: '#d4e6f7', lineHeight: 20, minHeight: 40 },
+  desc: { fontSize: 14, color: '#d8dfca', lineHeight: 20, minHeight: 40 },
 });
 

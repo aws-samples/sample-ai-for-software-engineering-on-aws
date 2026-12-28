@@ -48,7 +48,7 @@ export function PolicyView({ doc, children }: { doc: PolicyDoc; children?: React
 const styles = StyleSheet.create({
   page: { alignItems: 'center', gap: 12 },
   card: { alignItems: 'stretch', gap: 8 },
-  notice: { fontSize: 14, fontWeight: '800', color: '#d9480f', backgroundColor: '#fff4e6', borderRadius: 10, padding: 10 },
+  notice: { fontSize: 14, fontWeight: '800', color: '#8a2416', backgroundColor: '#f1e5c6', borderRadius: 10, padding: 10 },
   section: { gap: 6, marginTop: 6 },
   h2: { fontSize: 17, fontWeight: '800', color: colors.ink },
   body: { fontSize: 14, color: colors.ink, lineHeight: 21 },

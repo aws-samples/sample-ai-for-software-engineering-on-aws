@@ -6,7 +6,8 @@ import { router } from 'expo-router';
 import Svg, { Circle, G, Path } from 'react-native-svg';
 import { ChiliArt, ItemIcon, TomatoArt } from '../components/art';
 import { DemoArena } from '../components/DemoArena';
-import { Backdrop, Button, Card, ChefAvatar, colors, Logo } from '../components/ui';
+import { curl, paint } from '../components/palette';
+import { Backdrop, Button, Card, ChefAvatar, colors, FONT, Logo } from '../components/ui';
 import { useSession } from '../lib/session';
 import { pendingPcResults } from '../lib/offline';
 import { randomNickname } from '../shared/names';
@@ -49,7 +50,7 @@ export default function Home() {
         <View style={[styles.land, { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 12, paddingLeft: insets.left + 12, paddingRight: insets.right + 12 }]}>
           <View style={styles.landLeft}>
             <Logo width={logoW} />
-            <View style={[styles.hero, { width: demoW }]}>
+            <View style={[styles.hero, { width: demoW + 4 }]}>
               <DemoArena maxWidth={demoW} />
               <LiveTag />
             </View>
@@ -96,13 +97,13 @@ export default function Home() {
             {/* Landscape phones are only ~410 dp tall, so this menu is tighter than the portrait one: everything fits without scrolling. */}
             <Card style={styles.landCard}>
               <View style={styles.nickRow}>
-                <ChefAvatar size={42} />
-                <Text style={[styles.nick, { fontSize: 20 }]} numberOfLines={1}>
+                <ChefAvatar size={38} />
+                <Text style={[styles.nick, styles.landNick]} numberOfLines={1}>
                   {s.profile.nickname}
                 </Text>
               </View>
               <View style={styles.stats}>
-                <Stat label="天梯积分" value={String(s.profile.rating)} accent="#e8590c" tight />
+                <Stat label="天梯积分" value={String(s.profile.rating)} accent={paint.cinnabar} tight />
                 <Stat label="在线战绩" value={`${s.profile.wins} 胜 ${s.profile.losses} 负`} tight />
                 <Stat label="打败电脑" value={`${s.profile.pc_wins} 次`} tight />
               </View>
@@ -111,16 +112,16 @@ export default function Home() {
 
             <ModeTile
               onPress={() => router.push('/online')}
-              gradient={['#ff7a5c', '#e4473a', '#b8281d']}
-              icon={<VersusIcon />}
+              gradient={['#d4513a', paint.cinnabar, '#9c2c1c']}
+              icon={<VersusIcon size={44} />}
               title="在线对战"
               desc="和身边的人配对，赢了涨天梯积分"
               tight
             />
             <ModeTile
               onPress={() => router.push('/checkin')}
-              gradient={['#ffc53d', '#f59f00', '#e8590c']}
-              icon={<ItemIcon item="melon" size={40} />}
+              gradient={['#4d9a86', '#2f7a68', paint.malachiteDeep]}
+              icon={<View style={styles.iconDisc}><ItemIcon item="melon" size={34} /></View>}
               title="每日签到"
               desc="每天领一个道具，连续 7 天送西瓜炸弹"
               tight
@@ -156,7 +157,7 @@ export default function Home() {
         <Logo width={Math.min(420, inner)} />
         <Text style={styles.tagline}>拖动屏幕瞄准，把番茄扔过中间的云柱，砸中对面的厨师</Text>
 
-        <View style={[styles.hero, { width: inner }]}>
+        <View style={[styles.hero, { width: inner + 4 }]}>
           <DemoArena maxWidth={inner} />
           <LiveTag />
         </View>
@@ -210,7 +211,7 @@ export default function Home() {
                 </View>
               </View>
               <View style={styles.stats}>
-                <Stat label="天梯积分" value={String(s.profile.rating)} accent="#e8590c" />
+                <Stat label="天梯积分" value={String(s.profile.rating)} accent={paint.cinnabar} />
                 <Stat label="在线战绩" value={`${s.profile.wins} 胜 ${s.profile.losses} 负`} />
                 <Stat label="打败电脑" value={`${s.profile.pc_wins} 次`} />
               </View>
@@ -219,7 +220,7 @@ export default function Home() {
 
             <ModeTile
               onPress={() => router.push('/online')}
-              gradient={['#ff7a5c', '#e4473a', '#b8281d']}
+              gradient={['#d4513a', paint.cinnabar, '#9c2c1c']}
               icon={<VersusIcon />}
               title="在线对战"
               desc="和身边的人配对，轮流出手，赢了涨天梯积分"
@@ -248,8 +249,8 @@ export default function Home() {
 
 function Stat({ label, value, accent, tight }: { label: string; value: string; accent?: string; tight?: boolean }) {
   return (
-    <View style={[styles.stat, tight && { paddingVertical: 6 }]}>
-      <Text style={[styles.statValue, tight && { fontSize: 16 }, accent && { color: accent }]} numberOfLines={1}>
+    <View style={[styles.stat, tight && { paddingVertical: 4 }]}>
+      <Text style={[styles.statValue, tight && { fontSize: 16, lineHeight: 20 }, accent && { color: accent }]} numberOfLines={1}>
         {value}
       </Text>
       <Text style={styles.statLabel}>{label}</Text>
@@ -281,15 +282,18 @@ function ModeTile({
       onPress={onPress}
       style={({ pressed }) => [styles.tile, big && styles.tileBig, tight && styles.tileTight, pressed && { transform: [{ scale: 0.97 }] }, Platform.OS === 'web' && ({ cursor: 'pointer' } as object)]}
     >
-      <LinearGradient colors={gradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[StyleSheet.absoluteFill, { borderRadius: 22 }]} />
-      <View style={styles.tileShine} />
+      <LinearGradient colors={gradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[StyleSheet.absoluteFill, { borderRadius: 12 }]} />
+      <Svg width={150} height={70} viewBox="0 0 150 70" style={styles.tileCloud}>
+        <Path d={`${curl(44, 42, 17)} ${curl(82, 30, 22)} ${curl(122, 40, 18)} M 2 58 H 148 M 30 66 H 120`} stroke={dark ? paint.gold : paint.goldLight} strokeWidth={1.6} fill="none" strokeLinecap="round" opacity={0.2} />
+      </Svg>
+      <View style={[styles.tileLine, dark && { borderColor: paint.gold }]} />
       <View style={[styles.tileIcon, big && { width: 64, height: 64 }, tight && { width: 44, height: 44 }]}>{icon}</View>
       <View style={{ flex: 1 }}>
-        <Text style={[styles.tileTitle, big && { fontSize: 22 }, tight && { fontSize: 18 }, dark && { color: colors.ink }]}>{title}</Text>
+        <Text style={[styles.tileTitle, big && { fontSize: 22 }, tight && { fontSize: 18, lineHeight: 23 }, dark && { color: colors.ink }]}>{title}</Text>
         <Text style={[styles.tileDesc, dark && { color: colors.sub }]}>{desc}</Text>
       </View>
       <Svg width={18} height={18} viewBox="0 0 20 20">
-        <Path d="M 7 3 L 14 10 L 7 17" stroke={dark ? colors.ink : '#ffffff'} strokeWidth={3} fill="none" strokeLinecap="round" strokeLinejoin="round" />
+        <Path d="M 7 3 L 14 10 L 7 17" stroke={dark ? colors.ink : paint.goldLight} strokeWidth={3} fill="none" strokeLinecap="round" strokeLinejoin="round" />
       </Svg>
     </Pressable>
   );
@@ -326,8 +330,8 @@ function PcModes({ compact }: { compact?: boolean }) {
     { level: 'hard', name: '困难', desc: '电脑几乎每次都打得很准', chilis: 3 },
   ] as const;
   return (
-    <View style={styles.pcBlock}>
-      <Text style={styles.section}>对战电脑（不需要联网）</Text>
+    <View style={[styles.pcBlock, compact && { gap: 6 }]}>
+      <Text style={[styles.section, compact && { marginTop: 0 }]}>对战电脑（不需要联网）</Text>
       {compact ? (
         <View style={{ flexDirection: 'row', gap: 8 }}>
           {levels.map((l) => (
@@ -346,7 +350,7 @@ function PcModes({ compact }: { compact?: boolean }) {
         <ModeTile
           key={l.level}
           onPress={() => router.push(`/pc?level=${l.level}`)}
-          gradient={['#ffffff', '#f1f6fb']}
+          gradient={[paint.paper, paint.paperDeep]}
           icon={<Chilis n={l.chilis} />}
           title={l.name}
           desc={l.desc}
@@ -369,10 +373,10 @@ function Chilis({ n }: { n: number }) {
   );
 }
 
-function VersusIcon() {
+function VersusIcon({ size = 56 }: { size?: number }) {
   return (
-    <Svg width={56} height={56} viewBox="-30 -30 60 60">
-      <Circle cx={0} cy={0} r={28} fill="#ffffff" opacity={0.2} />
+    <Svg width={size} height={size} viewBox="-30 -30 60 60">
+      <Circle cx={0} cy={0} r={27} fill={paint.paper} stroke={paint.gold} strokeWidth={1.6} />
       <G transform="translate(-9 -3) rotate(-20) scale(0.95)">
         <TomatoArt />
       </G>
@@ -386,10 +390,10 @@ function VersusIcon() {
 function Dice() {
   return (
     <Svg width={22} height={22} viewBox="0 0 24 24">
-      <Path d="M 4 2 H 20 A 2 2 0 0 1 22 4 V 20 A 2 2 0 0 1 20 22 H 4 A 2 2 0 0 1 2 20 V 4 A 2 2 0 0 1 4 2 Z" fill="#ffffff" stroke="#1d2b3a" strokeWidth={2} />
-      <Circle cx={8} cy={8} r={1.8} fill="#e4473a" />
-      <Circle cx={16} cy={16} r={1.8} fill="#e4473a" />
-      <Circle cx={12} cy={12} r={1.8} fill="#e4473a" />
+      <Path d="M 4 2 H 20 A 2 2 0 0 1 22 4 V 20 A 2 2 0 0 1 20 22 H 4 A 2 2 0 0 1 2 20 V 4 A 2 2 0 0 1 4 2 Z" fill={paint.paper} stroke={paint.ink} strokeWidth={2} />
+      <Circle cx={8} cy={8} r={1.8} fill={paint.cinnabar} />
+      <Circle cx={16} cy={16} r={1.8} fill={paint.cinnabar} />
+      <Circle cx={12} cy={12} r={1.8} fill={paint.cinnabar} />
     </Svg>
   );
 }
@@ -397,7 +401,7 @@ function Dice() {
 const styles = StyleSheet.create({
   page: { alignItems: 'center', paddingHorizontal: 16, paddingTop: 40, paddingBottom: 48, gap: 16 },
   tagline: { fontSize: 15, color: colors.onDarkSub, textAlign: 'center', maxWidth: MAX, lineHeight: 22, marginTop: -6 },
-  hero: { borderRadius: 20, overflow: 'hidden' },
+  hero: { borderRadius: 6, overflow: 'hidden', borderWidth: 2, borderColor: paint.gold },
   liveTag: {
     position: 'absolute',
     top: 10,
@@ -407,32 +411,34 @@ const styles = StyleSheet.create({
     gap: 6,
     paddingHorizontal: 10,
     paddingVertical: 4,
-    borderRadius: 12,
-    backgroundColor: 'rgba(5, 18, 38, 0.55)',
+    borderRadius: 4,
+    backgroundColor: 'rgba(13, 36, 48, 0.82)',
   },
-  liveDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#ff6b6b' },
-  liveText: { color: '#ffffff', fontSize: 12, fontWeight: '700' },
-  h2: { fontSize: 22, fontWeight: '800', color: colors.ink },
-  kicker: { fontSize: 14, fontWeight: '800', color: '#e8590c', letterSpacing: 0.5 },
+  liveDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#e2674c' },
+  liveText: { color: paint.silkLight, fontSize: 12, fontWeight: '700' },
+  h2: { fontFamily: FONT, fontSize: 22, fontWeight: '800', color: colors.ink },
+  kicker: { fontFamily: FONT, fontSize: 15, fontWeight: '900', color: paint.cinnabar, letterSpacing: 1 },
   body: { fontSize: 15, color: colors.ink, lineHeight: 22 },
   small: { fontSize: 13, color: colors.sub, lineHeight: 19 },
   err: { fontSize: 13, color: colors.red },
   nickRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  nick: { fontSize: 24, fontWeight: '900', color: colors.ink, flexShrink: 1, flexGrow: 1 },
+  nick: { fontFamily: FONT, fontSize: 24, fontWeight: '900', color: colors.ink, flexShrink: 1, flexGrow: 1 },
   dice: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     paddingHorizontal: 12,
     paddingVertical: 8,
-    borderRadius: 14,
-    backgroundColor: '#fff4e6',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: paint.gold,
+    backgroundColor: paint.paperDeep,
   },
-  diceText: { fontSize: 14, fontWeight: '700', color: '#d9480f' },
+  diceText: { fontSize: 14, fontWeight: '700', color: paint.cinnabarDeep },
   stats: { flexDirection: 'row', gap: 10 },
-  stat: { flex: 1, backgroundColor: '#f3f7fb', borderRadius: 16, paddingVertical: 12, paddingHorizontal: 8, alignItems: 'center', gap: 2 },
-  statValue: { fontSize: 18, fontWeight: '900', color: colors.ink },
-  statLabel: { fontSize: 12, color: colors.sub },
+  stat: { flex: 1, backgroundColor: paint.paperDeep, borderRadius: 8, paddingVertical: 12, paddingHorizontal: 8, alignItems: 'center', gap: 2 },
+  statValue: { fontFamily: FONT, fontSize: 18, fontWeight: '900', color: colors.ink },
+  statLabel: { fontSize: 12, lineHeight: 16, color: colors.sub },
   tile: {
     width: '100%',
     maxWidth: MAX,
@@ -440,7 +446,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 14,
     padding: 16,
-    borderRadius: 22,
+    borderRadius: 12,
     overflow: 'hidden',
     ...Platform.select({
       web: { boxShadow: '0 8px 24px rgba(4, 20, 45, 0.3)' } as object,
@@ -448,22 +454,26 @@ const styles = StyleSheet.create({
     }),
   },
   tileBig: { paddingVertical: 22 },
-  tileTight: { paddingVertical: 10, gap: 10 },
-  tileShine: { position: 'absolute', top: 0, left: 0, right: 0, height: '45%', backgroundColor: '#ffffff', opacity: 0.08 },
+  tileTight: { paddingVertical: 7, gap: 10 },
+  iconDisc: { width: 42, height: 42, borderRadius: 21, borderWidth: 1.2, borderColor: paint.gold, backgroundColor: paint.paper, alignItems: 'center', justifyContent: 'center' },
+  tileCloud: { position: 'absolute', right: 14, bottom: -14 },
+  tileLine: { position: 'absolute', top: 4, left: 4, right: 4, bottom: 4, borderRadius: 8, borderWidth: 1, borderColor: paint.goldLight, opacity: 0.6 },
   tileIcon: { width: 52, height: 52, alignItems: 'center', justifyContent: 'center' },
-  tileTitle: { fontSize: 19, fontWeight: '900', color: '#ffffff' },
-  tileDesc: { fontSize: 13, color: '#ffe3dc', marginTop: 3, lineHeight: 18 },
+  tileTitle: { fontFamily: FONT, fontSize: 19, fontWeight: '900', color: paint.silkLight, letterSpacing: 1.5 },
+  tileDesc: { fontSize: 13, color: '#f6e7c8', marginTop: 3, lineHeight: 18 },
   pcBlock: { width: '100%', maxWidth: MAX, gap: 10 },
-  section: { fontSize: 14, fontWeight: '700', color: colors.onDarkSub, marginTop: 6, marginLeft: 4 },
+  section: { fontSize: 14, lineHeight: 18, fontWeight: '700', color: colors.onDarkSub, marginTop: 6, marginLeft: 4 },
   footer: { width: '100%', maxWidth: MAX, flexDirection: 'row', gap: 10, marginTop: 4 },
   land: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 24 },
   landLeft: { alignItems: 'center', gap: 8 },
-  landMenu: { gap: 12, paddingVertical: 4 },
-  miniTile: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 2, paddingVertical: 8, borderRadius: 18, backgroundColor: '#ffffff' },
-  landCard: { padding: 14, gap: 10 },
+  landMenu: { gap: 8, paddingVertical: 2 },
+  miniTile: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 2, paddingVertical: 6, borderRadius: 10, borderWidth: 1, borderColor: paint.gold, backgroundColor: paint.paper },
+  landCard: { padding: 12, gap: 8 },
+  // Fixed line heights: a serif line is much taller on Android than in a browser, and this menu has to fit.
+  landNick: { fontSize: 20, lineHeight: 26 },
   landLinks: { flexDirection: 'row', gap: 8 },
   miniLink: { flex: 1, minHeight: 34, paddingHorizontal: 2, alignItems: 'center', justifyContent: 'center' },
   miniLinkText: { fontSize: 13, fontWeight: '600', color: colors.onDarkSub },
-  miniName: { fontSize: 16, fontWeight: '900', color: colors.ink },
+  miniName: { fontFamily: FONT, fontSize: 16, lineHeight: 20, fontWeight: '900', color: colors.ink },
   credit: { fontSize: 12, color: 'rgba(255,255,255,0.45)', marginTop: 8 },
 });

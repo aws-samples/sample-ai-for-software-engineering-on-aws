@@ -112,7 +112,7 @@ export default function Checkin() {
           );
         })}
       </View>
-      <Text style={[styles.status, done && { color: '#2b8a3e' }]}>{reading ? '正在读取…' : done ? '今天已签到' : '今天还没签到'}</Text>
+      <Text style={[styles.status, done && { color: '#1d5a50' }]}>{reading ? '正在读取…' : done ? '今天已签到' : '今天还没签到'}</Text>
       {granted && <Text style={styles.ok}>签到成功，领到了 {ITEM_INFO[granted].name}</Text>}
       {notice && <Text style={styles.small}>{notice}</Text>}
       {offline && <Text style={styles.err}>签到需要联网</Text>}
@@ -178,15 +178,15 @@ const styles = StyleSheet.create({
   body: { fontSize: 15, color: colors.sub, lineHeight: 22, textAlign: 'center' },
   small: { fontSize: 13, color: colors.sub, lineHeight: 19 },
   days: { flexDirection: 'row', gap: 4 },
-  day: { flex: 1, paddingVertical: 6, paddingHorizontal: 2, borderRadius: 10, backgroundColor: '#f3f7fb', alignItems: 'center', gap: 2 },
-  dayDone: { backgroundColor: '#e8590c' },
-  dayLast: { borderWidth: 2, borderColor: '#e8590c' },
+  day: { flex: 1, paddingVertical: 6, paddingHorizontal: 2, borderRadius: 10, backgroundColor: '#f1e5c6', alignItems: 'center', gap: 2 },
+  dayDone: { backgroundColor: '#c73e2a' },
+  dayLast: { borderWidth: 2, borderColor: '#c73e2a' },
   dayNo: { fontSize: 11, color: colors.sub },
   dayTextDone: { color: '#ffffff' },
-  status: { fontSize: 16, fontWeight: '800', color: '#e8590c' },
+  status: { fontSize: 16, fontWeight: '800', color: '#c73e2a' },
   bagRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 1 },
   bagName: { flex: 1, fontSize: 15, color: colors.ink, fontWeight: '700' },
   bagCount: { fontSize: 15, color: colors.ink, fontWeight: '900' },
-  ok: { fontSize: 14, fontWeight: '800', color: '#2b8a3e' },
+  ok: { fontSize: 14, fontWeight: '800', color: '#1d5a50' },
   err: { fontSize: 13, color: colors.red },
 });

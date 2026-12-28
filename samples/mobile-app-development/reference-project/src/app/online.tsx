@@ -161,7 +161,7 @@ export default function Online() {
       <Center>
         <Text style={styles.body}>{err ? `出错了：${err}` : '正在寻找对局…'}</Text>
         {err && <Button title="重试" onPress={find} />}
-        <Button title="返回" kind="ghost" onPress={() => router.back()} />
+        <Button title="返回" kind="secondary" onPress={() => router.back()} />
       </Center>
     );
   }
@@ -310,11 +310,11 @@ const styles = StyleSheet.create({
   waitRow: { flexDirection: 'row', alignItems: 'center', gap: 28 },
   h2: { fontSize: 22, fontWeight: '800', color: colors.ink, textAlign: 'center' },
   body: { fontSize: 15, color: colors.sub, lineHeight: 22, textAlign: 'center' },
-  err: { fontSize: 13, color: '#ffa8a8' },
+  err: { fontSize: 13, color: '#eda188' },
   errFloat: { position: 'absolute', bottom: 8, left: 0, right: 0, textAlign: 'center' },
   versus: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 18, marginBottom: 6 },
-  vs: { fontSize: 28, fontWeight: '900', color: '#e8590c', fontStyle: 'italic' },
+  vs: { fontSize: 28, fontWeight: '900', color: '#c73e2a', fontStyle: 'italic' },
   vsName: { fontSize: 13, fontWeight: '700', color: colors.ink, maxWidth: 120 },
-  unknown: { width: 72, height: 72, borderRadius: 36, backgroundColor: '#e7f1fb', alignItems: 'center', justifyContent: 'center' },
-  unknownText: { fontSize: 34, fontWeight: '900', color: '#2f7de1' },
+  unknown: { width: 72, height: 72, borderRadius: 36, backgroundColor: '#f1e5c6', alignItems: 'center', justifyContent: 'center' },
+  unknownText: { fontSize: 34, fontWeight: '900', color: '#1f5f8b' },
 });
