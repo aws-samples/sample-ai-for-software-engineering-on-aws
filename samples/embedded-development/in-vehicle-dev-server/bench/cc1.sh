@@ -53,7 +53,7 @@ physical() {  # physical <action> <digest> <detail> <the target's since before t
 # refusal names no request, approver or process (stop-vstatd, which needs no approval).
 owner() {
   local brief=""; [[ $1 == --brief ]] && { brief=--brief; shift; }
-  gate held || exec python3 "$here/lib/gate.py" hold $brief -- "$BASH" "$here/${0##*/}" "$@"
+  gate held || exec python3 "$here/lib/gate.py" $brief hold -- "$BASH" "$here/${0##*/}" "$@"
 }
 # Under it, Docker and what Docker starts do not get the lock's descriptor: a helper that outlived this command would
 # keep the lock.
