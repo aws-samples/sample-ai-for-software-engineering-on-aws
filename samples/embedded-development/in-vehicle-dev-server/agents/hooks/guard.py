@@ -277,7 +277,8 @@ def judge_command(command, states, runs, depth=0):
     # Judged once more with each substitution as one word: the split at `(` or a backtick would otherwise part
     # `git -C $(pwd) push` from its subcommand.
     masked = command
-    for text in inner:
+    # Longest first: masking an inner `$(pwd)` first would change the text of an outer substitution that holds it.
+    for text in sorted(inner, key=len, reverse=True):
         masked = masked.replace("$(" + text + ")", "$SUB").replace("`" + text + "`", "$SUB")
     return judge_words(masked, states, runs, depth) if masked != command else None
 

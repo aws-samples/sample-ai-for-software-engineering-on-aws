@@ -132,7 +132,8 @@ ALLOWED.append(nested(3))
 
 # A substitution as an option's value must not hide the subcommand behind it.
 REFUSED += ["git -C $(pwd) push origin HEAD", "git -C `pwd` push", "git -C $(git rev-parse --show-toplevel) reset --hard",
-            "git --git-dir=$(git rev-parse --git-dir) push", "git -C \"a $(pwd)\" -C $(pwd) commit --amend"]
+            "git --git-dir=$(git rev-parse --git-dir) push", "git -C \"a $(pwd)\" -C $(pwd) commit --amend",
+            "cd $(pwd) && git -C $(dirname $(pwd)) push"]
 ALLOWED += ["git -C $(pwd) status", "git -C `pwd` log --oneline -3", "git -C $(git rev-parse --show-toplevel) add -A"]
 
 
