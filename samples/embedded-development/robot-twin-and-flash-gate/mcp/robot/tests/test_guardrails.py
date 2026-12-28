@@ -127,7 +127,7 @@ class ClosedArguments(Bench):
                  ("request_move", {"seconds": "0"}), ("request_move", {"turn_decideg_s": "1e3"}),
                  ("lease", {"action": "steal"}), ("power", {"state": "reset"}), ("read_records", {"count": "1000"}),
                  ("read_request", {"request_id": "../../x"}), ("approve", {"request_id": "x"}),
-                 ("set_motion_switch", {"on": "1"}), ("recover", {"what": "previous"})]
+                 ("set_motion_switch", {"on": "1"}), ("recover", {"what": "backup"})]
         for tool, args in cases:
             with self.assertRaises(Refused, msg=(tool, args)):
                 s.call(tool, **args)

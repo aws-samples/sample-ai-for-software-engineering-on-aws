@@ -274,7 +274,13 @@ app. The checks find the knowledge as their sibling folder (`checks/lib/common.p
 folder. So the app does not copy `checks/`, `knowledge/`, `bench/` or `reference-project/`: `setup.sh` records the
 absolute path of this scenario's folder in the app's data, and the team file writes `${sample}/...`, which the app
 replaces with that path (`"source": "${sample}/reference-project"`, `${sample}/checks/build.sh`). The checks and the
-bench run from this folder, as their own READMEs describe, and the same files serve Kiro and Kiro Crew. As in the
+bench run from this folder, as their own READMEs describe, and the same files serve Kiro and Kiro Crew. The
+container a check or the evidence page runs in has only `checks/` and `knowledge/` of this folder, read-only
+(`checks.check_dirs`; `knowledge/` when it is a folder), as the build server's since #92: never the folder itself,
+whose `rehearsal/` holds the answer keys that a check, which runs the project's code, could read and return in its
+log. A `checks/` that is itself a symbolic link is not followed: the check is BLOCKED and the evidence page not
+made. The baseline is also kept out of the `rehearsal/` beside the `checks/` the container mounts, wherever that
+is. As in the
 agent-team sample, the folder stays where it is after setup; after a move, `setup.sh` runs again.
 
 Names: the app `vstatd-team`, its board titled 「AIDLC-Embedded团队」, run repositories under
@@ -433,7 +439,8 @@ when they are missing, 设置 gives the three lines to paste, derived from the b
 `baseline`. A person pastes them in the server's own file; the app cannot, and the server would refuse a file it does
 not own (`check_trusted()`). Those lines spell the home folder out rather than `~` — the one exception to `display.py`
 — because that server expands no `~`. The baseline is the one path the checks' container sees (bind-mounted
-read-only), so it is kept an existing folder below `${sample}/` or `~/workplace/vstatd-team/`, or at or below
+read-only), so it is kept an existing folder below `${sample}/` (not in its `rehearsal/`) or
+`~/workplace/vstatd-team/` (not a folder holding a `rehearsal/`, such as the scenario folder in it), or at or below
 the app's data directory's `baseline/` (not its `runs/` or `sample.json`), resolved with `realpath`, never the home
 folder and with no dot folder below that root. A link above a root is followed (`~/workplace` on another disk,
 `$HOME` itself a link, `${sample}` set through a link); a root that is itself a link (a `~/workplace/vstatd-team`
@@ -450,8 +457,8 @@ data directory (the service hands it to the checks; a run's work tree is under `
 in it): one that no longer holds (a link swapped since 设置 saved it) starts no container and is BLOCKED for a person
 with the reason. Between that check and Docker resolving the mount source itself there is a short window, which is
 accepted: swapping a folder on that path needs write access above the baseline, and anyone with that access, an
-agent's shell included (it runs as the same user, D2), can already read those files directly; a check container has
-only `runs/<run>` mounted read-write. A run in progress keeps who approves its bench requests: `POST /bench/decide`
+agent's shell included (it runs as the same user, D2), can already read those files directly; a check container can
+write only its round's results folder, the rest of `runs/<run>` is mounted read-only. A run in progress keeps who approves its bench requests: `POST /bench/decide`
 reads that run's own team, and a restart does not rewrite it from 设置.
 
 The agents do not get the servers: as before, only the app runs checks and bench actions. What a person approves,

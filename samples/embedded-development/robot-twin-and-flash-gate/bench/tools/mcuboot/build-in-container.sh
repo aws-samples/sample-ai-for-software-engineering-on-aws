@@ -44,7 +44,10 @@ import base64, hashlib, json, os, re, subprocess, sys
 
 out, key = sys.argv[1], sys.argv[2]
 sha = lambda p: hashlib.sha256(open(p, "rb").read()).hexdigest()
-config = dict(re.findall(r"^(CONFIG_\w+)=(.*)$", open(f"{out}/bootloader.config").read(), re.M))
+dotconfig = open(f"{out}/bootloader.config").read()
+config = dict(re.findall(r"^(CONFIG_\w+)=(.*)$", dotconfig, re.M))
+# Kconfig writes a bool that is off as "# CONFIG_X is not set": recorded as n, so the record tells off from absent.
+config.update((k, "n") for k in re.findall(r"^# (CONFIG_\w+) is not set$", dotconfig, re.M))
 size = subprocess.check_output(["/opt/zephyr-sdk/gnu/arm-zephyr-eabi/bin/arm-zephyr-eabi-size",
                                 f"{out}/bootloader.elf"], text=True).splitlines()[1].split()
 log = open(f"{out}/west-build.log").read()
@@ -72,7 +75,9 @@ record = {
         "CONFIG_BOOT_SWAP_USING_SCRATCH", "CONFIG_BOOT_SIGNATURE_TYPE_ECDSA_P256", "CONFIG_BOOT_ECDSA_TINYCRYPT",
         "CONFIG_BOOT_ECDSA_MBEDTLS", "CONFIG_BOOT_MAX_IMG_SECTORS", "CONFIG_BOOT_VALIDATE_SLOT0",
         "CONFIG_BOOT_UPGRADE_ONLY", "CONFIG_BOOT_ENCRYPT_IMAGE", "CONFIG_FLASH_SIMULATOR", "CONFIG_ARM_MPU",
-        "CONFIG_BOOT_SIGNATURE_KEY_FILE", "CONFIG_PICOLIBC")},
+        "CONFIG_BOOT_SIGNATURE_KEY_FILE", "CONFIG_PICOLIBC", "CONFIG_MCUBOOT_DOWNGRADE_PREVENTION",
+        "CONFIG_BOOT_VERSION_CMP_USE_BUILD_NUMBER", "CONFIG_MCUBOOT_DOWNGRADE_PREVENTION_SECURITY_COUNTER",
+        "CONFIG_MCUBOOT_HW_DOWNGRADE_PREVENTION")},
     "crypto": crypto,
     "commits": versions,
     "toolchain": {"zephyr-sdk": open("/opt/zephyr-sdk/sdk_version").read().strip(), "picolibc": picolibc,

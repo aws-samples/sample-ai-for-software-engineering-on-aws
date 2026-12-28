@@ -39,6 +39,7 @@ from typing import Any
 
 from . import bench as bench_mod
 from . import commits as commits_mod
+from . import resultfiles
 from . import servers as servers_mod
 from .store import all_events
 from .team import review_verdict
@@ -52,8 +53,8 @@ OVERTURN_LINE = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)、]\s*)?[*_`]*推翻说明[*
 
 def _json(path: Path) -> Any:
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        return json.loads(resultfiles.read_text(path) or "")
+    except ValueError:
         return None
 
 

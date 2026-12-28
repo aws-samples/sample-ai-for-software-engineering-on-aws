@@ -13,7 +13,9 @@ gate"). It is not SUIT's CBOR encoding.
 
 - The payload is the file the gate writes into the secondary slot: the signed image as `imgtool sign --pad` gives it,
   the whole 256 KiB slot.
-- The sequence number is the build number in the image's MCUboot header (`--version 1.0.0+<sequence>`).
+- The sequence number is the build number in the image's MCUboot header (`--version 1.0.0+<sequence>`). The gate
+  refuses an image whose header version is not 1.0.0 (gate.HEADER_VERSION): MCUboot compares major.minor.revision
+  before the build number, the gate only the sequence number.
 - The class ID is a version 5 UUID in the name space of the vendor ID, as §3.3 and §3.4 recommend; the bench compares
   it with its own (CLASS_ID) as an opaque value. The vendor ID itself is not a field.
 - The build digest is the SHA-256 of `rb1_fw.bin`, the controller image `checks/build.sh` recorded for the source

@@ -130,7 +130,7 @@ read in its docstring and its hits, and not by the count.
 | `messages.py` | Change | The events of this flow (D4), in both languages (IV-D16) |
 | `audit.py` | Change | The bench's records become the robot's: requests, decisions, the physical gate, flashes with their trial result, test moves, recoveries and reconciles (#76 "State") |
 | `board.py` | Change | `GET /board`: the requirement freeze instead of triage, the check wall with tiers, the flash and test-move panel |
-| `readiness.py` | Change | Probes the images of D1, the flash file, the bootloader folder, the manifest key and the bench state, instead of the sysroot volume, the CC-1 target and the baseline |
+| `readiness.py` | Change | Probes the images of D1, the flash file, the bootloader folder (`gate.py state` gives `bootloader`: its SHA-256 and downgrade prevention, #99), the manifest key and the bench state, instead of the sysroot volume, the CC-1 target and the baseline |
 | `checks.py` | Change | The check adapter stays (exit status protocol, one results folder per round, a failure to the owner of the file its reasons name, BLOCKED to a person; IV-D7, IV-D11). Tests first is reused for the unit tests (D4). The sysroot mount, the log comparison and its baseline go |
 | `handlers.py` | Change | Routes of this flow; `/finding` and `/bench/decide` go (D5) |
 | `service.py` | Change | Gates and sign-off of D4 and D5; one run at a time stays |
@@ -386,7 +386,7 @@ request on 2026-11-03; IV-D17 turns that off in servers mode unless `board_decid
 | Each test move | Operator console only, for the running image's build digest | A person at the console |
 | Physical gate: battery, on its stand, a person present, not moving | Console inputs only (`console.py set`, or a scripted scenario) | A person at the console |
 | Motion switch | Console only; off at every start of the controller and after every flash or recovery (#76 "State") | A person at the console |
-| Recovery (`recover previous`, `recover backup`) and reconcile | Console only, each with an approval of its own (#76 "Recovery") | A person at the console |
+| Recovery (`recover backup`) and reconcile | Console only, each with an approval of its own (#76 "Recovery") | A person at the console |
 | Sign-off | Board, from the evidence page (step 16) | The release owner |
 | Each software release to the robot | Out of scope for the first version: there is no real robot (D1), and the app stops at the sign-off | — |
 

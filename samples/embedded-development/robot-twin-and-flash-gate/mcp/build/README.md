@@ -184,8 +184,9 @@ install -d -o rb1build -m 700 /srv/rb1-build/keys     # the signing key goes her
 ```
 
 `rb1build` owns the state and the key; root or `rb1build` owns the virtual environment, the configuration, the sample
-and the bootloader folder; the agents' user owns only the work tree. The agents' user starts the server as `rb1build`
-with one fixed command line, which also fixes the role:
+and the bootloader folder; the agents' user owns only the work tree. None of them may be writable by group or others (on
+a host whose umask is 002, `chmod -R go-w` them first; see [Tests](#tests)). The agents' user starts the server as
+`rb1build` with one fixed command line, which also fixes the role:
 
 ```text
 agent ALL=(rb1build) NOPASSWD: /opt/rb1-buildserver/bin/python -I -m rb1build --config /srv/rb1-build/config.toml --role developer
@@ -213,12 +214,13 @@ item 7):
 python3 tests/test_guardrails.py      # from this folder, with the server's virtual environment
 ```
 
-The tests run the server logic without a container (`sandbox.runner = "none"`), with stand-in checks and tools, the
-real imgtool and `bench/lib/manifest.py`, and a key made for the test; what each call mounts is checked on the docker
-arguments. They need git and imgtool 2.5.0 (installed with the server); the MCP-layer tests need the MCP SDK. The
-server checks who can write its paths: a group-writable folder anywhere in a path's chain is refused when its group has
-other members, such as `staff`, the primary group of every local user on a Mac; with the default umask 022 no folder is
-group-writable.
+The tests run the server logic without a container (`sandbox.runner = "none"`), with stand-in checks and tools, the real
+imgtool and `bench/lib/manifest.py`, and a key made for the test; what each call mounts is checked on the docker
+arguments. They need git and imgtool 2.5.0 (installed with the server); the MCP-layer tests need the MCP SDK. The server
+checks who can write its paths: a group-writable folder anywhere in a path's chain is refused when its group has other
+members, such as `staff`, the primary group of every local user on a Mac; with the default umask 022 no folder is
+group-writable. A checkout made with umask 002 (the default on some Linux hosts, DCV among them) is group-writable and
+the server refuses it: run `chmod -R go-w` on the sample (and on the server's own folders) before the first start.
 
 ## Last run
 

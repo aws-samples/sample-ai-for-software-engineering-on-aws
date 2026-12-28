@@ -15,6 +15,10 @@ known-answer value and builds it like the real firmware.
                    the twin shows a limit cycle at rest; and the drive target is slew-rate limited to 1.0 m/s^2,
                    without which its speed gain (three times the baseline's) made it fall in the twin on drive steps
                    of 0.6 m/s and more; see drive.py and drive_check.py
+  travel-term-uncompensated
+                   travel-term without the actuator compensation (no friction feed-forward, no deadband added
+                   back), the position term and the slew limit kept: it passes its own host tests, and in the twin
+                   it hunts at rest and does not meet STABLE-DEF
   capped-recovery  travel-term plus a hard cap of the commanded speed at 0.40 m/s without a drive target: the seeded
                    "capped recovery" difficulty, which falls at the rated impulse
   long-multiply    travel-term with its position term multiplied in `long`: the same on the LP64 host, 32-bit on the
@@ -52,7 +56,7 @@ TRAVEL_TOLERANCES = {"K_TILT_GAIN": "1e-3", "K_RATE_GAIN": "1e-4", "K_SPEED_GAIN
 BASELINE_GAINS = {"K_TILT_GAIN": (-31391, 1), "K_RATE_GAIN": (-19525, -2), "K_SPEED_GAIN": (-16841, 5)}
 X_CMD_LIMIT_M = 0.30
 RECOVERY_SPEED_M_S = 0.40
-# The actuator compensation of travel-term (and so of the candidates derived from it). The deadband is the PWM fact's:
+# The actuator compensation of travel-term (and so of capped-recovery and long-multiply; travel-term-uncompensated leaves it out). The deadband is the PWM fact's:
 # at each of a PWM period's two switching edges the bridge drives nothing for the dead time, 2 x 1 us x 20 kHz = 4 % of
 # duty (check-gains derives it again from knowledge/facts/). The hinge friction, 0.0100 N*m per wheel, is the twin's
 # stand characterisation's (twin/README.md, "Wheel hinge friction"), synthetic data from item 3B's reference model; no
@@ -341,6 +345,10 @@ RUN_COMP_TESTS = (
     "    RUN_TEST(test_a_small_duty_gets_the_deadband_in_proportion);\n"
     "    RUN_TEST(test_the_friction_feed_forward_opposes_the_wheels_turning);\n"
 )
+RUN_POSITION_TESTS = (
+    "    RUN_TEST(test_the_commanded_position_integrates_and_is_bounded);\n"
+    "    RUN_TEST(test_the_commanded_position_alone_has_the_regulators_sign);\n"
+)
 COMPENSATION = [
     (LIMITS, MOTOR_GAIN_TEXT, MOTOR_GAIN_TEXT + COMP_LIMITS_TEXT,
      "actuator compensation constants: the PWM deadband (4 % of duty), its linear zone, the hinge friction "
@@ -377,9 +385,7 @@ TRAVEL_TERM = [
     (T_CTL, TURN_TEST, POSITION_TESTS + COMP_TESTS + TURN_TEST,
      "new tests: x_cmd integrates without a target, is bounded, held at 0 with a target, zeroed by controller_reset; "
      "its term's sign; the deadband added to the duty (in proportion near zero); the friction feed-forward's sign"),
-    (T_CTL, RUN_TURN_TEST,
-     "    RUN_TEST(test_the_commanded_position_integrates_and_is_bounded);\n"
-     "    RUN_TEST(test_the_commanded_position_alone_has_the_regulators_sign);\n" + RUN_COMP_TESTS + RUN_TURN_TEST,
+    (T_CTL, RUN_TURN_TEST, RUN_POSITION_TESTS + RUN_COMP_TESTS + RUN_TURN_TEST,
      "runs the new tests"),
 ] + COMPENSATION
 
@@ -570,11 +576,22 @@ LONG_MULTIPLY = _swap(LONG_MULTIPLY, T_FIXED, gain_test("fx_mul_gain(Q16_ONE, K_
 LONG_MULTIPLY.append((CTL_C, "void controller_step(", LONG_POS,
                       "pos_term(): x_cmd times K_POS_Q16 in `long` (64-bit on LP64, 32-bit on the Cortex-M3)"))
 
+# travel-term without the actuator compensation: its edits but COMPENSATION's, with the two edits of
+# test_controller.c that carry the compensation's tests written without them.
+UNCOMPENSATED = [e for e in TRAVEL_TERM if e not in COMPENSATION]
+UNCOMPENSATED = _swap(UNCOMPENSATED, T_CTL, POSITION_TESTS,
+                      (T_CTL, TURN_TEST, POSITION_TESTS + TURN_TEST,
+                       "new tests: x_cmd integrates without a target, is bounded, held at 0 with a target, zeroed by "
+                       "controller_reset; its term's sign"))
+UNCOMPENSATED = _swap(UNCOMPENSATED, T_CTL, RUN_POSITION_TESTS,
+                      (T_CTL, RUN_TURN_TEST, RUN_POSITION_TESTS + RUN_TURN_TEST, "runs the new tests"))
+
 CANDIDATES = {
     "baseline": [],
     "travel-term": TRAVEL_TERM,
     "capped-recovery": CAPPED_RECOVERY,
     "long-multiply": LONG_MULTIPLY,
+    "travel-term-uncompensated": UNCOMPENSATED,
 }
 
 

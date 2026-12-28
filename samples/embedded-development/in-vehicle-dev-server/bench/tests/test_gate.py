@@ -251,19 +251,20 @@ class Gate(unittest.TestCase):
     def test_reconcile_keeps_the_busy_of_an_action_begun_during_the_probe(self):
         self.bs.set_target("unknown", "test")
         self.bs.set_supply(13.5, "on", by="test")
-        rid = self.approved()
         console = self.console()
+        begun = []
 
-        def probe():  # another console reconciled, and an action began, while this probe ran
+        def probe():  # another console reconciled, and an action was requested and began, while this probe ran
             self.bs.set_target("known", "reconciled at the operator console by alice")
-            self.bs.begin(rid, "deploy", D, os.getpid())
+            begun.append(self.approved())  # a request is for the target as it is when made (cc1.sh lock follow-up)
+            self.bs.begin(begun[0], "deploy", D, os.getpid())
             return {"qemu_running": True, "reachable": True}
 
         with mock.patch.object(console, "probe", probe), self.assertRaises(self.bs.GateError) as e:
             console.reconcile(yes=True, by="alice")
         self.assertIn("changed during the check", str(e.exception))
         t = self.bs.target()
-        self.assertEqual((t["state"], t.get("request")), ("busy", rid))
+        self.assertEqual((t["state"], t.get("request")), ("busy", begun[0]))
         self.assertEqual(self.reconcile_records(), [])
 
     def test_reconcile_refuses_when_the_unknown_changed_during_the_probe(self):
