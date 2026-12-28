@@ -4,15 +4,17 @@
 #
 # Validates the hw plugin with the official AI-DLC plugin tools and runs their compose test; on Kiro harnesses it also
 # composes the plugin into a copy of an install and checks where its steps land. Needs bun, python3 and a packaged
-# AI-DLC harness (in an aidlc-workflows checkout, `bun scripts/package.ts`, then dist/<harness>):
-#   tests/verify.sh <aidlc-workflows>/dist/kiro-ide kiro-ide
+# AI-DLC harness (in an aidlc-workflows checkout, `bun scripts/package.ts`, then dist/<harness>; or runtime/<harness>
+# from a release's aidlc-copy-runtime-<version>.tar.gz). The harness is named as `aidlc config --harness` takes it:
+# since 2.11.4, `kiro` (Kiro IDE and Kiro CLI v3) is the kiro-ide folder and `kiro-v2` (Kiro CLI V2) the kiro folder.
+#   tests/verify.sh <aidlc-workflows>/dist/kiro-ide kiro
 # Works on copies only and removes them; exits non-zero on the first failing step.
 set -euo pipefail
 dist=$(cd "${1:?packaged harness directory, for example dist/kiro-ide}" && pwd)
-harness=${2:?harness name: kiro, kiro-ide, claude, codex, ...}
+harness=${2:?harness name: kiro, kiro-v2, claude, codex, ...}
 plugin=$(cd "$(dirname "$0")/.." && pwd)
 case "$harness" in
-    kiro | kiro-ide) hdir=.kiro ;;
+    kiro | kiro-ide | kiro-v2) hdir=.kiro ;;
     claude) hdir=.claude ;;
     codex) hdir=.codex ;;
     cursor) hdir=.cursor ;;
@@ -33,8 +35,8 @@ bun "$tools/aidlc-plugin-test.ts" "$plugin" --install "$work/install-test" --har
 # The placement checks compose the way Kiro installs a plugin (folder drop, then the compose hook). Other harnesses
 # install through their host's plugin store; for them the official test above is the check.
 case "$harness" in
-    kiro | kiro-ide) ;;
-    *) echo "placement checks run on kiro and kiro-ide only; $harness: validate and compose test passed"; exit 0 ;;
+    kiro | kiro-ide | kiro-v2) ;;
+    *) echo "placement checks run on the Kiro harnesses only; $harness: validate and compose test passed"; exit 0 ;;
 esac
 bun "$tools/aidlc-plugin-build.ts" "$plugin" "$harness" "$work/build"
 cp -R "$dist" "$work/install"
