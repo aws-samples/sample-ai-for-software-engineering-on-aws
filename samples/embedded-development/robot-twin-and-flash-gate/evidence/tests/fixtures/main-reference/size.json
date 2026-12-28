@@ -1,0 +1,32 @@
+{
+  "check": "size",
+  "verdict": "PASS",
+  "commit": "fde3e9546f1d41de64f32b213035e23cc5b5d987",
+  "local": false,
+  "tier": "n/a",
+  "inputs": {
+    "build_result": {
+      "path": "/runs/r1/results/build.json",
+      "sha256": "31eaa886304d95c2890aedea87224fb51974a51d3f7225409c95590d5be60e68"
+    },
+    "controller_elf": {
+      "path": "/runs/r1/results/artifacts/rb1_fw.elf",
+      "sha256": "b574b31278a1abb2b89ddd3f002d6d9681d610da49864f00caf970a981fb5acb"
+    },
+    "controller_image": {
+      "path": "/runs/r1/results/artifacts/rb1_fw.bin",
+      "sha256": "9c1341f144c2afd5ad58789e46723cdc13416bcf7613836c50c540e09f429e39"
+    }
+  },
+  "details": {
+    "flash_bytes": 7436,
+    "flash_max": 169574,
+    "ram_bytes": 4448,
+    "ram_max": 58982
+  },
+  "reasons": [],
+  "tools": {},
+  "started": "2026-12-28T13:07:58Z",
+  "ended": "2026-12-28T13:07:58Z",
+  "summary": "flash 7436 B of 169574 B, RAM 4448 B of 58982 B"
+}

@@ -1,0 +1,50 @@
+{
+  "check": "trace",
+  "verdict": "BLOCKED",
+  "commit": "fde3e9546f1d41de64f32b213035e23cc5b5d987",
+  "local": false,
+  "tier": "n/a",
+  "inputs": {
+    "facts/parameters.yaml": {
+      "path": "/sample/knowledge/facts/parameters.yaml",
+      "sha256": "a9e64bb25a18e63927a7d14d786dc453a8bf7a746841577a0d65e428400c8c8f"
+    },
+    "facts/rules.yaml": {
+      "path": "/sample/knowledge/facts/rules.yaml",
+      "sha256": "e4d324920f5d1d1cca7d82dd7a083bc95e14b6bdc9fff3b650c2c0db05b10b47"
+    },
+    "requirement.md": {
+      "path": "/sample/knowledge/requirement.md",
+      "sha256": "a3238fd6efdcccd1d1fb75fb7531ce4ae1b14f69109f87e916c22f7580ce5617"
+    },
+    "tests/drive-tests.yaml": {
+      "path": "/sample/knowledge/tests/drive-tests.yaml",
+      "sha256": "e07889f46d481dd03798d2d16b3a1e4d878d90e663053ccf7dc3dea312efbd3c"
+    },
+    "tests/push-tests.yaml": {
+      "path": "/sample/knowledge/tests/push-tests.yaml",
+      "sha256": "db9887b5de651e267181cc11e4ff72dd6ab796387b921bf30ddbdb5185cf25f5"
+    }
+  },
+  "details": {
+    "fall": {
+      "requirement": "FALL-DEF",
+      "firmware": [
+        "FALL-STOP"
+      ],
+      "twin": "checked"
+    },
+    "twin_parameters": "checked: 42 citations in 4 files",
+    "frozen_files": 5,
+    "facts": 53,
+    "limits": 51,
+    "hazards": 12
+  },
+  "reasons": [
+    "the requirement and the push tests are not frozen yet: no checks/frozen.json [TR \u00a74.2]"
+  ],
+  "tools": {},
+  "started": "2026-12-28T13:07:59Z",
+  "ended": "2026-12-28T13:08:00Z",
+  "summary": "the citations hold; the requirement is not frozen yet"
+}

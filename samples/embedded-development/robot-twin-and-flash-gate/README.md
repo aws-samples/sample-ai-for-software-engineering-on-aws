@@ -397,7 +397,8 @@ been dry-run once.
    plan, trial start), the `twin` and `robot` servers, the motion switch and the tiered evidence page need changes to
    the app. This scenario gets its own app, started from a copy of the in-vehicle one; each scenario keeps its own
    copy of what both use, and the in-vehicle app is not changed.
-8. The evidence page generator; rehearsal guide and scorecard; one dry run with the time and credits it used.
+8. The evidence page generator ([`evidence/`](evidence/README.md), built); rehearsal guide and scorecard; one dry run
+   with the time and credits it used.
 9. Optional model-based profile: the Simulink model of the balance controller and actuator guard with the RB-1 plant
    model, the generated code, the recorded MIL inputs and outputs, the SIL and PIL runs (PIL on item 4's emulated
    board) and `checks/backtoback.sh`. It comes after items 2, 3 and 4, since it replaces part of item 2's firmware and
@@ -426,7 +427,7 @@ names, code, data or identifying details; no credentials or account identifiers;
 | `vendor/` | The four AI-DLC experts the roles use, copied from AI-DLC Workflows with its licence |
 | `setup.sh`, `cleanup.sh` | Build the containers and the emulated board and install the Kiro Crew app; remove what setup recorded |
 | `cloud/` | The optional AWS profile |
-| `evidence/` | Evidence page generator |
+| `evidence/` | Evidence page generator: the page of one independent rerun, every result by its tier, and its tests |
 | `rehearsal/` | One-day guide and scorecard; `seed-checks/`, answer keys for facilitators only |
 
 ## Prerequisites

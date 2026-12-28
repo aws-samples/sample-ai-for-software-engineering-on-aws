@@ -1,0 +1,67 @@
+{
+  "check": "build",
+  "verdict": "PASS",
+  "commit": "fde3e9546f1d41de64f32b213035e23cc5b5d987",
+  "local": false,
+  "tier": "n/a",
+  "inputs": {
+    "toolchain_file": {
+      "path": "/runs/r1/results/work/build/tree/cmake/arm-none-eabi.cmake",
+      "sha256": "c27b46982130466ea7c3a9d6dbf2e5f811584a22fdaee035ed1504305c068a72"
+    },
+    "controller_image": {
+      "path": "/runs/r1/results/artifacts/rb1_fw.bin",
+      "sha256": "9c1341f144c2afd5ad58789e46723cdc13416bcf7613836c50c540e09f429e39"
+    },
+    "controller_elf": {
+      "path": "/runs/r1/results/artifacts/rb1_fw.elf",
+      "sha256": "b574b31278a1abb2b89ddd3f002d6d9681d610da49864f00caf970a981fb5acb"
+    },
+    "controller_map": {
+      "path": "/runs/r1/results/artifacts/rb1_fw.map",
+      "sha256": "481d8ba91ec75bb90ee2212d37a0b6d0d8e4fbe8695195186782594d016e1e8f"
+    },
+    "twin_library": {
+      "path": "/runs/r1/results/artifacts/librb1_fil.so",
+      "sha256": "a64c5c7b8e04009814bc69ece5b410b4266ed58a6c22c1efcee1ec099524ce58"
+    }
+  },
+  "details": {
+    "controller_translation_units": 11,
+    "toolchain_archive_dirs": [
+      "/usr/lib/arm-none-eabi/newlib/thumb/v7-m/nofp",
+      "/usr/lib/gcc/arm-none-eabi/13.2.1/thumb/v7-m/nofp"
+    ],
+    "controller_compile_commands": "/runs/r1/results/work/build/controller/compile_commands.json",
+    "host_translation_units": 22,
+    "main_computer_app": "not in this release (build plan item 2, part 2)",
+    "artifacts": {
+      "controller_image": {
+        "path": "/runs/r1/results/artifacts/rb1_fw.bin",
+        "sha256": "9c1341f144c2afd5ad58789e46723cdc13416bcf7613836c50c540e09f429e39"
+      },
+      "controller_elf": {
+        "path": "/runs/r1/results/artifacts/rb1_fw.elf",
+        "sha256": "b574b31278a1abb2b89ddd3f002d6d9681d610da49864f00caf970a981fb5acb"
+      },
+      "controller_map": {
+        "path": "/runs/r1/results/artifacts/rb1_fw.map",
+        "sha256": "481d8ba91ec75bb90ee2212d37a0b6d0d8e4fbe8695195186782594d016e1e8f"
+      },
+      "twin_library": {
+        "path": "/runs/r1/results/artifacts/librb1_fil.so",
+        "sha256": "a64c5c7b8e04009814bc69ece5b410b4266ed58a6c22c1efcee1ec099524ce58"
+      }
+    },
+    "sbom": "/runs/r1/results/artifacts/rb1_fw.spdx.json"
+  },
+  "reasons": [],
+  "tools": {
+    "cmake": "cmake version 3.28.3",
+    "controller": "arm-none-eabi-gcc (15:13.2.rel1-2) 13.2.1 20231009",
+    "host": "cc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0"
+  },
+  "started": "2026-12-28T13:07:40Z",
+  "ended": "2026-12-28T13:07:44Z",
+  "summary": "rb1_fw.bin sha256 9c1341f144c2afd5ad58789e46723cdc13416bcf7613836c50c540e09f429e39, twin library sha256 a64c5c7b8e04009814bc69ece5b410b4266ed58a6c22c1efcee1ec099524ce58"
+}

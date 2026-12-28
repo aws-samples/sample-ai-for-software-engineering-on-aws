@@ -1,0 +1,77 @@
+{
+  "check": "unit",
+  "verdict": "PASS",
+  "commit": "fde3e9546f1d41de64f32b213035e23cc5b5d987",
+  "local": false,
+  "tier": "mock",
+  "inputs": {},
+  "details": {
+    "tests_run": 54,
+    "binaries": [
+      {
+        "binary": "test_fixed",
+        "tests": 4,
+        "passed": 4
+      },
+      {
+        "binary": "test_link",
+        "tests": 4,
+        "passed": 4
+      },
+      {
+        "binary": "test_calibration",
+        "tests": 3,
+        "passed": 3
+      },
+      {
+        "binary": "test_guard",
+        "tests": 3,
+        "passed": 3
+      },
+      {
+        "binary": "test_estimator",
+        "tests": 5,
+        "passed": 5
+      },
+      {
+        "binary": "test_controller",
+        "tests": 6,
+        "passed": 6
+      },
+      {
+        "binary": "test_boot",
+        "tests": 7,
+        "passed": 7
+      },
+      {
+        "binary": "test_firmware",
+        "tests": 16,
+        "passed": 16
+      },
+      {
+        "binary": "test_fil",
+        "tests": 3,
+        "passed": 3
+      },
+      {
+        "binary": "test_kat",
+        "tests": 2,
+        "passed": 2
+      },
+      {
+        "binary": "test_fil_ctypes",
+        "tests": 1,
+        "passed": 1
+      }
+    ],
+    "sanitizers": "address,undefined"
+  },
+  "reasons": [],
+  "tools": {
+    "cmake": "cmake version 3.28.3",
+    "host": "cc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0"
+  },
+  "started": "2026-12-28T13:07:51Z",
+  "ended": "2026-12-28T13:07:57Z",
+  "summary": "54 tests in 11 binaries passed with -fsanitize=address,undefined"
+}

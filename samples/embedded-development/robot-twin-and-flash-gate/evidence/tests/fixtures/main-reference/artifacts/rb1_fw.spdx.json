@@ -1,0 +1,91 @@
+{
+  "spdxVersion": "SPDX-2.3",
+  "dataLicense": "CC0-1.0",
+  "SPDXID": "SPDXRef-DOCUMENT",
+  "name": "rb1-controller-image",
+  "documentNamespace": "https://spdx.org/spdxdocs/rb1-controller-2f22509b-c0c6-50c4-9ad4-2b429ca1cf4d",
+  "creationInfo": {
+    "created": "2026-12-28T13:07:44Z",
+    "creators": [
+      "Tool: rb1 tools/make-sbom.py"
+    ],
+    "comment": "Built from source commit fde3e9546f1d41de64f32b213035e23cc5b5d987"
+  },
+  "files": [
+    {
+      "fileName": "./rb1_fw.bin",
+      "SPDXID": "SPDXRef-File-image",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "9c1341f144c2afd5ad58789e46723cdc13416bcf7613836c50c540e09f429e39"
+        },
+        {
+          "algorithm": "SHA1",
+          "checksumValue": "6d37a19811fdc5e3c45cd8ca2ba61b5953d1feb2"
+        }
+      ]
+    }
+  ],
+  "packages": [
+    {
+      "name": "rb1-firmware",
+      "SPDXID": "SPDXRef-Package-rb1-firmware",
+      "versionInfo": "1.0.0",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT-0",
+      "licenseDeclared": "MIT-0",
+      "comment": "src/"
+    },
+    {
+      "name": "newlib-nano",
+      "SPDXID": "SPDXRef-Package-newlib-nano",
+      "versionInfo": "4.4.0.20231231",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "LicenseRef-newlib-per-file",
+      "licenseDeclared": "LicenseRef-newlib-per-file",
+      "comment": "Ubuntu 24.04 package libnewlib-arm-none-eabi; from libc_nano.a, memcpy (newlib/libc/machine/arm/memcpy-armv7m.S), memset, memcmp (newlib/libc/string)"
+    },
+    {
+      "name": "libgcc",
+      "SPDXID": "SPDXRef-Package-libgcc",
+      "versionInfo": "13.2.rel1",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "GPL-3.0-or-later WITH GCC-exception-3.1",
+      "licenseDeclared": "GPL-3.0-or-later WITH GCC-exception-3.1",
+      "comment": "Ubuntu 24.04 package gcc-arm-none-eabi; 64-bit division helpers (_aeabi_ldivmod.o, _udivmoddi4.o, _dvmd_tls.o)"
+    }
+  ],
+  "relationships": [
+    {
+      "spdxElementId": "SPDXRef-DOCUMENT",
+      "relationshipType": "DESCRIBES",
+      "relatedSpdxElement": "SPDXRef-File-image"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-image",
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-Package-rb1-firmware"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-image",
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-Package-newlib-nano"
+    },
+    {
+      "spdxElementId": "SPDXRef-File-image",
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-Package-libgcc"
+    }
+  ],
+  "hasExtractedLicensingInfos": [
+    {
+      "licenseId": "LicenseRef-newlib-per-file",
+      "name": "LicenseRef-newlib-per-file",
+      "extractedText": "newlib is a collection of files under several licences, each stated in its source file and summarised in the package's copyright file (libnewlib-arm-none-eabi, Ubuntu 24.04). The files this image links, memcpy-armv7m.S, memset.c and memcmp.c, are under BSD-style licences."
+    }
+  ]
+}
