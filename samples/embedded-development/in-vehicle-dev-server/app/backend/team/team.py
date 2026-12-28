@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from . import bench as bench_mod
-from . import checks, gitwork, messages
+from . import checks, gitwork, messages, resultfiles
 from . import commits as commits_mod
 from . import delivery as delivery_mod
 from . import servers as servers_mod
@@ -1816,7 +1816,8 @@ class TeamRun:
             if busy:
                 self._bench_hold("hold.servers", {"why": busy})
                 return
-            if b["step"] == "deploy" and not servers_mod.on(self.team) and not Path(b["artifact"]).is_file():
+            if (b["step"] == "deploy" and not servers_mod.on(self.team)
+                    and not resultfiles.is_plain(b["artifact"], Path(self.s["repo"]).parent)):
                 self._bench_hold("hold.no_artifact", {"artifact": b["artifact"]})
                 return
             b["running"] = b["step"]
@@ -1936,9 +1937,9 @@ class TeamRun:
         for phase in ("before_bench", "after_bench"):
             rows += (await self.d.run_tests(Path(self.s["run_wt"]), self._tested_team(), phase=phase, **common))["checks"]
         limits = {c["name"]: c["max_rounds"] for c in self.team["checks"]}
-        (results / "repair-rounds.json").write_text(json.dumps(  # TR §5.2: the limits in use, with the run
+        resultfiles.write_text(results / "repair-rounds.json", json.dumps(  # TR §5.2: the limits in use, with the run
             {"rounds": self.s["tests"].get("rounds") or {}, "limits": limits,
-             "granted": self.s["tests"].get("granted") or {}}, ensure_ascii=False) + "\n", encoding="utf-8")
+             "granted": self.s["tests"].get("granted") or {}}, ensure_ascii=False) + "\n")
         release = (await self.d.run_tests(Path(self.s["run_wt"]), self._tested_team(), phase="release", **common))["checks"]
         page = None
         if self.team.get("evidence_page"):

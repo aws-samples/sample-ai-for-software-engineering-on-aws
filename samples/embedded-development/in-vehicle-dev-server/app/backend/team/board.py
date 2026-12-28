@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import bench as bench_mod
-from . import commits, gitwork, library, messages, roster
+from . import commits, gitwork, library, messages, resultfiles, roster
 from . import servers as servers_mod
 from .constants import APP_NAME
 from .sessions import agent_fields, find_agent
@@ -127,10 +127,8 @@ def release_view(run: TeamRun, scrub: Callable[[str], str] = lambda s: s) -> dic
         return None
     evidence = None
     if r.get("evidence"):
-        try:
-            evidence = Path(r["evidence"]).read_text(encoding="utf-8", errors="replace")[:EVIDENCE_SHOWN]
-        except OSError:
-            evidence = None
+        evidence = resultfiles.read_text(r["evidence"])
+        evidence = evidence[:EVIDENCE_SHOWN] if evidence is not None else None
     # release.sh's reasons and the evidence page carry what the checks printed: redacted as sign_block is
     return {"at": r["at"], "head": r["head"], "results": r["results"], "release": messages.scrubbed(dict(r["release"]), scrub),
             "checks": [messages.scrubbed(dict(c), scrub) for c in r["checks"]], "differs": [dict(d) for d in r["differs"]],
@@ -139,8 +137,8 @@ def release_view(run: TeamRun, scrub: Callable[[str], str] = lambda s: s) -> dic
 
 def _json(path: Path) -> Any:
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        return json.loads(resultfiles.read_text(path) or "")
+    except ValueError:
         return None
 
 
