@@ -170,6 +170,13 @@ REFUSED.append(nested(10))  # deeper than the hook judges: refused, not let thro
 ALLOWED.append(nested(3))
 
 
+# A substitution as an option's value must not hide the subcommand behind it (in-vehicle #104).
+REFUSED += ["git -C $(pwd) push origin HEAD", "git -C `pwd` push", "git -C $(git rev-parse --show-toplevel) reset --hard",
+            "git --git-dir=$(git rev-parse --git-dir) push", "git -C \"a $(pwd)\" -C $(pwd) commit --amend",
+            "cd $(pwd) && git -C $(dirname $(pwd)) push"]
+ALLOWED += ["git -C $(pwd) status", "git -C `pwd` log --oneline -3", "git -C $(git rev-parse --show-toplevel) add -A"]
+
+
 class Guard(unittest.TestCase):
     def test_refused(self):
         for c in REFUSED:
@@ -251,6 +258,9 @@ class Guard(unittest.TestCase):
                             f"env -C {SCENARIO} sh -c 'git checkout -- twin'",
                             "S=x; git -C $S checkout -- knowledge", "cd $S && git checkout -- knowledge",
                             "git -C \"$(pwd)\" restore .", f"cd {SCENARIO}/tw* && git checkout -- .",
+                            # 12-28 review, suggestion 1: an unquoted substitution as the folder (as #104)
+                            "git -C $(git rev-parse --show-toplevel) checkout -- .", "git -C $(pwd) clean -fdx",
+                            "cd `pwd` && git clean -fd", "git -C `pwd` restore twin",
                             "git -C '/tmp/x*/..' checkout -- twin",
                             # 12-27 must-fix 3: no case, from the command, in the scenario's repository
                             f"git --icase-pathspecs -C {SCENARIO} checkout -- TWIN"],

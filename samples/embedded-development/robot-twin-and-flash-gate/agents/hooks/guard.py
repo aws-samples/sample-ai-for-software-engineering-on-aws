@@ -452,7 +452,16 @@ def judge_command(command, states, runs, depth=0, cwd=None):
         why = judge_command(text, states, runs, depth + 1, cwd)
         if why:
             return why
-    return judge_words(command, states, runs, depth, cwd)
+    why = judge_words(command, states, runs, depth, cwd)
+    if why or not inner:
+        return why
+    # Judged once more with each substitution as one word: the split at `(` or a backtick would otherwise part
+    # `git -C $(pwd) push` from its subcommand (as the in-vehicle hook, #104).
+    masked = command
+    # Longest first: masking an inner `$(pwd)` first would change the text of an outer substitution that holds it.
+    for text in sorted(inner, key=len, reverse=True):
+        masked = masked.replace("$(" + text + ")", "$SUB").replace("`" + text + "`", "$SUB")
+    return judge_words(masked, states, runs, depth, cwd) if masked != command else None
 
 
 def close_paren(s, j):
