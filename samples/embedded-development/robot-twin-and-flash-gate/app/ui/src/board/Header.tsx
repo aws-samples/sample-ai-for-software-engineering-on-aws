@@ -623,7 +623,9 @@ export function GateDialog({ label, who = '', decision, preset, presetRisk, askR
       setErr(tr('board.Header.130'))
       return
     }
-    // the button is off: trace.sh would still block (D4), or a file changed since the dialog opened (S2)
+    // the button is off: trace.sh would still block (D4), or a file changed since the dialog opened (S2). A second
+    // line only: React runs no onClick on a disabled button, so no UI test reaches this guard; what stops other hashes
+    // is the button's disabled attribute (robot.test.tsx) and the server's refusal (test_freeze.py, hashes not shown)
     if (freeze && approve && (!freeze.approvable || stale)) return
     if (freeze && approve && !by.trim()) {
       setErr(tr('board.Freeze.needName'))

@@ -3,7 +3,7 @@
  * robot panel that shows each flash or test move waiting at the operator console with the console command, and has no
  * button that approves it.
  */
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, test, vi } from 'vitest'
 import { apiCalls, setApiRoutes } from '../test/stubs/app-sdk'
@@ -147,8 +147,10 @@ describe('需求冻结 (D4, D5)', () => {
     const files = within(dialog).getByTestId('kt-freeze-files')
     expect(files).toHaveTextContent('b2b2b2b2b2b2b2b2…')
     expect(files).not.toHaveTextContent('e5e5e5e5')
+    // The button is disabled, and React runs no onClick on a disabled button, so this click does not reach the
+    // handler: the guard in Header.tsx's confirm is not tested here, only the disabled attribute; behind both, the
+    // server refuses hashes that are not those shown (test_freeze.py)
     await user.click(button)
-    fireEvent.click(button) // also past user-event's own check for a disabled button
     await new Promise((r) => setTimeout(r, 100))
     const posts = apiCalls.filter((c) => c.method === 'POST')
     expect(posts.map((c) => JSON.stringify(c.body)).join('\n')).not.toContain('e5e5e5e5') // not the poll's hashes
