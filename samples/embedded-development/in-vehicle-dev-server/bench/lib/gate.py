@@ -12,7 +12,8 @@
   gate.py can-power                              exit 0 when QEMU may be started or stopped (target off or known)
   gate.py fresh-boot | off | unknown --why W     target state changes made by the bench itself
   gate.py record EVENT [--detail D]              one more entry in the action record
-  gate.py hold -- COMMAND...                     COMMAND with the state lock held; refused while an action runs
+  gate.py hold [--brief] -- COMMAND...           COMMAND with the state lock held; refused while an action runs
+                                                 (--brief: the refusal names the action only)
   gate.py held                                   exit 0 inside such a COMMAND
 """
 import argparse
@@ -30,6 +31,7 @@ def main():
     ap.add_argument("--why", default="")
     ap.add_argument("--pid", type=int, default=0)
     ap.add_argument("--since", default=None)
+    ap.add_argument("--brief", action="store_true")
     a = ap.parse_args()
     try:
         if a.cmd == "authorize":
@@ -54,7 +56,7 @@ def main():
         elif a.cmd == "hold":
             if not a.args:
                 raise ValueError
-            return bs.hold(a.args)
+            return bs.hold(a.args, a.brief)
         elif a.cmd == "held":
             return 0 if bs.holds_lock() else 1
         elif a.cmd == "statedir":

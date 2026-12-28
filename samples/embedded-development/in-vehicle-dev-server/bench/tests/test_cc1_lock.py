@@ -8,6 +8,7 @@ and a bench state directory of the test's own. No QEMU, no Docker: the PATH the 
     python3 bench/tests/test_cc1_lock.py
 """
 import importlib
+import json
 import os
 import pathlib
 import shutil
@@ -26,7 +27,8 @@ CC1, GATE = BENCH / "cc1.sh", BENCH / "lib" / "gate.py"
 # The stand-in docker: records each call, keeps "the container" as a file, answers the few things cc1.sh asks the
 # target over ssh, and pauses at a step named in FAKE_PAUSE until the test writes go-<step>.
 FAKE_DOCKER = r'''#!PYTHON
-import json, os, pathlib, sys, time
+import json, os, pathlib, signal, sys, time
+signal.signal(signal.SIGINT, signal.SIG_DFL)  # as the docker CLI: a Ctrl-C ends it, with no Python traceback
 root = pathlib.Path(os.environ["FAKE_ROOT"])
 args = sys.argv[1:]
 with open(root / "docker.log", "a") as f:
@@ -44,8 +46,11 @@ if cmd == "inspect":
 elif cmd == "rm":
     pause("rm")
     (root / "running").unlink(missing_ok=True)
+elif cmd == "build":
+    pause("build")
 elif cmd == "run":
     (root / "running").touch()
+    pause("run")  # the new container is there, and cc1.sh has not yet recorded it
     if os.environ.get("FAKE_LINGER"):  # a helper that outlives the CLI, with the CLI's descriptors
         import subprocess
         h = subprocess.Popen(["sleep", "30"], close_fds=False, start_new_session=True, stdin=subprocess.DEVNULL,
@@ -109,7 +114,7 @@ class Cc1Lock(unittest.TestCase):
             if p.poll() is None:
                 p.kill()
                 p.wait()
-        for step in ("rm", "replay"):
+        for step in ("rm", "replay", "run", "build"):
             (self.root / f"go-{step}").touch()
         time.sleep(0.1)
         self.tmp.cleanup()
@@ -219,16 +224,173 @@ class Cc1Lock(unittest.TestCase):
         r = self.cc1("stop", extra={"CC1_LOCK_TIMEOUT_S": "1"})
         self.assertEqual((r.returncode, r.stdout.strip()), (0, "stopped"), r.stderr)
 
-    def test_a_signal_to_the_owner_commands_pid_reaches_the_command(self):
+    def test_an_interrupted_start_or_stop_leaves_the_target_unknown_and_refuses_a_waiting_approval(self):
+        """From glayyiyi's review of 076f1a6: target.json and its since changed only at fresh-boot / off, so a signal
+        between `docker run` and fresh-boot left a pristine container with the old known state and since, and an
+        approved restart that waited still passed begin (and would record "restarted with <digest>"). The signal goes
+        to the pid the caller has (after the exec, gate.py hold), at either step, SIGTERM and SIGINT."""
+        for cmd, step in (("start", "run"), ("start", "rm"), ("stop", "rm")):
+            for sig in (signal.SIGTERM, signal.SIGINT):
+                with self.subTest(cmd=cmd, step=step, sig=sig.name):
+                    self.ready()
+                    since = self.bs.target()["since"]
+                    r = self.bs.new_request("restart", D)
+                    self.approve(r["id"])
+                    for f in (f"at-{step}", f"go-{step}"):
+                        (self.root / f).unlink(missing_ok=True)
+                    owner = self.cc1_async(cmd, extra={"FAKE_PAUSE": step})
+                    self.wait_for(f"{cmd} at docker {step}", lambda: (self.root / f"at-{step}").exists())
+                    owner.send_signal(sig)
+                    time.sleep(0.3)
+                    (self.root / f"go-{step}").touch()  # a stand-in docker the signal did not reach goes on
+                    out, err = owner.communicate(timeout=15)
+                    self.assertNotIn("Traceback", err)
+                    self.assertNotEqual(owner.returncode, 0)
+                    time.sleep(0.5)
+                    t = self.bs.target()
+                    self.assertEqual(t["state"], "unknown", t)
+                    self.assertNotEqual(t["since"], since)
+                    self.assertIn(f"bench/cc1.sh {cmd}", t["why"])
+                    b = subprocess.run([sys.executable, str(GATE), "begin", r["id"], "restart", D, "--pid",
+                                        str(self.live_pid())], env=self.env, capture_output=True, text=True,
+                                       timeout=20)
+                    self.assertEqual(b.returncode, 1, b.stdout)
+                    self.assertIn("the target is unknown", b.stderr)
+                    self.assertNotEqual(self.bs.target()["state"], "busy")
+
+    def test_start_builds_before_it_takes_the_lock(self):
+        """From glayyiyi's review of 076f1a6: start held the state lock through `docker build`, which on a cold cache
+        can outlast CC1_LOCK_TIMEOUT_S, so an approved action's begin was refused. The build and the volumes come
+        first; the begin waits for nothing (and start, now under the lock, is refused as the action runs)."""
         self.ready()
-        owner = self.cc1_async("stop", extra={"FAKE_PAUSE": "rm"})
-        self.wait_for("stop at docker rm", lambda: (self.root / "at-rm").exists())
-        owner.terminate()  # the pid the caller has: after the exec, gate.py hold
-        out, err = owner.communicate(timeout=10)
-        self.assertNotIn("Traceback", err)
-        (self.root / "go-rm").touch()
-        time.sleep(1)
-        self.assertEqual(self.bs.target()["state"], "known")  # the script did not go on to `gate off`
+        r = self.bs.new_request("deploy", D)
+        self.approve(r["id"])
+        owner = self.cc1_async("start", extra={"FAKE_PAUSE": "build"})
+        self.wait_for("start at docker build", lambda: (self.root / "at-build").exists())
+        t0 = time.monotonic()
+        b = subprocess.run([sys.executable, str(GATE), "begin", r["id"], "deploy", D, "--pid", str(self.live_pid())],
+                           env={**self.env, "CC1_LOCK_TIMEOUT_S": "1"}, capture_output=True, text=True, timeout=20)
+        self.assertEqual(b.returncode, 0, b.stderr)
+        self.assertLess(time.monotonic() - t0, 1)
+        (self.root / "go-build").touch()
+        out, err = owner.communicate(timeout=30)
+        self.assertEqual(owner.returncode, 1)
+        self.assertIn("deploy of", err)
+        self.assertEqual([c[0] for c in self.calls()], ["build", "volume", "volume"])  # no rm, no run
+        self.assertEqual(self.bs.target()["state"], "busy")
+        self.bs.end(r["id"], True, "test")
+
+    def test_stop_vstatd_refused_during_an_action_names_no_approver_pid_or_request(self):
+        """From glayyiyi's review of 076f1a6: stop-vstatd needs no approval, but its refusal named the approver, the
+        process and the request. It says what runs and what to do; start, stop and reset keep the long text."""
+        self.ready()
+        rid = self.busy_with("replay")
+        pid = self.bs.target()["pid"]
+        r = self.cc1("stop-vstatd")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn(f"replay of {D[:12]} is in progress", r.stderr)
+        for word in ("approved by", "requested by", "alice", rid, str(pid), "pid"):
+            self.assertNotIn(word, r.stderr, word)
+        r = self.cc1("reset")
+        self.assertIn(f"approved by alice, bench/cc1.sh pid {pid}", r.stderr)
+        self.bs.end(rid, True, "test")
+
+    def signals_child(self):
+        """A command for gate.py hold that writes down the SIGINTs and SIGTERMs it gets in its first second after the
+        first one. → (argv, the file it writes them to)."""
+        out = self.root / "signals.txt"
+        code = ("import pathlib, signal, sys, time\n"
+                "out = pathlib.Path(sys.argv[1]); got = []\n"
+                "for s in (signal.SIGINT, signal.SIGTERM, signal.SIGQUIT):\n"
+                "    signal.signal(s, lambda k, _: got.append(signal.Signals(k).name))\n"
+                "(out.parent / 'child-ready').touch()\n"
+                "end = time.time() + 15\n"
+                "while not got and time.time() < end:\n"
+                "    time.sleep(0.02)\n"
+                "time.sleep(1)\n"
+                "out.write_text(' '.join(got))\n")
+        return [sys.executable, "-c", code, str(out)], out
+
+    def test_ctrl_c_reaches_the_command_under_hold_once(self):
+        """From glayyiyi's review of 076f1a6: on Ctrl-C the terminal sent SIGINT to the process group, the command
+        included, and hold forwarded it once more. A terminal of the test's own (a pty) sends the Ctrl-C."""
+        import pty
+        argv, out = self.signals_child()
+        pid, master = pty.fork()
+        if pid == 0:  # the child: gate.py hold, the session leader of the pty, as a person's shell would run it
+            try:
+                os.execve(sys.executable, [sys.executable, str(GATE), "hold", "--", *argv], self.env)
+            finally:
+                os._exit(127)
+        try:
+            self.wait_for("the command under hold", lambda: (self.root / "child-ready").exists())
+            os.write(master, b"\x03")  # Ctrl-C
+            _, status = os.waitpid(pid, 0)
+        finally:
+            os.close(master)
+        self.assertEqual(out.read_text(), "SIGINT")
+        self.assertEqual(os.waitstatus_to_exitcode(status), 0)
+
+    def test_a_signal_to_hold_or_its_process_group_reaches_the_command_once(self):
+        """The inputs beside the review's: SIGTERM, SIGINT and SIGQUIT (Ctrl-\\) to hold's pid (a caller's terminate()),
+        and SIGTERM to hold's process group (as the bench server stops what it started, os.killpg)."""
+        for sig, group in ((signal.SIGTERM, False), (signal.SIGINT, False), (signal.SIGTERM, True),
+                           (signal.SIGQUIT, False)):
+            with self.subTest(sig=sig.name, group=group):
+                argv, out = self.signals_child()
+                for f in (out, self.root / "child-ready"):
+                    f.unlink(missing_ok=True)
+                p = subprocess.Popen([sys.executable, str(GATE), "hold", "--", *argv], env=self.env,
+                                     start_new_session=True, stdin=subprocess.DEVNULL)
+                self.procs.append(p)
+                self.wait_for("the command under hold", lambda: (self.root / "child-ready").exists())
+                os.killpg(p.pid, sig) if group else p.send_signal(sig)
+                self.assertEqual(p.wait(timeout=15), 0)
+                self.assertEqual(out.read_text(), sig.name)
+
+    def test_a_signal_before_the_command_starts_still_reaches_it(self):
+        """From glayyiyi's review of 076f1a6: hold installed its handlers after Popen, so a signal in between killed
+        hold and left the command running with the lock. The stand-in Popen gets one just before it starts it."""
+        code = ("import os, signal, subprocess, sys; sys.path.insert(0, sys.argv[1]); import benchstate as bs\n"
+                "real = subprocess.Popen\n"
+                "def popen(*a, **k):\n"
+                "    os.kill(os.getpid(), signal.SIGTERM)\n"
+                "    return real(*a, **k)\n"
+                "bs.subprocess.Popen = popen\n"
+                "print(bs.hold(['sleep', '10']), flush=True)\n")
+        t0 = time.monotonic()
+        r = subprocess.run([sys.executable, "-c", code, str(BENCH / "lib")], env=self.env, capture_output=True,
+                           text=True, timeout=30)
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, str(128 + signal.SIGTERM)), r.stderr)
+        self.assertLess(time.monotonic() - t0, 5)
+
+    def test_the_owner_commands_run_without_the_scripts_exec_bit(self):
+        """From glayyiyi's review of 076f1a6: the re-exec under hold ran cc1.sh as a program, so a cc1.sh without its
+        exec bit (or a bash other than the one that ran it) failed. It runs with the bash that ran it."""
+        copy = self.root / "bench-copy"
+        shutil.copytree(BENCH / "lib", copy / "lib", ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copy(CC1, copy / "cc1.sh")
+        (copy / "cc1.sh").chmod(0o644)
+        self.ready()
+        r = subprocess.run(["bash", str(copy / "cc1.sh"), "stop"], env=self.env, capture_output=True, text=True,
+                           timeout=40, stdin=subprocess.DEVNULL)
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "stopped"), r.stderr)
+
+    def test_an_approval_request_with_no_target_since_is_refused(self):
+        """From glayyiyi's review of 076f1a6 (7): a request written before target_since existed is refused at begin
+        and its approval is not used."""
+        self.ready()
+        r = self.bs.new_request("restart", D)
+        path = self.state / "requests" / f"{r['id']}.json"
+        req = json.loads(path.read_text())
+        del req["target_since"]
+        path.write_text(json.dumps(req))
+        self.approve(r["id"])
+        with self.assertRaises(self.bs.GateError) as e:
+            self.bs.begin(r["id"], "restart", D, self.live_pid())
+        self.assertIn("the target changed while request", str(e.exception))
+        self.assertFalse((self.state / "decisions" / f"{r['id']}.used").exists())
+        self.assertEqual(self.bs.target()["state"], "known")
 
     # ---- an approved action in progress: refused, nothing changed ----
     def test_refused_while_an_approved_action_runs(self):
@@ -241,6 +403,9 @@ class Cc1Lock(unittest.TestCase):
                 for cmd in ("start", "stop", "reset", "stop-vstatd"):
                     r = self.cc1(cmd)
                     self.assertEqual(r.returncode, 1, (cmd, r.stdout))
+                    if cmd == "stop-vstatd":  # no approval needed: the action only (review of 076f1a6)
+                        self.assertIn(f"{action} of {D[:12]} is in progress; try again", r.stderr, cmd)
+                        continue
                     self.assertIn(f"{action} of {D[:12]} is in progress (request {rid}", r.stderr, cmd)
                     self.assertIn("requested by alice (stand-in)", r.stderr, cmd)
                     self.assertIn("approved by alice", r.stderr, cmd)

@@ -97,10 +97,17 @@ format of [checks/README.md](../checks/README.md#run-and-baseline-directories), 
 - **One action at a time.** A second action is refused while one is running.
 - **No owner command during an action.** `start`, `stop`, `reset` and `stop-vstatd` hold the state lock
   (`target.lock`) from their check to their last state change, and are refused while a physical action runs; the
-  refusal names the action, its request, who requested and approved it, and its process. An approval is for the target
+  refusal of `start`, `stop` and `reset` names the action, its request, who requested and approved it, and its
+  process, and that of `stop-vstatd` (no approval needed) only the action. An approval is for the target
   as it was when the action made its checks: any change of it before the action begins (a `start`, `stop`, reconcile
-  or another action) refuses it. A lock
-  kept longer than `CC1_LOCK_TIMEOUT_S` (default 60 s) is a refusal; one whose holder died is free again.
+  or another action) refuses it. `start` and `stop` record the target `unknown` before they touch the container, so
+  one stopped before its end leaves it `unknown` for a reconcile. `reset` and `stop-vstatd` do not change the
+  target's state or its `since` (a `reset` that finds an installed build other than the approved one makes it
+  `unknown`), so an approval made before them can still begin. `start` builds the runner image and
+  creates its volumes before it takes the lock. A lock
+  kept longer than `CC1_LOCK_TIMEOUT_S` (default 60 s) is a refusal; one whose holder died is free again. A signal to
+  an owner command's process (SIGINT, SIGTERM, SIGHUP, SIGQUIT) reaches the command once: it runs in a process group of
+  its own, so a SIGKILL of the caller's process group does not reach it, and it ends on its own under the lock.
 - **Unknown after an interruption.** If `cc1.sh` fails or is killed during an action, the target is `unknown`. Only
   reads and a reconcile at the console are accepted until a person has checked it. Nothing is retried.
 - **Reconcile from unknown only.** It records `known` when QEMU runs and the target answers, `off` when QEMU does not
@@ -127,8 +134,9 @@ limits, KL15 off, supply change after the approval, the digest prefix, refusal, 
 digest, one-time approvals, one action at a time, interrupted and failed actions, reconcile, the record only growing,
 scripted scenarios and the state directory's mode. `python3 bench/tests/test_cc1_lock.py` runs `cc1.sh` with a
 stand-in `docker` and a state directory of its own: the owner commands while a deploy, restart or replay runs, an
-action beginning between a `stop` or `start` and its check, a `start` while a request waits, and a lock whose holder
-died or keeps it.
+action beginning between a `stop` or `start` and its check, a `start` while a request waits, a `start` or `stop`
+stopped by SIGTERM or SIGINT mid-way, the build before the lock, Ctrl-C and other signals under the lock, a request
+with no `target_since`, and a lock whose holder died or keeps it.
 
 ## Measured
 

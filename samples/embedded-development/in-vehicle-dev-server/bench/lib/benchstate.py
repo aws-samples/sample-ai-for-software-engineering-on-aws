@@ -167,17 +167,33 @@ def busy_why(t):
             "for a reconcile at the operator console")
 
 
-def hold(argv):
+def hold(argv, brief=False):
     """Runs a bench owner command (cc1.sh start, stop, reset, stop-vstatd) with the state lock held from its check
-    to its last state change, so no physical action begins or ends in between. Refused while an action runs."""
+    to its last state change, so no physical action begins or ends in between. Refused while an action runs; *brief*:
+    the refusal names only the action (stop-vstatd, which needs no approval)."""
     with locked() as fd:
         t = target()
         if t["state"] == "busy":
-            raise GateError(busy_why(t))
-        p = subprocess.Popen(argv, env={**os.environ, "CC1_STATE_LOCK_FD": str(fd)}, pass_fds=(fd,))
-        sigs = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)  # the caller's pid is this process: pass them on
-        old = {s: signal.signal(s, lambda n, _: p.send_signal(n)) for s in sigs}
+            raise GateError(f"{t.get('action')} of {t.get('digest', '')[:12]} is in progress; try again when it has "
+                            "ended (bench/cc1.sh target)" if brief else busy_why(t))
+        # The caller's pid is this process: its signals are passed on to the command's process group, which is of its
+        # own, so a Ctrl-C (the terminal's group) or a killpg of ours reaches the command once, not also directly.
+        # The handlers are in place before the command starts; a signal before it exists is passed on once it does.
+        p, early = None, []
+
+        def pass_on(n, _):
+            if p is None:
+                early.append(n)
+                return
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(p.pid, n)
+        sigs = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)  # SIGKILL cannot be passed on
+        old = {s: signal.signal(s, pass_on) for s in sigs}
         try:
+            p = subprocess.Popen(argv, env={**os.environ, "CC1_STATE_LOCK_FD": str(fd)}, pass_fds=(fd,),
+                                 start_new_session=True)
+            for n in early:
+                pass_on(n, None)
             rc = p.wait()
         finally:
             for s, h in old.items():

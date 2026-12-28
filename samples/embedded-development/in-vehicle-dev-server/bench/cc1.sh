@@ -48,9 +48,13 @@ physical() {  # physical <action> <digest> <detail> <the target's since before t
   gate begin "$rid" "$1" "$2" --pid $$ || exit 1
   active=$rid
 }
-# The rest of this command under the state lock: this script runs again inside gate.py hold, which refuses it while
-# a physical action runs; no action begins or ends until it is done.
-owner() { gate held || exec python3 "$here/lib/gate.py" hold -- "$here/${0##*/}" "$@"; }
+# The rest of this command under the state lock: this script runs again inside gate.py hold, with the bash that runs
+# it now, which refuses it while a physical action runs; no action begins or ends until it is done. --brief: the
+# refusal names no request, approver or process (stop-vstatd, which needs no approval).
+owner() {
+  local brief=""; [[ $1 == --brief ]] && { brief=--brief; shift; }
+  gate held || exec python3 "$here/lib/gate.py" hold $brief -- "$BASH" "$here/${0##*/}" "$@"
+}
 # Under it, Docker and what Docker starts do not get the lock's descriptor: a helper that outlived this command would
 # keep the lock.
 docker() {
@@ -115,7 +119,7 @@ case ${1:-} in
     done_ok "replay $replay_id to $out"
     ;;
   stop-vstatd)
-    owner "$@"
+    owner --brief "$@"
     need_running; gate target >/dev/null || { echo "refused: reconcile at the operator console first" >&2; exit 1; }
     target_sh 'systemctl stop vstatd'
     gate record stop-vstatd --detail "systemctl stop vstatd"
@@ -136,11 +140,16 @@ case ${1:-} in
   status)  docker ps -a --filter "name=^$NAME$" --format '{{.Names}} {{.Status}}'; in_runner cat /state/qemu-command.txt 2>/dev/null || true
            echo "target: $(gate target 2>/dev/null)"; echo "supply: $(gate supply)" ;;
   start)
+    # the image and the volumes before the lock: a build on a cold cache can outlast CC1_LOCK_TIMEOUT_S, and an
+    # approved action's begin would be refused meanwhile; neither changes the container or the target
+    gate held || { docker build -q -t cc1-bench-runner "$here/runner" >/dev/null
+                   for v in cc1-run cc1-bench-secrets; do docker volume create "$v" >/dev/null; done; }
     owner "$@"; shift_n=$SHIFT_DEFAULT
     [[ ${2:-} == --shift ]] && shift_n=${3:?}
     gate can-power || exit 1
-    docker build -q -t cc1-bench-runner "$here/runner" >/dev/null
-    for v in cc1-run cc1-bench-secrets; do docker volume create "$v" >/dev/null; done
+    # unknown (and a new since) before Docker is touched: stopped between here and fresh-boot, the target stays
+    # unknown for a reconcile, and an approval made for the target before this start cannot begin
+    gate unknown --why "bench/cc1.sh start began changing the container and did not finish"
     docker rm -f "$NAME" >/dev/null 2>&1 || true
     docker run -d --name "$NAME" -e CC1_ICOUNT_SHIFT="$shift_n" \
       -v "$here":/bench:ro -v cc1-images:/images:ro -v cc1-run:/state -v cc1-bench-secrets:/secrets \
@@ -159,6 +168,7 @@ case ${1:-} in
     ;;
   stop)
     owner "$@"; gate can-power || exit 1
+    gate unknown --why "bench/cc1.sh stop began removing the container and did not finish"  # as start
     docker rm -f "$NAME" >/dev/null 2>&1 || true
     gate off --why "stopped by the bench owner"
     echo stopped
