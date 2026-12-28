@@ -47,6 +47,10 @@ FALL_WORD = re.compile(r"\bfall(?:s|ing)?\b(?!\s+stop)", re.I)
 FALL_STOP_WORD = re.compile(r"\bfall stop\b", re.I)
 ANGLE = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s*(?:°|degrees?\b|deg\b)")
 HOLD = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s*(ms|s)\b")
+# "within 0.25 s of STABLE-DEF's 2.0 s": a tolerance round the named fact's own value, not a value of its own.
+WITHIN = re.compile(r"\bwithin\s+$", re.I)
+TOLERANCE_OF = re.compile(r"\s+of\s+[`*]*([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)[`*]*['’]s\s+"
+                          r"(\d+(?:\.\d+)?)\s*(°|degrees?\b|deg\b|ms\b|s\b)")
 # The unit of a #define of the fall stop, from its name: Q16.16 degrees [RB1-NOTES p.4 §3.2], loop cycles, time.
 FALL_UNITS = {"_Q16": ("deg", 65536), "_DEG": ("deg", 1), "_TICKS": ("hold_s", None), "_MS": ("hold_s", 1000),
               "_US": ("hold_s", 1000000)}
@@ -284,23 +288,30 @@ def stated_fall_values(text, where, falls, facts, markdown, need_citation):
     """An angle or a hold stated with a fall fact must be that fact's. Each number belongs to the next fall fact
     cited after it in its statement, or else to the last one before it. In a statement that cites other facts too, a
     number that one of those facts states (a drive criterion's 15° tilt limit of DRIVE-TILT, its 6 s of DRIVE-PROFILE)
-    is that fact's; every other angle and hold is compared with the fall fact. With need_citation, a statement about a
-    fall that gives an angle or a hold and cites no fact must cite a fall fact."""
+    is that fact's, and so is a tolerance written "within X of" such a fact's own value; every other angle
+    and hold is compared with the fall fact. With need_citation, a statement about a fall that gives an angle or a
+    hold and cites no fact must cite a fall fact."""
     problems = []
     for s in statements(text, markdown):
         others = fact_numbers({f for f in ANY_FACT.findall(s) if f not in falls and f in facts}, facts)
         cites = [(m.start(), m.group(0)) for m in FALL_ID.finditer(s) if m.group(0) in falls]
-        numbers = [(m.start(), "deg", float(m.group(1)), f"{m.group(1)}°") for m in ANGLE.finditer(s)]
-        numbers += [(m.start(), "hold_s", float(m.group(1)) / (1000 if m.group(2) == "ms" else 1),
+        numbers = [(m.start(), m.end(), "deg", float(m.group(1)), f"{m.group(1)}°") for m in ANGLE.finditer(s)]
+        numbers += [(m.start(), m.end(), "hold_s", float(m.group(1)) / (1000 if m.group(2) == "ms" else 1),
                      f"{m.group(1)} {m.group(2)}") for m in HOLD.finditer(s)]
         if not cites:
             if need_citation and numbers and (FALL_WORD.search(s) or FALL_STOP_WORD.search(s)):
                 problems.append(f"{where}: \"{s[:80]}\" gives a fall's angle or hold without citing a fall fact "
                                 f"({', '.join(sorted(falls))})")
             continue
-        for pos, key, value, shown in numbers:
+        for pos, end, key, value, shown in numbers:
             if any(abs(value - x) <= 1e-9 for x in others[key]):
                 continue
+            of = TOLERANCE_OF.match(s, end)
+            if of and of.group(1) not in falls and WITHIN.search(s[:pos]):
+                named = float(of.group(2)) / (1000 if of.group(3) == "ms" else 1)
+                unit = "hold_s" if of.group(3) in ("ms", "s") else "deg"
+                if unit == key and value < named and named in fact_numbers({of.group(1)}, facts)[key]:
+                    continue
             fid = next((f for p, f in cites if p > pos), cites[-1][1])
             if abs(value - falls[fid][key]) > 1e-9:
                 want = f"{falls[fid][key]}°" if key == "deg" else f"{falls[fid][key]} s"
