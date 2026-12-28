@@ -2,8 +2,8 @@
 # not writable by others (the server refuses to start otherwise).
 
 [paths]
-# The sample: twin/model, twin/harness, knowledge/ and reference-project/tools/ are mounted read-only into the twin's
-# container; twin/data/ and rehearsal/ never are.
+# The sample: twin/model, twin/harness, twin/identify, knowledge/ and reference-project/tools/ are mounted read-only
+# into the twin's container (core.PUSH_MOUNTS); twin/data/ and rehearsal/ never are.
 sample = "/srv/sample"
 # The server's own: results/push/, logs/, run/, audit.jsonl. Nothing here is a result the flash gate reads.
 state = "/srv/rb1-twin/state"

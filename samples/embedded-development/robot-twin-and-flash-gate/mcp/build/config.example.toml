@@ -8,7 +8,8 @@ workspace = "/work/rb1"
 # The server's own: builds/, logs/, results/ (what the robot server's flash gate reads), signed/, sequence.json,
 # audit.jsonl.
 state = "/srv/rb1-build/state"
-# The sample's checks/ folder; its parent (the sample) is mounted read-only into every check.
+# The sample's checks/ folder. Each check gets checks/, knowledge/ and the parts of twin/ and reference-project/ it
+# reads (core.CHECK_SANDBOX), read-only; never the sample itself, so never rehearsal/ or bench/.
 checks = "/srv/sample/checks"
 # The output folder of bench/tools/build-mcuboot.sh: bootloader.bin, .map, .compile_commands.json and
 # bootloader-record.json, handed to checks/sbom.sh after a passing build check.
