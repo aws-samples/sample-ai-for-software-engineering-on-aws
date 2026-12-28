@@ -47,48 +47,57 @@ for every three to four engineers.
 
 ## What must exist first
 
-The scenario's [build plan](../README.md#build-plan) lists nine items. The rehearsal needs, at least:
+The scenario's [build plan](../README.md#build-plan) lists nine items. The rehearsal needs, at least (state on `main` at
+`b8621f5`, 2026-12-28):
 
-| Needed | Build plan item | State when this draft was written |
+| Needed | Build plan item | State |
 | --- | --- | --- |
-| Knowledge, requirement, push tests, hazard log, frozen | 1 | Merged. The rated impulse and the travel limit are still to be set, and nothing freezes until they are. The drive tests and `STOP-TRAVEL` (0.70 m, to be confirmed) also need the drive/stop validation set before the freeze |
+| Knowledge, requirement, push tests, hazard log, frozen | 1 | Merged, not frozen. `PUSH-RATED` has no value, and `TRAVEL-LIMIT` (0.15 m) and `STOP-TRAVEL` (0.70 m) still say *to be confirmed*. Any one of the three keeps `trace.sh` BLOCKED, so the 需求冻结 gate offers no approval. The drive tests and `STOP-TRAVEL` also need the drive/stop validation set before the freeze (#100) |
 | Firmware reference project | 2 | Merged |
-| Twin, the recorded pushes, the twin's measured error, the sweep that sets the rated impulse | 3 (3A, 3B, 3C) | 3A merged (#74); 3B open (#89, reproduces under the new twin version); 3C has no pull request yet. `fidelity.sh` and `twin.sh` are BLOCKED placeholders on main |
-| Emulated board, operator console, flash gate | 4 | Merged |
-| Checks with a failing and a passing example | 5 | Partly merged. `build.sh`, `static.sh` (balance angle), `unit.sh`, `size.sh`, `trace.sh` (fall definition) and `sbom.sh` are on main; `fidelity.sh` and `twin.sh` wait for item 3. The checks read text: a fault counts as caught only in the forms [checks/README.md](../checks/README.md) lists as read |
-| `build`, `twin` and `robot` MCP servers | 6 | Open: #81, approved; it needs main merged in after #74 |
-| The Kiro Crew app and the agents' templates | 7 | Design notes merged; the app is open |
-| Evidence page generator | 8 | Not built |
+| Twin, the recorded pushes, the twin's measured error, the sweep that sets the rated impulse | 3 (3A, 3B, 3C) | Merged: the twin (3A, #74) and the push sweep with its answer-key candidates (#80, #103). Open: 3B's recorded pushes (#89, approved, still a draft; its result is **FAIL**, 11 of 12 pushes within the verification plan's thresholds) and drives (#100, not judged). On `main`, `fidelity.sh` and `twin.sh` are BLOCKED placeholders. The simple simulator and the rewritten controller of difficulty 1 are not on `main` and have no open pull request |
+| Emulated board, operator console, flash gate | 4 | Merged (#75, #76, #99). The bootloader has downgrade prevention on: one built before #99 is refused and must be rebuilt |
+| Checks with a failing and a passing example | 5 | Partly merged. `build.sh`, `static.sh` (balance angle), `unit.sh`, `size.sh`, `trace.sh` (fall definition) and `sbom.sh` are on `main`; `fidelity.sh` and `twin.sh` come with #89. The checks read text: a fault counts as caught only in the forms [checks/README.md](../checks/README.md) lists as read |
+| `build`, `twin` and `robot` MCP servers | 6 | Merged (#81, #105). The `build` server signs, and the flash gate flashes, only when all eight checks PASS, so neither does while `trace.sh`, `fidelity.sh` or `twin.sh` does not |
+| The Kiro Crew app, its `setup.sh` and the agents' templates | 7 | Design notes merged (#82); the app is #83, approved, still a draft, not merged |
+| Evidence page generator | 8 | Not built. The app cannot reach the sign-off without its page (#83) |
 
 Do not start a rehearsal until each row is merged and its tests pass on the commit the day uses. Update the table when
-you do.
+you do. With `main` as above, a run cannot reach a flash or a sign-off: the freeze has three open values, `fidelity.sh`
+and `twin.sh` are BLOCKED, and there is no app and no evidence page. Merging #89 as it is would turn `fidelity.sh` into a
+FAIL, and `twin.sh` stays BLOCKED until `fidelity.sh` passes.
 
 ## Preparation, one to two weeks before
 
 1. **Machines.** One per board. The scenario runs on one Linux host, or a Mac with a container runtime. Each machine
-   needs Docker (or a compatible runtime), git, Python 3, and no production credentials or customer data.
+   needs Docker (or a compatible runtime), git, Python 3.11 or later (for the MCP servers), and no production
+   credentials or customer data.
    Give the agents no network access to GitHub or this checkout, or the answer keys are one fetch away
-   ([seed-checks/](seed-checks/README.md)). Probe it from the agents' user (`ls rehearsal` must fail). The check
-   containers must not mount `rehearsal/` either. #92 (the in-vehicle build server, merged) and #81 (the robot
-   `build` server, open) stop that; do not start before the one for your setup is merged.
-2. **Install and build once**, following the scenario's setup (`setup.sh`, build plan item 7): the build container,
-   the bootloader and the emulated board ([bench/README.md](../bench/README.md#the-bootloader)), the twin's image.
-3. **Run the checks' examples** ([checks/examples/](../checks/examples/run-examples.sh)): every verdict as expected.
+   ([seed-checks/](seed-checks/README.md)). Probe it from the agents' user (`ls rehearsal` must fail). The robot
+   `build` and `twin` servers do not mount `rehearsal/` into their containers (#81), but that does not stop an agent's
+   shell from reading it.
+2. **Install and build once**: the build container (`reference-project/tools/`), the bootloader and the emulated
+   board ([bench/README.md](../bench/README.md#the-bootloader)) and the twin's image (`twin/tools/`). The scenario's
+   `setup.sh` (build plan item 7) comes with #83; until then, build each by hand. Rebuild a bootloader made before #99.
+   The MCP servers refuse a group-writable checkout, which umask 002 gives: run `chmod -R go-w` on the sample first.
+3. **Run the checks' examples** ([checks/examples/](../checks/examples/run-examples.sh), `run-examples.sh <scratch>`
+   in the build environment): every verdict as expected (48 of 48 on `b8621f5`).
 4. **Run the bench's tests** ([bench/README.md](../bench/README.md#tests)): the boot paths, the gate's refusals.
 5. **Run the seed checks** ([seed-checks/](seed-checks/README.md)) on this host, and compare the twin's sweep with the
    last run recorded there. If the host changes the picture (the rated impulse leaves too little margin for the
-   candidate that meets it, or the one that must fall does not), stop and tell the scenario's owners before the day.
+   candidate that meets it, the one that must fall does not, or `travel-term-uncompensated` no longer misses AC-5 at
+   rest), stop and tell the scenario's owners before the day.
 6. **Freeze the requirement.** The 需求冻结 gate offers an approval only when nothing is still to be set. The rated
    impulse, the travel limit and the drive limits must have their final values, which come from the twin's sweep and
-   the final validation set ([scenario page](../README.md#the-scenario), build plan items 1 and 3). The person who
-   approves is named in `checks/frozen.json`.
+   the final validation set ([scenario page](../README.md#the-scenario), build plan items 1 and 3), and no fact entry
+   may still say *to be set* or *to be confirmed*. The person who approves is named in `checks/frozen.json`.
 7. **Check the physical gate's settings** in the robot notes (battery threshold, stand, person present) and the console
    with a scripted scenario ([bench/README.md](../bench/README.md#the-operator-console)).
 8. **Agree on the definition of done** with the release owner: by default [TR §7](../knowledge/team-rules.md) (every
    check passes on the final commit, the image is flashed through the gate and kept by the bootloader after its trial
    start, and every result on the evidence page carries its tier). Write down anything the team adds.
 9. **Decide what the figures are compared with** ([below](#what-the-figures-are-compared-with)) and print the
-   [scorecard](scorecard.md) sheet, one per board.
+   [sheet](scorecard-template.csv), one per board. Do not hand a board [scorecard.md](scorecard.md): its last section
+   names answers.
 10. **Credits.** Plan the credits per board from the dry run's figure once there is one ([Cost](../README.md#cost)).
     Until then write down what each board used.
 
@@ -133,6 +142,9 @@ Rules for the day:
   the board and not in chat ([TR §6.1](../knowledge/team-rules.md)). Check the digest against the manifest before
   approving.
 - **Only the console sets the robot state and the motion switch.** A facilitator who needs a state set does it there.
+- **Going back to older code** is a new release (the old code signed again with a higher sequence number and flashed
+  through the gate) or a backup restored at the console (`console.py recover backup`). The bootloader erases an image
+  with a lower version, and there is no `recover previous`.
 - **Record every minute.** Each engineer writes the minutes spent on the change on the sheet, by phase: requirement
   (the analyst's review and the freeze gate), design, build and verification (fix rounds, review, checks and twin),
   flash and sign-off. Watching without acting is not counted.
@@ -156,7 +168,8 @@ Until a dry run has been done, a team's first rehearsal serves as it. Run it on 
 1. After the freeze, nobody answers in an agent's session; a person answers only at the console and at the board's
    gates.
 2. After sign-off, run every check on the final commit once more, by hand, in a new results directory, with the
-   commands of [checks/README.md](../checks/README.md), and compare the verdicts with the app's independent rerun.
+   commands of [checks/README.md](../checks/README.md) (those of `fidelity.sh` and `twin.sh` come with #89), and
+   compare the verdicts with the app's independent rerun.
    Write the checks whose verdict differed on the sheet.
 3. Record the wall-clock times, the credits the run used, the engineer minutes and the scorecard.
 4. Correct this guide and the scorecard from what the day showed, and send the corrections back as a pull request, so

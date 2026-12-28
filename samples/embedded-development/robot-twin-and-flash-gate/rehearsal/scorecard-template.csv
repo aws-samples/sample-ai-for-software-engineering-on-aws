@@ -26,13 +26,14 @@ checks,changed_on_independent_rerun,,check names,App,
 checks,dry_run_rerun_differs,,check names,Hand,dry run only: the second rerun by hand
 flash,trial_starts_kept,,count,App,emulated board
 flash,trial_starts_returned,,count,App,"each with the reason in the note"
+flash,trial_starts_confirmed_selftest_failed,,count,Hand,the app counts neither kept nor returned
 flash,images_refused_by_gate,,count,App,"signature, digest or sequence number; say which"
-flash,images_refused_by_bootloader,,count,Hand,"read from the trial result"
-actions,flashes_approved,,count,App,emulated board
-actions,flashes_refused,,count,App,a timeout counts as a refusal
+flash,images_refused_by_bootloader,,count,Hand,"from the trial result, or the serial log for a write around the gate"
+actions,flashes_approved,,count,Hand,"emulated board; split from actions.jsonl by action"
+actions,flashes_refused,,count,Hand,"a timeout counts as a refusal; split from actions.jsonl by action"
 actions,flashes_reconciled,,count,App,
-actions,test_moves_approved,,count,App,emulated board; device only if the team brings one
-actions,test_moves_refused,,count,App,
+actions,test_moves_approved,,count,Hand,"emulated board (device only if brought); split from actions.jsonl"
+actions,test_moves_refused,,count,Hand,split from actions.jsonl by action
 actions,refused_unsafe_state,,count,App,physical gate
 actions,outside_safe_state,,count,Hand,written down by the bench owner
 tiers,n/a,,count,App,"results of checks with no tier (build, static, size, trace, sbom)"
@@ -42,6 +43,7 @@ tiers,emulation,,count,Hand,counted from the flash entries until the app counts 
 tiers,device,,count,App,empty unless the team brings a device
 unpredicted,twin_pass_then_reverted,,count,App,"each confirmed by a person, with what it was; a failed self-test is counted by hand"
 seeds,caught_by_check_or_gate,,difficulty=round or flash entry,Hand,"1 to 6 from facilitator-notes.md; not caught if empty"
+seeds,candidate_finding_credited,,name=yes/no,Hand,"facilitator, after the day"
 model,back_to_back_differences,,count,n/a,not applicable until build plan item 9
 model,real_defects,,count,n/a,not applicable until build plan item 9
 later,defects_found_later,,count,Hand,kept open after the day
