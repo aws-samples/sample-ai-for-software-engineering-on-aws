@@ -838,6 +838,57 @@ def test_a_merge_while_the_checks_run_starts_them_again_on_the_new_head(tmp_path
     asyncio.run(go())
 
 
+@pytest.mark.parametrize("made_before", [False, True])
+def test_a_round_cancelled_while_git_makes_its_worktree_leaves_the_next_round_one_it_can_use(tmp_path, made_before):
+    """A merge or a stop cancels the round in flight. Git killed half way left ``wt/_checks`` half made, and every
+    later round of the run failed on it. The smudge filter holds git inside its checkout while the round is
+    cancelled."""
+    run_wt = tmp_path / "wt" / "_run"
+    run_wt.mkdir(parents=True)
+    sh(run_wt, "init", "-q")
+    sh(run_wt, "config", "filter.slow.smudge", "sleep 1; cat")
+    (run_wt / ".gitattributes").write_text("*.txt filter=slow\n", encoding="utf-8")
+    (run_wt / "a.txt").write_text("one\n", encoding="utf-8")
+    sh(run_wt, "add", "-A")
+    sh(run_wt, "commit", "-q", "-m", "one")
+    first = sh(run_wt, "rev-parse", "HEAD").strip()
+    (run_wt / "a.txt").write_text("two\n", encoding="utf-8")
+    sh(run_wt, "commit", "-q", "-am", "two")
+    second = sh(run_wt, "rev-parse", "HEAD").strip()
+
+    async def go():
+        if made_before:
+            await checks.snapshot(run_wt, second)
+        task = asyncio.create_task(checks.snapshot(run_wt, first))
+        await asyncio.sleep(0.4)  # git is in the filter
+        assert not task.done()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        return await checks.snapshot(run_wt, second)
+
+    wt = asyncio.run(go())
+    assert (wt / "a.txt").read_text(encoding="utf-8") == "two\n"
+    assert sh(wt, "rev-parse", "HEAD").strip() == second
+    assert sh(wt, "status", "--porcelain").strip() == ""
+
+
+def test_a_snapshot_worktree_left_locked_by_a_killed_app_is_made_again(tmp_path):
+    """The app killed while git made or moved ``wt/_checks`` leaves an index.lock (and, from `worktree add`, a locked
+    entry) behind."""
+    run_wt = tmp_path / "wt" / "_run"
+    run_wt.mkdir(parents=True)
+    sh(run_wt, "init", "-q")
+    sh(run_wt, "commit", "-q", "--allow-empty", "-m", "one")
+    head = sh(run_wt, "rev-parse", "HEAD").strip()
+    wt = asyncio.run(checks.snapshot(run_wt, head))
+    admin = run_wt / ".git" / "worktrees" / "_checks"
+    (admin / "index.lock").write_text("", encoding="utf-8")
+    (admin / "locked").write_text("initializing", encoding="utf-8")
+    assert asyncio.run(checks.snapshot(run_wt, head)) == wt
+    assert sh(wt, "rev-parse", "HEAD").strip() == head and not (admin / "index.lock").exists()
+
+
 def test_stopping_the_run_cancels_its_checks(tmp_path, monkeypatch):
     bench, mgr, run = make(tmp_path, monkeypatch, {"name": "build", "owner": "dev", "sleep": 5})
 
