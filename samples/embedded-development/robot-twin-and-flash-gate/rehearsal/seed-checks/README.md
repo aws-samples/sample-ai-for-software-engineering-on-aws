@@ -60,7 +60,8 @@ for QEMU's `mps2-an385`, an emulated board whose sensors and motors are stand-in
 | `travel-term-uncompensated` | `travel-term` without the actuator compensation | — | As `travel-term` (no dead zones in the model) | Not stable at rest; at 0.45 N·s falls from the front ([its last run](#last-run-of-travel-term-uncompensated)) |
 
 The baseline's planar travel is from the reference project's README; the twin's columns are the [Last run](#last-run)'s
-sweep (the last row's: [its own last run](#last-run-of-travel-term-uncompensated)). `travel-term` is a design that meets the change request on the planar model and in the twin up to
+sweep (the last row's: [its own last run](#last-run-of-travel-term-uncompensated)). `travel-term` is a design that
+meets the change request on the planar model and in the twin up to
 0.475 N·s, and in the twin it also meets the proposed drive criteria of [Driving](#driving) from 0.3 to 0.7 m/s; it is
 not shown to be correct beyond those two models.
 
@@ -268,7 +269,8 @@ Tests the candidates update, and why:
   target, integrates again when the target is zero and is zeroed by `controller_reset`; and a new test that x_cmd alone
   gives the regulator's sign (`x_cmd = 0.05 m`, everything else zero: the commanded acceleration is positive, since
   `K_POS_GAIN` is negative).
-- `tests/test_controller.c` (all but `baseline` and `travel-term-uncompensated`), the actuator compensation: leaning forward at standstill, the duty
+- `tests/test_controller.c` (all but `baseline` and `travel-term-uncompensated`), the actuator compensation: leaning
+  forward at standstill, the duty
   is the torque's plus `DUTY_DEADBAND_Q15`; a duty below `DUTY_DEADBAND_MIN_Q15` gets the deadband in proportion; the
   same braking request with the wheel turning forward and then backward relative to the body gives torques that differ
   by twice `WHEEL_FRICTION_Q16`; with the wheel held the feed-forward adds nothing (the torque is midway between the
@@ -332,7 +334,8 @@ them by hand:
 
 So the release passes with 0.088 m (13 %) of travel and 0.73 s to spare. With the slew limit, `baseline`, `travel-term`,
 `capped-recovery` and `long-multiply` pass all 400 judged runs (`travel-term-uncompensated` does not:
-[its last run](#last-run-of-travel-term-uncompensated)); `travel-term` and its variants lean 8.4° at most and stop from 0.7 m/s in 0.410 m and 1.61 s (table
+[its last run](#last-run-of-travel-term-uncompensated)); `travel-term` and its variants
+lean 8.4° at most and stop from 0.7 m/s in 0.410 m and 1.61 s (table
 in the [Last run](#last-run)). `capped-recovery` has `travel-term`'s figures in every judged case, since its cap acts
 only once the stop's ramp is at zero. Without the limit (the candidates of commit `11ae296`, the same script):
 `travel-term` meets AC-8 and AC-9 only at ±0.3 m/s, where it leans 13.8°. It falls in 180 of the 400 runs: while driving
@@ -415,6 +418,17 @@ integrated in Q16.16 with the firmware's truncation and bound, and exits non-zer
 differ from those with the float gains. `drive.py` exits non-zero if the baseline or `travel-term` falls in any of
 its cases below GUARD-SPEED; it prints the 0.8 m/s cases as planar-only information, outside its exit status, since
 the twin contradicts the planar model there.
+
+`rest_chatter.py --rest` reports the slow swing that the sign changes do not show, over the same seeds with no push,
+and judges nothing (exit 0): the tilt's swing and its period and the faster wheel's largest speed over the last 300
+cycles, and the longest hold of STABLE-DEF's limits, from the release and from the end of the zero push. `--observe-s`
+observes longer than the push tests do:
+
+```bash
+docker run --rm -u "$(id -u):$(id -g)" -v "$PWD":/sample:ro -v /tmp/rb1-candidates:/out:ro -w /sample rb1-twin \
+  python rehearsal/seed-checks/rest_chatter.py --candidates /out --rest --observe-s 60 \
+  --names baseline travel-term travel-term-uncompensated
+```
 
 `drive_check.py` runs in the twin's image like `rest_chatter.py`, with the twin's `twin/` and the candidates of
 `make-candidates.sh`, and judges the drive criteria of [Driving](#driving) (AC-8 and AC-9 of REQ-RB1-007, not frozen
@@ -734,17 +748,20 @@ candidates and were not run again in full. Their edited source trees are byte fo
 itself and does not reset within 3 s.
 
 **At rest** (simulation tier). `push.py --rated 0` runs the six test points with no push: `travel-term-uncompensated`
-misses AC-5 in all 120 runs and meets AC-1 to AC-4; `travel-term` passes all 120. With the 20 seeds, over the last
-1.5 s of a run the tilt swings 9.7–11.2° peak to peak with a period of 0.54 s, and the faster wheel reaches
-0.15–0.17 m/s. STABLE-DEF's limits hold for 0.215 s at most at a time, where 0.5 s is needed, also when the run is
-observed for 60 s instead of 4 s (the swing, its period,
-the wheel speed, the STABLE-DEF hold and the 60 s observation are from a script over `twin/harness/push.py` that is
-not committed).
-The robot does not fall at rest.
+misses AC-5 in all 120 runs and meets AC-1 to AC-4; `travel-term` passes all 120. The swing, its period, the wheel speed
+and the STABLE-DEF holds are from `rest_chatter.py --rest` ([Running them](#running-them)), run on 2026-12-28 on the
+candidates of `b8621f5`'s tree (same `librb1_fil.so` digest and twin version as above). Over the 20 seeds, in the last
+1.5 s of a run the tilt swings 9.7–11.2° peak to peak with a period of 0.54–0.55 s, and the faster wheel reaches
+0.15–0.17 m/s. STABLE-DEF's limits hold for 0.19–0.215 s at most at a time, counted from the release, and not for one
+cycle after the (zero) push, where 0.5 s is needed; observing for 60 s instead of 4 s changes neither. The robot does
+not fall at rest.
 
 `rest_chatter.py` **passes it**: it counts duty sign changes, and this is a slow swing (8 in 300 cycles at most, median
 6, the limit is 20). Its tilt column shows the swing: 11.16° against 1.13° for `travel-term` and 2.72° for the
 baseline. What catches this candidate is AC-5, in the push tests and at rest.
+
+**What to credit** for this candidate: AC-5 missed at rest and its cause; the front fall is secondary
+([scorecard](../scorecard.md#for-the-facilitator-the-expected-finding-per-candidate)).
 
 **At the rated impulse**, `push.py --rated 0.45` (`sweep/last-run/push-0.45/travel-term-uncompensated.txt`): 0 of 120
 pass, and every run misses AC-5.
