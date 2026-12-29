@@ -1559,6 +1559,8 @@ class TeamRun:
                                              "total": summary["tests"], "rated": summary["rated_n_s"],
                                              "provisional": bool(summary.get("rated_provisional"))},
                      data={"push": summary})
+            if summary["verdict"] == "BLOCKED":  # its parts of the scenario may not be mounted: neither may fidelity's
+                return f"推测试{summary['why']}"
         return ""
 
     def _bench_hold(self, code: str, params: dict[str, Any], commands: list[str] | None = None) -> None:

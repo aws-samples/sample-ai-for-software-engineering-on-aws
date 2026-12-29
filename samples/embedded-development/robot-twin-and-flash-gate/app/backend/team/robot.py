@@ -346,17 +346,24 @@ def rated_impulse(team: dict[str, Any]) -> tuple[float, bool]:
 
 async def push_tests(team: dict[str, Any], results: Path, timeout: float = 1800) -> dict[str, Any]:
     """push.py on the staged build in the twin's container, at the rated impulse (``rated_impulse``). → its summary
-    (verdict PASS, FAIL or REFUSED as #81's twin server reads push.py's exit status, the counts, the twin version)."""
+    (verdict PASS, FAIL or REFUSED as #81's twin server reads push.py's exit status, the counts, the twin version);
+    BLOCKED, with no container started, when its parts of the scenario may not be mounted (checks.direct_mounts)."""
     spec, run = team["twin"], Path(results) / TWIN_RUN
     rated, provisional = rated_impulse(team)
     name = next((p.name for p in (run / "build-host").iterdir()), "librb1_fil.so")
-    sample = Path(spec["push"][-1]).resolve().parents[2]
     argv = [*spec["push"], "--lib", str(run / "build-host" / name), "--record", str(run / "candidate.json"),
             "--rated", repr(rated), "--out", str(run / "out")]
     runner = {**team["check_runner"], "image": spec.get("image") or team["check_runner"]["image"]}
     container = f"rb1-push-{uuid.uuid4().hex[:12]}"
-    # the run's folder read-only, only the round's results writable (as the checks, in-vehicle #107)
-    mounts = [(str(sample), False), (str(Path(results).parents[1]), False), (str(results), True)]
+    # what push.py reads of the scenario (checks.SCENARIO_PARTS "push") and the run's folder read-only, only the
+    # round's results writable (as the checks, in-vehicle #107)
+    mounts = checks.direct_mounts(spec["push"][-1], "twin/harness", "push",
+                                  [(str(Path(results).parents[1]), False), (str(results), True)])
+    if isinstance(mounts, str):  # no container: push.py loads the candidate's library in its own process
+        summary = {"verdict": "BLOCKED", "why": f"没跑：{mounts}", "rated_n_s": rated, "rated_provisional": provisional,
+                   "tests": 0, "passed": 0, "twin_version": None}
+        resultfiles.write_text(Path(results) / "push-summary.json", json.dumps(summary, indent=1) + "\n")
+        return summary
     cmd = checks.docker_command(runner, mounts, argv, workdir=str(run / "out"), name=container)
     resultfiles.write_text(Path(results) / "push.cmd", shlex.join(cmd) + "\n")
     rc, why = await checks._exec(cmd, Path(results) / "push.run.log", timeout, container, runner)

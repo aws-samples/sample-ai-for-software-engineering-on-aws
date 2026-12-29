@@ -47,6 +47,7 @@ class Bench:
     def __init__(self, tmp: Path, monkeypatch) -> None:
         self.dir = tmp / "sample"
         (self.dir / "checks").mkdir(parents=True)
+        (self.dir / "knowledge").mkdir()  # every check reads it (checks.SAMPLE_MOUNTS)
         docker = tmp / "docker"
         docker.write_text(FAKE_DOCKER, encoding="utf-8")
         docker.chmod(0o755)
@@ -126,9 +127,9 @@ def test_each_exit_status_is_the_verdict_and_the_result_file_must_agree(tmp_path
 
 
 def test_a_check_gets_its_arguments_its_results_dir_and_a_snapshot_at_the_head(tmp_path, monkeypatch):
-    """Robot checks take ``--project`` and ``--run`` (#72's checks/README.md); the scenario and the run's folder are
-    mounted read-only and only the round's results read-write, nothing else (as in-vehicle #107; the in-vehicle
-    baseline and its mount checks are not in this app)."""
+    """Robot checks take ``--project`` and ``--run`` (#72's checks/README.md); the scenario's checks/ and knowledge/
+    and the run's folder are mounted read-only and only the round's results read-write, nothing else (as in-vehicle
+    #107; each check's own parts of the scenario: test_mounts.py; the in-vehicle baseline is not in this app)."""
     bench = Bench(tmp_path, monkeypatch)
     team = team_of(bench, bench.check("static", owner="dev"),
                    bench.check("twin", owner="dev", args=["project", "run"]))
@@ -146,9 +147,10 @@ def test_a_check_gets_its_arguments_its_results_dir_and_a_snapshot_at_the_head(t
     assert sh(project, "rev-parse", "HEAD").strip() == head and sh(wt, "rev-parse", "HEAD").strip() != head
     line = bench.log.read_text().splitlines()[-1]
     root = tmp_path / "runs" / "r1"
-    assert (f"-v {bench.dir}:{bench.dir}:ro -v {root}:{root}:ro -v {results}:{results} " in line
+    c, k = bench.dir / "checks", bench.dir / "knowledge"
+    assert (f"-v {c}:{c}:ro -v {k}:{k}:ro -v {root}:{root}:ro -v {results}:{results} " in line
             and "-e GIT_CONFIG_VALUE_0=*" in line)
-    assert line.count(" -v ") == 3, line
+    assert line.count(" -v ") == 4, line
     assert "--name rb1-check-" in line
     without = run_round(bench, team, wt, head, n=5)
     assert without["checks"][1]["verdict"] == "USAGE" and without["checks"][1]["reasons"] == ["没有 --run（twin 要它）"]

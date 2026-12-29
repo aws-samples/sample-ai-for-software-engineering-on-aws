@@ -37,13 +37,25 @@ the board; 重试 carries on from that step.
 | 12 Flash approval | `gate.py flash` under the run's lease, with `RB1_REQUESTER=rb1-team <run>`; it waits for a person at `bench/console.py`. The board shows the request and the console command, and has no approve button. Refused or timed out holds. The lease (`gate.py lease acquire`, the token in `RB1_LEASE`) expires after `RB1_LEASE_S` and the gate cannot renew it: before each flash and test move the app reads `gate.py state` and takes the lease again when it is no longer the run's or has less than `robot.LEASE_MARGIN_S` left; another holder's lease holds the step with their name. When no robot step comes next (the run ends, is cancelled or signed off, or goes back to the developer) the app gives it back with `gate.py lease release`; a failed release is an event only | `team._robot_action`, `team.release_lease`, `robot.console_command` |
 | 13 Flash and trial start | `confirmed` in the action record goes on; `reverted` or a failed self-test sends the developer a fix round with the flash entry; the target `unknown` holds with the console's `reconcile` command | `team._bench_done` |
 | 14 Test move | `gate.py move` with the team file's `robot.move`, again approved at the console with the motion switch on; refused or stopped holds | `team._robot_action` |
-| 15 Rerun and evidence | Every check again on the final commit in `runs/<run>/results/rerun/`, `repair-rounds.json`, and the run's action entries (`robot.actions_of`) in `bench-actions.jsonl`, written as the app's other result files (a link a check left there is replaced, not written through). Then the team file's `evidence_page` with `--results` in the check runner, the scenario and the run's folder read-only and only `results/rerun/` writable: exit 0 means `evidence.md` is there; any other exit status holds with 没有证据页 and the generator's message. Last, what the app checks of the evidence (the flash entry, the plan, one commit among the results that record one: `fidelity` and `twin` record none). The checks whose verdict differs from the run's last are recorded. Anything not PASS holds | `team._rerun`, `team._evidence_page`, `checks.evidence_page`, `robot.evidence_problems` |
+| 15 Rerun and evidence | Every check again on the final commit in `runs/<run>/results/rerun/`, `repair-rounds.json`, and the run's action entries (`robot.actions_of`) in `bench-actions.jsonl`, written as the app's other result files (a link a check left there is replaced, not written through). Then the team file's `evidence_page` with `--results` in the check runner, its parts of the scenario (below) and the run's folder read-only and only `results/rerun/` writable: exit 0 means `evidence.md` is there; any other exit status holds with 没有证据页 and the generator's message. Last, what the app checks of the evidence (the flash entry, the plan, one commit among the results that record one: `fidelity` and `twin` record none). The checks whose verdict differs from the run's last are recorded. Anything not PASS holds | `team._rerun`, `team._evidence_page`, `checks.evidence_page`, `robot.evidence_problems` |
 | 16 Sign-off | Possible only when the rerun passed; signing merges the run branch into the run repository's `main` and writes `results/audit.md` and `audit.json` | `team.sign_block`, `service.signoff` |
 
 Once `trace.sh` passed on the freeze, the app checks the freeze record again at every step of the run (each tick, before
 anything else moves) and once more at sign-off, with `trace.sh`'s rule and against the SHA-256 of the record it wrote
 or kept: a frozen file changed, or a record somebody else wrote, holds the run, and refuses the sign-off
 (`team._freeze_holds`, `service.signoff`).
+
+What a container of direct mode sees of the scenario folder (`checks.direct_mounts`, `checks.SCENARIO_PARTS`): only the
+parts the robot build server gives the same program (`mcp/build/rb1build/core.py`, `CHECK_SANDBOX`), read-only, beside
+the run's folder (read-only) and the round's results (the only writable mount). `build`, `static`, `unit`, `size` and
+`sbom` get `checks/` and `knowledge/`; `trace` also the twin's text files and code core.py gives it; the push tests
+also `twin/model`, `twin/harness`, `twin/identify` and `reference-project/tools`; `twin` those and `twin/fidelity` (its
+module is the fidelity layer's); `fidelity` those and, of `twin/data/`, only `recorded-pushes/`. The evidence page gets
+`checks/`, `evidence/` and the scenario page `README.md`. Never the scenario folder itself, a folder above it, or
+`rehearsal/`: a check runs the project's code, and `fidelity`, `twin` and the push tests load the candidate's library
+in their own process. A part (or a folder on the way to it) that is a link, a part that is a file with another name,
+a script that resolves into `rehearsal/`, or a run folder above the scenario holds that check BLOCKED (or the push
+tests, or the page) and starts no container.
 
 Not run end to end on a real bench yet: the tests reach step 16 with the real generator (`evidence/`) in a stand-in
 check runner. On main's knowledge `PUSH-RATED` is null and `TRAVEL-LIMIT` is still to be confirmed, so the 需求冻结

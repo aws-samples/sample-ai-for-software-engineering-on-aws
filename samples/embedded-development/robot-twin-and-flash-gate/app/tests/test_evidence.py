@@ -1,6 +1,6 @@
 """Step 15's evidence page (#109, evidence/README.md): after the rerun the app writes the run's action entries to
 ``<results>/bench-actions.jsonl`` as its other result files, runs the team file's ``evidence_page`` in the check runner
-mounted as a check (the scenario and the run's folder read-only, only the rerun's results writable), and enables
+mounted as a check (its parts of the scenario and the run's folder read-only, only the rerun's results writable), and enables
 sign-off only with the page the generator wrote. The generator here is the scenario's real one (a copy in the test's
 scenario folder, robotkit.scenario), run on the host by a stand-in docker."""
 
@@ -123,11 +123,13 @@ def test_a_rerun_runs_the_real_generator_in_the_check_runner_and_reaches_sign_of
     lines = (results / robot.BENCH_ACTIONS).read_text(encoding="utf-8").splitlines()
     assert [json.loads(x) for x in lines] == robot.actions_of(run.team["robot"], run.rid)
     assert [json.loads(x)["event"] for x in lines] == ["request", "decision", "flash"]
-    # in the check runner, mounted as a check: the scenario and the run's folder read-only, only the results writable
+    # in the check runner, mounted as a check: what it reads of the scenario and the run's folder read-only, only the
+    # results writable (each part: test_mounts.py)
     (cmd,) = [a for a in docker_runs(tmp_path) if any(w.endswith("/evidence/evidence-page.sh") for w in a)]
     sample, root = Path(run.team["evidence_page"][0]).resolve().parents[1], results.parents[1]
     mounts = [cmd[i + 1] for i, w in enumerate(cmd) if w == "-v"]
-    assert mounts == [f"{sample}:{sample}:ro", f"{root}:{root}:ro", f"{results}:{results}"], mounts
+    assert mounts == [*(f"{sample / p}:{sample / p}:ro" for p in ("evidence", "checks", "README.md")),
+                      f"{root}:{root}:ro", f"{results}:{results}"], mounts
     assert cmd[cmd.index("rb1-build") + 1:] == [str(sample / "evidence" / "evidence-page.sh"), "--results", str(results)]
     assert (results / "evidence-page.cmd").is_file() and "evidence page:" in (results / "evidence-page.run.log").read_text()
 
@@ -178,8 +180,7 @@ def test_without_a_generator_or_a_page_there_is_no_evidence(tmp_path, monkeypatc
         (results / "evidence.md").write_text("# a page left from before\n", encoding="utf-8")
         return asyncio.run(run._evidence_page(results, root))
     assert ask(None) == ["没有证据页：团队文件没写 evidence_page（证据页生成器）"]
-    stand_in = tmp_path / "gen" / "evidence" / "silent.sh"
-    stand_in.parent.mkdir(parents=True)
+    stand_in = sample / "evidence" / "silent.sh"  # in the scenario's evidence/, the folder that is mounted for it
     stand_in.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     stand_in.chmod(0o755)
     assert ask([str(stand_in)]) == ["没有证据页：evidence-page.sh 退出码 0，但没有写出 evidence.md"]

@@ -26,6 +26,7 @@ import platform
 import re
 import shlex
 import shutil
+import stat
 import tarfile
 import time
 import uuid
@@ -44,6 +45,26 @@ DEFAULT_ROUNDS = 2  # repair rounds per check when the team file gives none (TR 
 DEFAULT_TIMEOUT_S = 1800  # one check, in its container
 ARCHES = ("arm64", "amd64")  # a check runner's image and platform per host architecture, as Docker names them
 MACHINE_ARCH = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "amd64", "amd64": "amd64"}  # from platform.machine()
+# What a container of direct mode (a check, the push tests, the evidence page) reads of the scenario folder, read-only:
+# the parts the robot build server mounts (mcp/build/rb1build/core.py CHECK_SANDBOX, SAMPLE_MOUNTS, PUSH_TWIN). Never
+# the scenario folder itself, so never rehearsal/: a check runs the project's code, and fidelity, twin and push.py load
+# the candidate's library into their own process, which could read it and return it in a log or a result (in-vehicle
+# #92, #97). checks/ and knowledge/ must be there when a kind reads them; the other parts are mounted when the scenario
+# has them.
+SAMPLE_MOUNTS = ("checks", "knowledge")
+TRACE_TWIN = ("twin/README.md", "twin/model", "twin/harness", "twin/tests", "twin/identify", "twin/params.yaml")
+PUSH_TWIN = ("twin/model", "twin/harness", "twin/identify", "reference-project/tools")
+# Of twin/data, only the recorded pushes the fidelity check judges (twin/fidelity/fidelity.py DATASET), not the
+# diagnostic sets beside them; and twin/fidelity, whose module check_twin.py imports too (check_fidelity.py
+# twin_environment). core.py gives fidelity all of twin/ and reference-project/, and twin no twin/fidelity.
+SCENARIO_PARTS = {**{c: SAMPLE_MOUNTS for c in ("build", "static", "unit", "size", "sbom")},
+                  "trace": SAMPLE_MOUNTS + TRACE_TWIN,
+                  "fidelity": SAMPLE_MOUNTS + PUSH_TWIN + ("twin/fidelity", "twin/data/recorded-pushes"),
+                  "twin": SAMPLE_MOUNTS + PUSH_TWIN + ("twin/fidelity",),
+                  "push": SAMPLE_MOUNTS + PUSH_TWIN,
+                  # evidence_page.py reads checks/ (lib/, frozen.json) and the scenario page it quotes the tiers from
+                  "evidence_page": ("checks", "evidence", "README.md")}
+REHEARSAL = "rehearsal"
 
 
 def _words(x: Any) -> bool:
@@ -150,6 +171,58 @@ def adopt_runner(old: Any, current: Any) -> Any:
             and old["image"] in current["image"].values()):
         return current
     return old
+
+
+def _in_rehearsal(path: Path) -> bool:
+    return any(part.lower() == REHEARSAL for part in path.parts)
+
+
+def direct_mounts(script: str, home: str, kind: str, run_mounts: list[tuple[str, bool]]) -> list[tuple[str, bool]] | str:
+    """The mounts of a direct-mode container whose program is *script*, written in the scenario's *home* folder
+    (``checks``, ``evidence``, ``twin/harness``): each part of the scenario folder SCENARIO_PARTS gives *kind* (a check
+    it does not name gets SAMPLE_MOUNTS), read-only, then *run_mounts* (the run's folder, the round's results). → the
+    mounts, or why none may be made, for a person; the caller then starts no container. Refused: *script* not an
+    absolute path, or it or its folder resolving into rehearsal/; a folder from the scenario down to *home* or to a
+    part that is a link (as core.py and in-vehicle #97 ``checks_refused``; a link above the scenario is followed); a
+    part that is a file with another name (a hard link, as core.py); checks/ or knowledge/ missing; any mount that is
+    the scenario folder, above it, or in a rehearsal/."""
+    written = Path(script)
+    if not written.is_absolute():
+        return f"{script} 不是绝对路径"
+    if _in_rehearsal(written.resolve()) or _in_rehearsal(written.parent.resolve()):
+        return f"{script} 在 {REHEARSAL}/ 里"
+    depth = len(Path(home).parts)
+    if Path(*written.parent.parts[-depth:]) != Path(home):
+        return f"{script} 不在场景的 {home}/ 里"
+    sample_written = written.parents[depth]
+    parts = SCENARIO_PARTS.get(kind, SAMPLE_MOUNTS)
+    sample = sample_written.resolve()
+    mounts: list[tuple[str, bool]] = []
+    for rel in dict.fromkeys((home, *parts)):
+        p = sample_written
+        for name in Path(rel).parts:
+            p = p / name
+            if p.is_symlink():
+                return f"{p} 是符号链接，不跟着它挂进容器"
+        st = None
+        with contextlib.suppress(OSError):
+            st = os.lstat(p)
+        if st is None or not (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode)):
+            if rel == home or rel in SAMPLE_MOUNTS:
+                return f"{p} 不是文件夹" if st is not None else f"场景里没有 {rel}/"
+            continue  # mounted when the scenario has it
+        if stat.S_ISREG(st.st_mode) and st.st_nlink != 1:
+            return f"{p} 还有别的名字（硬链接），不挂进容器"
+        # shortcut: a link made between here and Docker's own bind is not seen (as in-vehicle #97 accepts): it needs
+        # write access to the scenario folder, which can read rehearsal/ directly
+        mounts.append((str(sample / rel), False))
+    for path, _ in [*mounts, *run_mounts]:
+        real = Path(path).resolve()
+        if sample == real or sample.is_relative_to(real):
+            return f"{path} 是场景文件夹或在它之上，不挂进容器"
+        if _in_rehearsal(real):
+            return f"{path} 在 {REHEARSAL}/ 里，不挂进容器"
+    return mounts + list(run_mounts)
 
 
 def docker_command(runner: dict[str, Any], mounts: list[tuple[str, bool]], cmd: list[str],
@@ -370,21 +443,23 @@ async def run_checks(run_wt: Path, team: dict[str, Any], *, head: str, results: 
         names.append(name)
         started = time.time()
         argv = check_argv(check, results, values)
-        why = ""
+        # the check's parts of the scenario read-only (SCENARIO_PARTS), the run's folder read-only, only the round's
+        # results writable: a check runs the project's code, and the run's folder also holds the repository the app
+        # runs git in (its config can name a command) and the other rounds' results (in-vehicle #107). --run is
+        # inside the round's results.
+        mounts = direct_mounts(check["command"][0], "checks", name, [(str(root), False), (str(results), True)])
+        why, summary = "", "没跑"
         if check.get("after") and verdicts.get(check["after"]) != "PASS":
             why = f"没跑：{check['after']} 还没通过（{verdicts.get(check['after']) or '没跑'}），{name} 在它之后才判"
+        elif isinstance(mounts, str):  # before prepare too: the fidelity check's prepare starts the push tests
+            why, summary = f"没跑：{mounts}", "检查目录不能挂进容器"
         elif prepare is not None and not isinstance(argv, str):
             why = await prepare(name, results, project, head, verdicts)
         if isinstance(argv, str):
             res = {"verdict": "USAGE", "reasons": [argv], "tier": None, "summary": "检查配置错误"}
-        elif why:
-            res = {"verdict": "BLOCKED", "reasons": [why], "tier": None, "summary": "没跑"}
+        elif why or isinstance(mounts, str):
+            res = {"verdict": "BLOCKED", "reasons": [why], "tier": None, "summary": summary}
         else:
-            sample = Path(check["command"][0]).resolve().parents[1]  # the scenario folder: the checks and the knowledge
-            # the scenario and the run's folder read-only, only the round's results writable: a check runs the
-            # project's code, and the run's folder also holds the repository the app runs git in (its config can name
-            # a command) and the other rounds' results (in-vehicle #107). --run is inside the round's results.
-            mounts = [(str(sample), False), (str(root), False), (str(results), True)]
             container = f"rb1-check-{uuid.uuid4().hex[:12]}"
             runner_here = {**runner, "image": check["image"]} if check.get("image") else runner
             cmd = docker_command(runner_here, mounts, argv, name=container)
@@ -401,12 +476,15 @@ EVIDENCE_TIMEOUT_S = 300  # the generator reads the result files of one rerun an
 
 
 async def evidence_page(team: dict[str, Any], results: Path, root: Path) -> tuple[int | None, str]:
-    """The team file's ``evidence_page`` with ``--results`` *results* in the check runner, mounted as a check is: the
-    scenario and the run's folder *root* read-only, only *results* writable (in-vehicle #107). → (exit status, why
-    there is none or the last lines it printed). Exit 0 means it wrote ``<results>/evidence.md`` (evidence/README.md)."""
+    """The team file's ``evidence_page`` with ``--results`` *results* in the check runner, mounted as a check is: what
+    it reads of the scenario (SCENARIO_PARTS) and the run's folder *root* read-only, only *results* writable (in-vehicle
+    #107). → (exit status, why there is none or the last lines it printed); (None, why) when it may not be mounted, and
+    no container is started. Exit 0 means it wrote ``<results>/evidence.md`` (evidence/README.md)."""
     argv = [*team["evidence_page"], "--results", str(results)]
-    sample = Path(argv[0]).resolve().parents[1]  # ${sample}/evidence/evidence-page.sh
-    mounts = [(str(sample), False), (str(root), False), (str(results), True)]
+    mounts = direct_mounts(argv[0], "evidence", "evidence_page", [(str(root), False), (str(results), True)])
+    if isinstance(mounts, str):
+        resultfiles.write_text(results / "evidence-page.run.log", f"没跑：{mounts}\n")
+        return None, f"没跑：{mounts}"
     container = f"rb1-evidence-{uuid.uuid4().hex[:12]}"
     cmd = docker_command(team["check_runner"], mounts, argv, name=container)
     resultfiles.write_text(results / "evidence-page.cmd", shlex.join(cmd) + "\n")
