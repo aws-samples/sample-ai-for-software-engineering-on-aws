@@ -48,7 +48,7 @@ for every three to four engineers.
 ## What must exist first
 
 The scenario's [build plan](../README.md#build-plan) lists nine items. The rehearsal needs, at least (state on `main` at
-`36e7d1b`, 2026-12-29):
+`5d2dae2`, 2026-12-29):
 
 | Needed | Build plan item | State |
 | --- | --- | --- |
@@ -59,11 +59,11 @@ The scenario's [build plan](../README.md#build-plan) lists nine items. The rehea
 | Checks with a failing and a passing example | 5 | Merged. `fidelity.sh` FAILs on the recorded pushes as they are, and `twin.sh` is BLOCKED until `fidelity.sh` passes. The checks read text: a fault counts as caught only in the forms [checks/README.md](../checks/README.md) lists as read |
 | `build`, `twin` and `robot` MCP servers | 6 | Merged (#81, #105). The `build` server signs, and the flash gate flashes, only when all eight checks PASS, so neither does while `trace.sh`, `fidelity.sh` or `twin.sh` does not |
 | The Kiro Crew app, its `setup.sh` and the agents' templates | 7 | Design notes merged (#82); the app is #83, approved, still a draft, not merged |
-| Evidence page generator | 8 | Not merged: #109, changes requested. The app cannot reach the sign-off without its page (#83 does not run the generator yet) |
+| Evidence page generator | 8 | Merged (#109). The app (#83) runs it in the branch, not yet on `main`; without its page the app cannot reach the sign-off |
 
 Do not start a rehearsal until each row is merged and its tests pass on the commit the day uses. Update the table when
 you do. With `main` as above, a run cannot reach a flash or a sign-off: the freeze has three open values, `fidelity.sh`
-is FAIL and `twin.sh` BLOCKED, and the app and the evidence page are not merged.
+is FAIL and `twin.sh` BLOCKED, and the app is not merged.
 
 ## Preparation, one to two weeks before
 
