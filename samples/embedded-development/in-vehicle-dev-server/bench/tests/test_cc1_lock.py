@@ -45,7 +45,14 @@ if cmd == "inspect":
     print("true" if (root / "running").exists() else "false")
 elif cmd == "rm":
     pause("rm")
+    if os.environ.get("FAKE_RM_CANCELLED"):  # the CLI ended before the daemon removed anything
+        sys.exit(130)
     (root / "running").unlink(missing_ok=True)
+elif cmd == "ps":
+    if os.environ.get("FAKE_PS_FAILS"):
+        sys.exit(1)  # no daemon to ask
+    if (root / "running").exists():
+        print("0123456789ab")
 elif cmd == "build":
     pause("build")
 elif cmd == "run":
@@ -69,7 +76,8 @@ elif cmd == "exec":
             pause("replay")
             sys.exit(1)  # no RESULT line: cc1.sh says the replay failed
         if "sha256sum /usr/bin/vstatd" in remote:
-            print(f"{digest}  /usr/bin/vstatd")
+            pause("readback")
+            print(f"{os.environ.get('FAKE_READBACK', digest)}  /usr/bin/vstatd")
 '''
 
 D = "c" * 64  # the installed and approved build in the stand-in
@@ -437,6 +445,59 @@ class Cc1Lock(unittest.TestCase):
         r = self.cc1("stop")  # as before: only a reconcile at the console from here
         self.assertEqual(r.returncode, 1)
         self.assertIn("Reconcile at the operator console", r.stderr)
+
+    def test_a_restart_or_replay_during_an_action_leaves_the_target_busy(self):
+        """A deploy changes the installed build by design: a second command that reads it then is refused as busy,
+        and does not write unknown over the action in progress."""
+        other = {"FAKE_READBACK": "f" * 64}
+        for cmd in (("restart",), ("replay", "--kind", "run", "--out", str(self.root / "run-2"))):
+            with self.subTest(cmd=cmd[0]):
+                self.ready()
+                rid = self.busy_with("deploy")
+                before = self.bs.target()
+                r = self.cc1(*cmd, extra=other)
+                self.assertEqual(r.returncode, 1, r.stdout)
+                self.assertIn("the target is busy: deploy in progress", r.stderr)
+                self.assertNotIn("not the approved one", r.stderr)
+                self.assertEqual(self.bs.target(), before)
+                self.bs.end(rid, True, "test")
+
+    def test_a_deploy_that_ends_while_a_restart_reads_the_build_is_not_written_over(self):
+        """Seen on the real bench: restart read the old approval, then the new file, and by the time it wrote, the
+        deploy had ended and the target was known again."""
+        self.ready()
+        rid = self.busy_with("deploy")
+        p = self.cc1_async("restart", extra={"FAKE_PAUSE": "readback", "FAKE_READBACK": "f" * 64})
+        self.wait_for("the restart at its read of the build", lambda: (self.root / "at-readback").exists())
+        self.bs.end(rid, True, "test")
+        after = self.bs.target()
+        (self.root / "go-readback").touch()
+        _, err = p.communicate(timeout=30)
+        self.assertEqual(p.returncode, 1, err)
+        self.assertIn("the target changed during the check of the installed build", err)
+        self.assertEqual(self.bs.target(), after)
+
+    def test_an_installed_build_that_is_not_the_approved_one_is_unknown(self):
+        self.ready()
+        r = self.cc1("restart", extra={"FAKE_READBACK": "f" * 64})
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("refused: installed build is not the approved one", r.stderr)
+        self.assertEqual(self.bs.target()["state"], "unknown")
+
+    def test_a_stop_that_did_not_remove_the_container_leaves_the_target_unknown(self):
+        self.ready()
+        r = self.cc1("stop", extra={"FAKE_RM_CANCELLED": "1"})
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("cc1-bench is still there", r.stderr)
+        self.assertEqual(self.bs.target()["state"], "unknown")
+        self.assertTrue((self.root / "running").exists())
+
+    def test_a_stop_that_cannot_ask_docker_leaves_the_target_unknown(self):
+        self.ready()
+        r = self.cc1("stop", extra={"FAKE_RM_CANCELLED": "1", "FAKE_PS_FAILS": "1"})
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("docker ps failed", r.stderr)
+        self.assertEqual(self.bs.target()["state"], "unknown")
 
     # ---- the check and the change are one step ----
     def test_no_action_begins_between_the_check_and_the_change_of_stop_or_start(self):
