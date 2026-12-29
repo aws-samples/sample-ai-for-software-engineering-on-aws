@@ -66,7 +66,10 @@ python3 is missing or the hook fails. The path is absolute, so run `setup.sh` ag
 - a program that starts the command itself (`python3 -c "subprocess.run(...)"`);
 - a string piped or redirected to a shell (`echo 'git push' | sh`, `sh <<< ...`), or decoded first;
 - a variable or ANSI-C quoting that holds the command (`$G push`, `$'\x67it' push`);
-- a relative path from inside a protected folder, a URL to the target's port, a global git alias, and `gh`.
+- a relative path from inside a protected folder, a URL to the target's port, a global git alias, and `gh`;
+- a substitution as the command word (`$(echo git) push`), `eval $(echo git push)`, positional parameters
+  (`sh -c 'git $0' push`), `xargs -I{} git {}`, the macOS wrappers `caffeinate` and `arch`, `trap 'git push' EXIT`,
+  brace expansion (`git {push,}`), and an SSH port the port check cannot read (`-p 2$(echo 222)`).
 
 The hook is only on the shell and on file writes. The templates also auto-approve one tool of Kiro Crew's own MCP
 server, `@kirocrew-core/local_knowledge_search`, which does not pass through the hook. The roles do not get the

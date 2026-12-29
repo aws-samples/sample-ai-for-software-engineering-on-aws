@@ -56,6 +56,79 @@ peak tilt and time to recover, their errors, both verdicts, the guard band and J
 A PyPI mirror can be given to the image build with `--build-arg PIP_INDEX_URL=<mirror>/simple`; `requirements.txt` pins
 PyPI's SHA-256 of each wheel.
 
+## The recorded drives
+
+`drive_fidelity.py` measures the twin's error against the frozen recorded drives in `../data/recorded-drives/` as
+[`../verification-plan.md`](../verification-plan.md) §9 defines it: the recorded metrics from the trace and the stop
+command's time in the main computer's log (§9.2), the replay with `drive.py` and the recording's initial tilt and
+battery voltage, seeds 1 to 5 (§9.4; BLOCKED when a drive command was not sent 1.0 s after the release), D1 to D4 with
+the guard band listed and not counted (§9.3), and how the result is used: S_err, S⁺, T_max and the largest stop travel
+by speed from `drive-spread/all-draws/`, L, the proposals (a) to (c), A⁺ and Q⁺ (§9.7). It runs only with twin
+`rb1-twin-14bae3fe2eb7`, and is BLOCKED until `checks/limits.json` has the recorded drives' manifest SHA-256 as
+`drive_dataset_manifest_sha256`:
+
+```bash
+docker run --rm -u "$(id -u):$(id -g)" \
+  -v "$PWD/checks":/sample/checks:ro -v "$PWD/knowledge":/sample/knowledge:ro \
+  -v "$PWD/twin/model":/sample/twin/model:ro -v "$PWD/twin/harness":/sample/twin/harness:ro \
+  -v "$PWD/twin/identify":/sample/twin/identify:ro -v "$PWD/twin/fidelity":/sample/twin/fidelity:ro \
+  -v "$PWD/twin/data/recorded-drives":/sample/twin/data/recorded-drives:ro \
+  -v "$PWD/reference-project/tools":/sample/reference-project/tools:ro \
+  -v "$RUN/candidates/baseline":/run-out/build:ro -v "$RUN/results":/run-out/results -w /sample rb1-twin-fidelity \
+  python3 twin/fidelity/drive_fidelity.py --run /run-out/build --results /run-out/results
+docker run --rm -u "$(id -u):$(id -g)" -e RB1_CANDIDATES=/run-out/candidates \
+  -v "$PWD/checks":/sample/checks:ro -v "$PWD/knowledge":/sample/knowledge:ro \
+  -v "$PWD/twin/model":/sample/twin/model:ro -v "$PWD/twin/harness":/sample/twin/harness:ro \
+  -v "$PWD/twin/identify":/sample/twin/identify:ro -v "$PWD/twin/fidelity":/sample/twin/fidelity:ro \
+  -v "$PWD/reference-project/tools":/sample/reference-project/tools:ro \
+  -v "$RUN/candidates/baseline":/run-out/candidates/baseline:ro -w /sample/twin/fidelity/tests rb1-twin-fidelity \
+  python -m unittest -v test_drive_fidelity
+```
+
+As for the pushes, the container gets only what the comparison reads: of `twin/data/`, only the frozen recorded drives
+in `twin/data/recorded-drives/`, and the tests none. Not `rehearsal/`, not the recorded pushes, not the other builds.
+`results/drive-fidelity.json` has the layout of `fidelity.json`. The tests use made-up recordings and twin results
+only, never the recorded drives.
+
+## Last run: the recorded drives (judged once)
+
+2026-12-29, on a Mac (Apple silicon, Docker Desktop, linux/arm64), image `rb1-twin-fidelity` (local image ID
+`sha256:4264e00d4e1eb5814110f0b407f7bb770a021d66f0639a2978c0b65b30526728`), from a clean checkout of `9136c19`
+(the reviewed `7a7f253` with `main` `a294e7a` merged; no file the comparison reads differs between the two). Twin
+`rb1-twin-14bae3fe2eb7`; dataset manifest `eb295069…4a35b661`; release firmware `baseline` of `57d49e3`, its host
+library built for arm64 (`a64c5c7b8e04…`). The command is the first one under [The recorded drives](#the-recorded-drives) above, run once.
+`last-run/drive-fidelity.json` and `last-run/drive-fidelity.log` are its whole output, unchanged (the result's
+`commit` is `null`; the commit is the one named here).
+
+**Drive fidelity: PASS.** 12 of 12 drives meet D1 to D4 of verification plan §9.3; 24 AC-8 and AC-9 verdicts checked,
+all the same as recorded; none in the guard band.
+
+| Episode | Test | Peak tilt, recorded / twin (°) | Stop travel, recorded / twin (m) | Time to stable, recorded / twin (s) |
+| --- | --- | --- | --- | --- |
+| 0 | DT-18, +0.70 m/s ramp | 7.16 / 7.108 | 0.58029 / 0.58183 | 2.17 / 2.16 |
+| 1 | DT-12, −0.50 m/s ramp | 5.06 / 4.9453 | 0.37875 / 0.39881 | 1.775 / 1.859 |
+| 2 | DT-15, −0.60 m/s step | 6.35 / 6.3003 | 0.4914 / 0.48963 | 2.01 / 2.025 |
+| 3 | DT-06, +0.40 m/s ramp | 4.81 / 4.7683 | 0.30435 / 0.30943 | 1.675 / 1.639 |
+| 4 | DT-04, −0.30 m/s ramp | 3.07 / 2.9889 | 0.22041 / 0.22049 | 1.415 / 1.384 |
+| 5 | DT-09, +0.50 m/s step | 5.77 / 5.8216 | 0.41117 / 0.40304 | 1.985 / 1.87 |
+| 6 | DT-14, +0.60 m/s ramp | 6.11 / 6.0586 | 0.48239 / 0.49336 | 2.03 / 2.048 |
+| 7 | DT-07, −0.40 m/s step | 4.44 / 4.2687 | 0.30489 / 0.3151 | 1.66 / 1.676 |
+| 8 | DT-01, +0.30 m/s step | 3.97 / 4.0025 | 0.23248 / 0.21725 | 1.47 / 1.357 |
+| 9 | DT-20, −0.70 m/s ramp | 7.19 / 7.1325 | 0.5946 / 0.59167 | 2.285 / 2.229 |
+| 10 | DT-19, −0.70 m/s step | 7.35 / 7.2887 | 0.56287 / 0.58072 | 2.145 / 2.171 |
+| 11 | DT-17, +0.70 m/s step | 7.75 / 7.7875 | 0.59114 / 0.58122 | 2.25 / 2.158 |
+
+How the result is used (verification plan §9.7, applied as written):
+
+- S⁺ = 0.01523 m (episode 8); E = 0 on a PASS. T_max = 0.60679 m. L = T_max + max(E, S⁺) = 0.62202 m, rounded up to
+  **0.63 m ≤ 0.70 m: STOP-TRAVEL's 0.70 m can be confirmed.** No proposal is reported (they apply when L > 0.70 m or
+  on a FAIL).
+- A⁺ = +4.11 % (episode 7): 7.93° × (1 + A⁺) = 8.26°, within DRIVE-TILT's 15°.
+- Q⁺ = +0.115 s (episode 5): 2.32 s + Q⁺ = 2.435 s, within STOP-STABLE's 3.0 s.
+
+The confirmation is the requirement's approver's, in the freeze [TR §4.2]; this run supplies the figures. As for the
+pushes, the recordings are synthetic, from the reference model, and the error is measured against them only.
+
 ## Last run: the final validation set (judged once)
 
 2026-12-21, on a Mac (Apple silicon, Docker Desktop, linux/arm64), image `rb1-twin-fidelity` (local image ID

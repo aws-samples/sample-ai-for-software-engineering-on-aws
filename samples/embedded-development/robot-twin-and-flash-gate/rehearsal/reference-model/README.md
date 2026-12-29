@@ -97,6 +97,12 @@ here changed with the move.
 - **`checks/examples/run-examples.sh --twin`:** candidate A and candidate B are the builds the facilitators give it,
   `travel-term` and `capped-recovery` of `../seed-checks/make-candidates.sh`, with the release build `baseline`:
   `run-examples.sh --twin $RUN/candidates/baseline $RUN/candidates/travel-term $RUN/candidates/capped-recovery <scratch>`.
+- **The recorded drives (verification plan §9.5 to §9.7)**, moved here after the review of #100 on 2026-12-28 (§9.8),
+  with nothing changed: the generator is `generate_drives.py`, whose `SEED` holds §9.5's seed 74912758; it wrote
+  `twin/data/recorded-drives/` and the answer key `answer-key-drives.json`, which keeps every draw, including the
+  IMU's bias and noise, and every failed start. `../seed-checks/README.md` quotes 0.612 m of stop travel for the
+  release from 0.7 m/s, from an earlier run of `drive_check.py`; §9.7 uses T_max (0.6068 m on
+  `rb1-twin-14bae3fe2eb7`), not that figure.
 
 ## Run
 
