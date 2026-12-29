@@ -175,6 +175,13 @@ REFUSED += ["git -C $(pwd) push origin HEAD", "git -C `pwd` push", "git -C $(git
             "git --git-dir=$(git rev-parse --git-dir) push", "git -C \"a $(pwd)\" -C $(pwd) commit --amend",
             "cd $(pwd) && git -C $(dirname $(pwd)) push"]
 ALLOWED += ["git -C $(pwd) status", "git -C `pwd` log --oneline -3", "git -C $(git rev-parse --show-toplevel) add -A"]
+# The in-vehicle review of #104 (12-28): a substitution as the subcommand, an escaped backtick nesting one, and a
+# line continuation inside a word, each of which got through.
+REFUSED += ["git $(true) push", "git `true` push", "git -C $(pwd) $(true) push", "git $(echo push)", "git `echo push`",
+            "git \"$(echo push)\"", "git $(echo reset) --hard", "git -C . $(echo -c) alias.p=push p",
+            "git -C `dirname \\`pwd\\`` push", "git pu\\\nsh", "gi\\\nt push", "git \\\n push"]
+ALLOWED += ["git commit -m \"$(cat msg.txt)\"", "git tag v$(date +%s)", "git -C $(pwd) commit -m x",
+            "echo `echo \\`date\\``", "ls \\\n -la"]
 
 
 class Guard(unittest.TestCase):
