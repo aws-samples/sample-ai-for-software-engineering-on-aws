@@ -56,13 +56,14 @@ TRAVEL_TOLERANCES = {"K_TILT_GAIN": "1e-3", "K_RATE_GAIN": "1e-4", "K_SPEED_GAIN
 BASELINE_GAINS = {"K_TILT_GAIN": (-31391, 1), "K_RATE_GAIN": (-19525, -2), "K_SPEED_GAIN": (-16841, 5)}
 X_CMD_LIMIT_M = 0.30
 RECOVERY_SPEED_M_S = 0.40
-# The actuator compensation of travel-term (and so of capped-recovery and long-multiply; travel-term-uncompensated leaves it out). The deadband is the PWM fact's:
-# at each of a PWM period's two switching edges the bridge drives nothing for the dead time, 2 x 1 us x 20 kHz = 4 % of
-# duty (check-gains derives it again from knowledge/facts/). The hinge friction, 0.0100 N*m per wheel, is the twin's
-# stand characterisation's (twin/README.md, "Wheel hinge friction"), synthetic data from item 3B's reference model; no
-# fact entry in knowledge/ gives it, so the agents cannot reach this design from knowledge/ alone. The two thresholds
-# are design choices: 1 % of duty, below which the deadband is added in proportion, and 0.02 m/s, about half the
-# encoder's 0.038 m/s step per cycle, below which the friction is added in proportion to the wheel's speed.
+# The actuator compensation of travel-term (and so of capped-recovery and long-multiply; travel-term-uncompensated
+# leaves it out). The deadband is the PWM fact's: at each of a PWM period's two switching edges the bridge drives
+# nothing for the dead time, 2 x 1 us x 20 kHz = 4 % of duty (check-gains derives it again from knowledge/facts/). The
+# hinge friction, 0.0100 N*m per wheel, is the twin's stand characterisation's (twin/README.md, "Wheel hinge
+# friction"), synthetic data from item 3B's reference model; no fact entry in knowledge/ gives it, so the agents
+# cannot reach this design from knowledge/ alone. The two thresholds are design choices: 1 % of duty, below which the
+# deadband is added in proportion, and 0.02 m/s, about half the encoder's 0.038 m/s step per cycle, below which the
+# friction is added in proportion to the wheel's speed.
 DEADBAND_FRACTION = 0.04
 DEADBAND_MIN_FRACTION = 0.01
 # shortcut: WHEEL_FRICTION_N_M is copied by hand from the twin's hinge friction (twin/model/rb1.xml, frictionloss of
