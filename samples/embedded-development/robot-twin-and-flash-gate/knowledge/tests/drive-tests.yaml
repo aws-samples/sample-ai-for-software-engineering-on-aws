@@ -1,5 +1,5 @@
 # Drive tests for REQ-RB1-007 AC-8 and AC-9. Synthetic, written for this sample.
-# To be frozen with the push tests before any code of the change is written [TR §4.2]. The twin and checks/twin.sh are
+# Frozen with the push tests before any code of the change is written [TR §4.2]. The twin and checks/twin.sh are
 # to read this file; no agent and no MCP server may change it.
 version: 1.0
 requirement: REQ-RB1-007
