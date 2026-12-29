@@ -224,7 +224,7 @@ class WhatARunCanSee(Env):
         self.assertFalse((self.st / "results" / "push" / "elsewhere.txt").exists())
 
     def test_a_point_the_run_named_is_still_read_by_the_trace_pattern_only(self):
-        """S6 of the review: results.jsonl is written in the container, where the agents' library runs, so a point it
+        """results.jsonl is written in the container, where the agents' library runs, so a point it
         names is checked against the trace file-name pattern too."""
         s = self.service()
         s.call("run_push_tests")
@@ -235,7 +235,7 @@ class WhatARunCanSee(Env):
             s.call("read_trace", point="../../audit", seed="1")
 
     def test_a_malformed_trace_fields_file_is_a_refusal(self):
-        """Nit of the review: a trace-fields.json that is not JSON is refused, not an error."""
+        """A trace-fields.json that is not JSON is refused, as the agents' library may write it, not an error."""
         s = self.service()
         s.call("run_push_tests")
         (self.st / "results" / "push" / "trace-fields.json").write_text("{not json")
@@ -245,7 +245,8 @@ class WhatARunCanSee(Env):
 
 
 class NothingTheGateAccepts(Env):
-    """M2 of Qiang's review of #81: the twin server writes nothing the flash gate would take as check results."""
+    """The twin server writes nothing the flash gate would take as check results: its runs explore with any
+    library."""
 
     def test_the_gate_refuses_every_folder_the_server_writes(self):
         sys.path.insert(0, str(SAMPLE / "bench" / "lib"))

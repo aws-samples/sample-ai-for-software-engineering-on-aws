@@ -14,7 +14,8 @@ written again here) with the twin's image (`twin/tools/Dockerfile`), and only th
 
 The server is for exploration: it never writes a result the flash gate would read. The checks the gate reads, the
 fidelity check and the frozen push tests among them, are the `build` server's (`run_check fidelity`, `run_check twin`),
-published in its results folder (Qiang's review of #81, M2).
+published in its results folder: a result of this server's own runs, which explore with any library, would
+otherwise pass for one of the checks the gate signs on.
 
 Guardrails, enforced here whatever the agent session allows:
 - deny by default: a call runs only when the server's role grants the tool's permission class;

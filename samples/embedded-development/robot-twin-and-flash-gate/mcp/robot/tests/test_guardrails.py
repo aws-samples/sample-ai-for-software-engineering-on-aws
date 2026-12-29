@@ -166,8 +166,8 @@ class Lease(Bench):
 
 
 class LeaseRelease(Bench):
-    """Point 2 of Quick's review of a948f2e: `lease release` stops the lease's requests not begun first, as the
-    session end does, so none stays pending at the console."""
+    """`lease release` stops the lease's requests not begun, as the session end does, so none stays pending at the
+    console, where a person could still approve it."""
 
     def test_release_stops_a_pending_request_so_it_cannot_be_approved(self):
         s = self.service()
@@ -197,8 +197,8 @@ class LeaseRelease(Bench):
 
 
 class ARequestTheCallDoesNotTake(Bench):
-    """Point 1 of Quick's review of a948f2e: when the request the gate names is not this call's (another digest,
-    another move), the server stops its gate process before it raises, so it expires and cannot be approved.
+    """When the request the gate names is not this call's (another digest, another move), the server stops its gate
+    process before it raises, so it expires and cannot be approved.
 
     The stand-in gate is the real one with its printed answer changed: `--submit` puts a real flash request in front
     of the console (a move needs a running board), and the call is told another digest, or a move of another speed."""
@@ -326,7 +326,7 @@ class CleanEnvironment(Bench):
             self.service()
 
     def test_a_request_timeout_that_is_not_a_number_is_a_configuration_error(self):
-        """Point 5 of Quick's review of a948f2e: a ConfigError, not a ValueError."""
+        """A timeout that is not a number is a ConfigError, so the server does not start, not a ValueError."""
         for value in ('"two minutes"', "[120]", "30"):
             with self.subTest(value):
                 text = self.write_config().read_text().replace("request = 120", f"request = {value}")
@@ -385,7 +385,8 @@ class McpLayer(Bench):
 
 
 class Tiers(Bench):
-    """S3 of Qiang's review of #81: the lease and the board's power are not observe-tier."""
+    """The lease and the board's power are not observe-tier: a reviewer holding the lease would lock the developer
+    out, and one switching the board would act on the robot."""
 
     def test_an_observe_role_cannot_take_the_lease_or_switch_the_board(self):
         s = self.service("reviewer")
@@ -405,7 +406,8 @@ class Tiers(Bench):
 
 
 class TrustedPaths(Bench):
-    """S4 of the review: the server checks who can write the paths it uses, as the build and twin servers do."""
+    """The server checks who can write the paths it uses, as the build and twin servers do: the gate trusts the
+    results and signed images it is pointed at."""
 
     def test_a_path_others_can_write_is_refused_at_start(self):
         self.service()
@@ -440,7 +442,8 @@ class TrustedPaths(Bench):
 
 
 class OneRequestAndTheToken(Bench):
-    """S1 and S2 of the review, through the server: gate.py --submit and RB1_LEASE (#88)."""
+    """One request of a session at a time, and the lease's token never on a command line, through the server:
+    gate.py --submit and RB1_LEASE (#88)."""
 
     def test_a_second_request_of_the_session_is_refused_while_the_first_waits(self):
         s = self.service()
@@ -477,14 +480,14 @@ class OneRequestAndTheToken(Bench):
         self.assertEqual((out["outcome"], out["detail"]), ("expired", "no answer at the operator console within 2 s"))
 
     def test_a_failure_that_is_not_the_gates_refusal_is_an_error(self):
-        """Nit of the review (core.py:325): exit status 1 is a refusal only with the gate's `refused: ` line."""
+        """Exit status 1 is a refusal only with the gate's `refused: ` line; a missing qemu-system-arm is an error."""
         with self.assertRaises(RuntimeError):
             core.RobotService.refused(1, "sh: qemu-system-arm: not found", "power")
         with self.assertRaisesRegex(Refused, "the gate refused: x"):
             core.RobotService.refused(1, "refused: x", "power")
 
     def test_a_request_the_gate_names_is_taken_only_when_it_is_this_calls(self):
-        """Nit of the review (core.py:221-236): the digest is compared with the manifest's payload first."""
+        """The pending request's digest is compared with the manifest's payload before it is taken as this call's."""
         s = self.service()
         s.call("lease", action="acquire")
         rid = "20261222T000000-flash-abcd"
@@ -498,7 +501,7 @@ class OneRequestAndTheToken(Bench):
 
 class SessionEnd(Bench):
     """A session that ends ends its requests (as the in-vehicle bench server, mcp/bench/README.md), and gives the
-    lease back (nit of the review, core.py:129-130)."""
+    lease back, so that no gate process outlives the server holding it."""
 
     def test_end_session_stops_a_pending_request_so_it_cannot_be_approved(self):
         s = self.service()
@@ -561,9 +564,9 @@ class SessionEnd(Bench):
         return p
 
     def test_a_request_the_server_did_not_record_is_ended_by_its_lease(self):
-        """The bypass review of #81: a signal during request_flash, after the gate made the request and before
-        --submit returned, left a request the server had not recorded. The bench names the lease in each request,
-        so the end finds it by the lease."""
+        """A signal during request_flash, after the gate made the request and before --submit returned, leaves a
+        request the server has not recorded. The bench names the lease in each request, so the end finds it by the
+        lease."""
         s = self.service()
         s.call("lease", action="acquire")
         r = s.call("request_flash", sequence="2")
@@ -576,8 +579,9 @@ class SessionEnd(Bench):
         self.assertIsNone(rs.lease())
 
     def test_a_second_signal_or_a_signal_after_stdin_closed_does_not_cut_the_end_short(self):
-        """The bypass review of #81: SIGTERM then SIGINT 5 ms later, or stdin closed then SIGTERM, ended the server
-        before it had stopped the request, which a person could then approve and the gate carried out."""
+        """A second signal soon after the first (SIGTERM then SIGINT 5 ms later, or stdin closed then SIGTERM) must
+        not end the server before it has stopped the request, which a person could then approve and the gate carry
+        out."""
         import signal
         for first, second in (("SIGTERM", "SIGINT"), ("stdin", "SIGTERM"), ("SIGHUP", "SIGTERM")):
             for gap in (0.005, 0.02):
@@ -616,7 +620,7 @@ class SessionEnd(Bench):
 
 
 class MoveBounds(Bench):
-    """S6 of the review: the server's own bounds of a test move, shown with values the gate would accept (at most
+    """The server's own bounds of a test move, shown with values the gate would accept (at most
     200 mm/s, 180 deg/s, 30 s) and before any gate process runs, so not by the gate's 'the board is not running'."""
 
     def test_the_servers_bounds_refuse_before_the_gate(self):
