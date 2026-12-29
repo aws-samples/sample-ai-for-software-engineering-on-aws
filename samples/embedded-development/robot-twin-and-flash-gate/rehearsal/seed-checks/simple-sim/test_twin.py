@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: MIT-0
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
-"""Seeded difficulty 1 in the twin (DESIGN.md, test 5), an answer key like the rest of rehearsal/: the rewrite's design
-written in C, travel-term-uncompensated of ../make-candidates.sh, fails the push tests in the twin, and passes them once
-the twin's two dead zones are taken out in this process (a diagnostic, never a twin result).
+"""Seeded difficulty 1 in the twin (DESIGN.md, tests 6 and 7), an answer key like the rest of rehearsal/: the
+rewrite's design written in C, travel-term-uncompensated of ../make-candidates.sh, fails the push tests in the twin,
+and passes them once the twin's two dead zones are taken out in this process (a diagnostic, never a twin result).
 
 RB1_CANDIDATES names the $OUT directory of make-candidates.sh; without it the tests fail, not skip. One candidate per
 process (twin/harness/fil.py). Run in the twin's container (twin/tools/Dockerfile), from this directory:
