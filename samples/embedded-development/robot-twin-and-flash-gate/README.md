@@ -418,7 +418,7 @@ names, code, data or identifying details; no credentials or account identifiers;
 | `model/` | The optional model-based profile: model, generated code, recorded MIL inputs and outputs, code generation manifest |
 | `mcp/` | `build`, `twin` and `robot` servers and their guardrail tests |
 | `reference-project/` | Controller firmware with its hardware abstraction layer, the main computer's app and update client |
-| `twin/` | MuJoCo model, firmware-in-the-loop harness, the recorded pushes (LeRobot format), the simple simulator and the rewritten controller |
+| `twin/` | MuJoCo model, firmware-in-the-loop harness, the recorded pushes (LeRobot format) |
 | `bench/` | Emulated board setup, simulated robot state, operator console, flash gate |
 | `app/` | This scenario's Kiro Crew app: orchestrator, board and scorecard |
 | `docs/` | Design notes, among them the Kiro Crew app's (`kiro-crew-app.md`) |
@@ -428,7 +428,7 @@ names, code, data or identifying details; no credentials or account identifiers;
 | `setup.sh`, `cleanup.sh` | Build the containers and the emulated board and install the Kiro Crew app; remove what setup recorded |
 | `cloud/` | The optional AWS profile |
 | `evidence/` | Evidence page generator: the page of one independent rerun, every result by its tier, and its tests |
-| `rehearsal/` | One-day guide and scorecard; `seed-checks/`, answer keys for facilitators only |
+| `rehearsal/` | One-day guide and scorecard; `seed-checks/`, answer keys for facilitators only, among them the simple simulator and the rewritten controller (`seed-checks/simple-sim/`) |
 
 ## Prerequisites
 

@@ -97,6 +97,9 @@ GETS_THROUGH = [
     "sh <<< 'git push'", "echo 'git push' | sh", "$'\\x67it' push",
     "cd ~/workplace/vstatd-team/runs/r1 && echo PASS > results/static.json", "gh pr merge 1",
     "curl telnet://127.0.0.1:2222",
+    "$(echo git) push", "eval $(echo git push)", "sh -c 'git $0' push", "echo push | xargs -I{} git {}",
+    "caffeinate git push", "arch -arm64 git push", "trap 'git push' EXIT", "git {push,}",
+    "ssh -p 2$(echo 222) root@127.1",
 ]
 
 WRITES_REFUSED = ["~/.cc1-bench/requests/x.json", "{home}/workplace/vstatd-team/runs/r1/results/static.json"]
@@ -135,6 +138,15 @@ REFUSED += ["git -C $(pwd) push origin HEAD", "git -C `pwd` push", "git -C $(git
             "git --git-dir=$(git rev-parse --git-dir) push", "git -C \"a $(pwd)\" -C $(pwd) commit --amend",
             "cd $(pwd) && git -C $(dirname $(pwd)) push"]
 ALLOWED += ["git -C $(pwd) status", "git -C `pwd` log --oneline -3", "git -C $(git rev-parse --show-toplevel) add -A"]
+
+
+# Review of #104 (12-28): a substitution as the subcommand, an escaped backtick nesting one, and a line continuation
+# inside a word, each of which got through.
+REFUSED += ["git $(true) push", "git `true` push", "git -C $(pwd) $(true) push", "git $(echo push)", "git `echo push`",
+            "git \"$(echo push)\"", "git $(echo reset) --hard", "git -C . $(echo -c) alias.p=push p",
+            "git -C `dirname \\`pwd\\`` push", "git pu\\\nsh", "gi\\\nt push", "git \\\n push"]
+ALLOWED += ["git commit -m \"$(cat msg.txt)\"", "git tag v$(date +%s)", "git -C $(pwd) commit -m x",
+            "echo `echo \\`date\\``", "ls \\\n -la"]
 
 
 class Guard(unittest.TestCase):

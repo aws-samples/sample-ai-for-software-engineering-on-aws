@@ -74,7 +74,7 @@ def segments(command):
     """The simple commands of a command line, as lists of words: split at unquoted ; & | ( ) < > and newlines, with
     quotes and backslashes resolved as the shell would, as far as shlex can. An unbalanced quote falls back to a
     split that ignores quotes, which errs on the side of refusing."""
-    command = command.replace("\\\n", " ")  # a line continuation is a space
+    command = command.replace("\\\n", "")  # a line continuation joins the words around it, as in the shell
     lex = shlex.shlex(command, posix=True, punctuation_chars=";&|()<>`\n")
     lex.whitespace = " \t\r"
     lex.whitespace_split = True
@@ -244,6 +244,8 @@ def judge_segment(ws, states, runs, depth=0):
                                                                                   r"cc1)(:|$)", w) for w in ws[1:])):
         return f"{cmd} to the emulated target"
     g = git_subcommand(ws)
+    if g and "$SUB" in g[0]:  # judged with substitutions masked: one supplies the subcommand, as xargs can
+        return "git whose subcommand a command substitution supplies"
     if g:
         why = git_refusal(*g)
         if why:
@@ -268,7 +270,8 @@ def judge_command(command, states, runs, depth=0):
     if len(inner) > MAX_SUBSTITUTIONS:
         return f"more than {MAX_SUBSTITUTIONS} command substitutions"
     for text in inner:
-        why = judge_command(text, states, runs, depth + 1)
+        # inside backticks an escaped backtick is a nested substitution: judged as the shell runs it
+        why = judge_command(text.replace("\\`", "`"), states, runs, depth + 1)
         if why:
             return why
     why = judge_words(command, states, runs, depth)
@@ -327,8 +330,10 @@ def substitutions(command):
         elif c == '"':
             quote = None if quote == '"' else '"'
         elif c == "`":
-            end = command.find("`", i + 1)
-            end = n if end < 0 else end
+            end = i + 1  # the closing backtick, past escaped ones (`\\``), which nest a substitution inside this one
+            while end < n and command[end] != "`":
+                end += 2 if command[end] == "\\" else 1
+            end = min(end, n)
             out.append(command[i + 1:end])
             i = end
         elif command.startswith("$(", i) and not command.startswith("$((", i):
