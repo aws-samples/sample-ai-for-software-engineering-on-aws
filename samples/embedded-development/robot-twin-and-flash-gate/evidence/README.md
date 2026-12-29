@@ -82,9 +82,9 @@ The app's team file names the generator as a command and its arguments (`checks.
 "evidence_page": ["${sample}/evidence/evidence-page.sh"]
 ```
 
-After the rerun, the app is expected to write the run's action entries (`robot.actions_of`) to
-`<results>/bench-actions.jsonl`. It then runs the command with `--results <results>` in the check runner, as it runs a
-check: the scenario folder read-only and the run's folder read-write. Exit 0 means `<results>/evidence.md` is there for
+After the rerun, the app writes the run's action entries (`robot.actions_of`) to `<results>/bench-actions.jsonl`. It
+then runs the command with `--results <results>` in the check runner, as it runs a check: the scenario folder and the
+run's folder read-only, only the rerun's results folder writable. Exit 0 means `<results>/evidence.md` is there for
 the sign-off dialog. Any other exit status holds the run with the generator's message.
 
 ## Tests

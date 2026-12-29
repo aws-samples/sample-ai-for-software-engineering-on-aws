@@ -37,7 +37,7 @@ the board; 重试 carries on from that step.
 | 12 Flash approval | `gate.py flash` under the run's lease, with `RB1_REQUESTER=rb1-team <run>`; it waits for a person at `bench/console.py`. The board shows the request and the console command, and has no approve button. Refused or timed out holds. The lease (`gate.py lease acquire`, the token in `RB1_LEASE`) expires after `RB1_LEASE_S` and the gate cannot renew it: before each flash and test move the app reads `gate.py state` and takes the lease again when it is no longer the run's or has less than `robot.LEASE_MARGIN_S` left; another holder's lease holds the step with their name. When no robot step comes next (the run ends, is cancelled or signed off, or goes back to the developer) the app gives it back with `gate.py lease release`; a failed release is an event only | `team._robot_action`, `team.release_lease`, `robot.console_command` |
 | 13 Flash and trial start | `confirmed` in the action record goes on; `reverted` or a failed self-test sends the developer a fix round with the flash entry; the target `unknown` holds with the console's `reconcile` command | `team._bench_done` |
 | 14 Test move | `gate.py move` with the team file's `robot.move`, again approved at the console with the motion switch on; refused or stopped holds | `team._robot_action` |
-| 15 Rerun and evidence | Every check again on the final commit in `runs/<run>/results/rerun/`, `repair-rounds.json`, then what the app checks of the evidence (the flash entry, the plan, `evidence.md`). The checks whose verdict differs from the run's last are recorded. Anything not PASS holds | `team._rerun`, `robot.evidence_problems` |
+| 15 Rerun and evidence | Every check again on the final commit in `runs/<run>/results/rerun/`, `repair-rounds.json`, and the run's action entries (`robot.actions_of`) in `bench-actions.jsonl`, written as the app's other result files (a link a check left there is replaced, not written through). Then the team file's `evidence_page` with `--results` in the check runner, the scenario and the run's folder read-only and only `results/rerun/` writable: exit 0 means `evidence.md` is there; any other exit status holds with 没有证据页 and the generator's message. Last, what the app checks of the evidence (the flash entry, the plan, one commit among the results that record one: `fidelity` and `twin` record none). The checks whose verdict differs from the run's last are recorded. Anything not PASS holds | `team._rerun`, `team._evidence_page`, `checks.evidence_page`, `robot.evidence_problems` |
 | 16 Sign-off | Possible only when the rerun passed; signing merges the run branch into the run repository's `main` and writes `results/audit.md` and `audit.json` | `team.sign_block`, `service.signoff` |
 
 Once `trace.sh` passed on the freeze, the app checks the freeze record again at every step of the run (each tick, before
@@ -45,9 +45,9 @@ anything else moves) and once more at sign-off, with `trace.sh`'s rule and again
 or kept: a frozen file changed, or a record somebody else wrote, holds the run, and refuses the sign-off
 (`team._freeze_holds`, `service.signoff`).
 
-Not yet possible end to end: the evidence page's generator is build plan item 8 and is not built, so step 15 holds
-with 证据页还没有 and step 16 is never reached. On main's knowledge `PUSH-RATED` is null and `TRAVEL-LIMIT` is still
-to be confirmed, so the 需求冻结 gate offers no approval until a person sets them.
+Not run end to end on a real bench yet: the tests reach step 16 with the real generator (`evidence/`) in a stand-in
+check runner. On main's knowledge `PUSH-RATED` is null and `TRAVEL-LIMIT` is still to be confirmed, so the 需求冻结
+gate offers no approval until a person sets them.
 
 The board's robot panel shows the console's pending requests (action, digest, the time left), the robot state, the
 motion switch, the target state and the run's action records, read from `~/.rb1-bench` and never written, each with
@@ -137,6 +137,7 @@ Team level:
 | `freeze` `{role, knowledge, record, limits}` | The role whose gate is 需求冻结, the scenario's `knowledge/`, `checks/frozen.json` and `checks/limits.json` |
 | `check_runner` `{docker, image}` | The build container the checks run in: the `docker run` command line and the image |
 | `checks` | Each `{name, command, args, when, owner, max_rounds, image, after}`. `args` of `project` and `run` (besides `--results`); `owner` gets a failure that names no file (`null`: a failure holds); `max_rounds` defaults to 2; `image` another container than `check_runner`'s; `after` a check that must pass first. A check keeps #72's protocol: exit 0 PASS, 1 FAIL, 2 usage error, 3 BLOCKED, and `<results>/<name>.json` |
+| `evidence_page` | The evidence page generator's command (`${sample}/evidence/evidence-page.sh`), run after the rerun with `--results <results>` in `check_runner`, mounted as a check; without it the rerun holds with 没有证据页 |
 | `twin` `{push, rated_n_s, image}` | The push tests' command, the impulse they run at while `PUSH-RATED` is null (provisional), and the twin's image |
 | `robot` | Direct mode's bench: `python`, `imgtool`, `gate`, `console`, `state`, `flash`, `bootloader`, `key`, `manifest_key`, `twin_version`, and `move` (`speed_mm_s`, `turn_decideg_s`, `seconds`) |
 | `connectors` | `direct` (default) or `servers`; 设置 overrides it |

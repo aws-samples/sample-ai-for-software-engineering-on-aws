@@ -397,6 +397,24 @@ async def run_checks(run_wt: Path, team: dict[str, Any], *, head: str, results: 
     return wall(names, rows, cases, head, results)
 
 
+EVIDENCE_TIMEOUT_S = 300  # the generator reads the result files of one rerun and writes one page
+
+
+async def evidence_page(team: dict[str, Any], results: Path, root: Path) -> tuple[int | None, str]:
+    """The team file's ``evidence_page`` with ``--results`` *results* in the check runner, mounted as a check is: the
+    scenario and the run's folder *root* read-only, only *results* writable (in-vehicle #107). → (exit status, why
+    there is none or the last lines it printed). Exit 0 means it wrote ``<results>/evidence.md`` (evidence/README.md)."""
+    argv = [*team["evidence_page"], "--results", str(results)]
+    sample = Path(argv[0]).resolve().parents[1]  # ${sample}/evidence/evidence-page.sh
+    mounts = [(str(sample), False), (str(root), False), (str(results), True)]
+    container = f"rb1-evidence-{uuid.uuid4().hex[:12]}"
+    cmd = docker_command(team["check_runner"], mounts, argv, name=container)
+    resultfiles.write_text(results / "evidence-page.cmd", shlex.join(cmd) + "\n")
+    rc, why = await _exec(cmd, results / "evidence-page.run.log", EVIDENCE_TIMEOUT_S, container, team["check_runner"])
+    said = [ln for ln in (resultfiles.read_text(results / "evidence-page.run.log") or "").splitlines() if ln.strip()]
+    return rc, why or " / ".join(said[-3:])[:400]
+
+
 # --- tests first (D3, TR §4.1) ----------------------------------------------------------------------------------- #
 # unit.sh checks that every test passes; that a new test failed before the change is the app's to see. The tests are
 # Unity tests (`void test_…(void)` in tests/*.c, run through RUN_TEST); unit.sh reads Unity's own result lines

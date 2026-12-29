@@ -1512,12 +1512,15 @@ class TeamRun:
         limits = {c["name"]: c["max_rounds"] for c in self.team["checks"]}
         resultfiles.write_text(results / "repair-rounds.json", json.dumps(  # TR §5.2: the limits in use, with the run
             {"rounds": self.s["tests"].get("rounds") or {}, "limits": limits}, ensure_ascii=False) + "\n")
+        # the run's bench record for the evidence page, written as the other result files: never through a link a
+        # check left at that name
+        resultfiles.write_text(results / robot_mod.BENCH_ACTIONS, "".join(
+            json.dumps(e, ensure_ascii=False) + "\n" for e in robot_mod.actions_of(self.team.get("robot"), self.rid)))
         flashes = [b["flash"]] if b.get("flash") else []
         problems = [f"{r['name']}：{r['verdict']}" for r in rows if r["verdict"] != "PASS"]
-        problems += robot_mod.evidence_problems(results, flashes, b.get("plan"))
         page = results / "evidence.md"
-        if not resultfiles.is_plain(page, results):
-            problems.append("证据页还没有：生成器是第 8 项，还没做")
+        problems += await self._evidence_page(results, root)
+        problems += robot_mod.evidence_problems(results, flashes, b.get("plan"))
         last = {r["name"]: r["verdict"] for r in self.s["tests"].get("checks") or []}
         now = {r["name"]: r["verdict"] for r in rows}
         verdict = "PASS" if not problems else ("FAIL" if any(r["verdict"] == "FAIL" for r in rows) else "BLOCKED")
@@ -1526,7 +1529,21 @@ class TeamRun:
                 "differs": [{"name": n, "was": last.get(n), "now": now.get(n)} for n in dict.fromkeys([*last, *now])
                             if last.get(n) != now.get(n)],
                 "release": {"verdict": verdict, "summary": "签字前的独立重跑和证据核对", "reasons": problems[:20]},
-                "evidence": str(page) if page.is_file() else None}
+                "evidence": str(page) if resultfiles.is_plain(page, results) else None}
+
+    async def _evidence_page(self, results: Path, root: Path) -> list[str]:
+        """The team file's evidence page generator on the rerun's results (#109, evidence/README.md), in the check
+        runner: [] when it wrote ``evidence.md``, else why there is no page, with what the generator printed."""
+        team = self._tested_team()
+        if not team.get("evidence_page"):
+            return ["没有证据页：团队文件没写 evidence_page（证据页生成器）"]
+        resultfiles.remove(results / "evidence.md")  # only the page the generator writes now counts
+        rc, said = await checks.evidence_page(team, results, root)
+        if rc != 0:
+            return [f"没有证据页：evidence-page.sh 退出码 {'没有' if rc is None else rc}：{said or '没有输出'}"]
+        if not resultfiles.is_plain(results / "evidence.md", results):
+            return ["没有证据页：evidence-page.sh 退出码 0，但没有写出 evidence.md"]
+        return []
 
     async def _prepare(self, name: str, results: Path, project: Path, head: str, verdicts: dict[str, str]) -> str:
         """Before a check of a round (checks.run_checks): what direct mode hands it (robot.py). "" when it can run."""

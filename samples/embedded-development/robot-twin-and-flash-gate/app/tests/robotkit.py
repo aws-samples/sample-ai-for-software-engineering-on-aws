@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -35,6 +36,9 @@ def scenario(tmp: Path) -> Path:
     shutil.copytree(SCENARIO / "reference-project", s / "reference-project")
     shutil.copytree(SCENARIO / "checks" / "lib", s / "checks" / "lib", ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copy2(SCENARIO / "checks" / "limits.json", s / "checks" / "limits.json")
+    # the real evidence page generator (#109) and the scenario page it quotes the evidence tiers from
+    shutil.copytree(SCENARIO / "evidence", s / "evidence", ignore=shutil.ignore_patterns("__pycache__", "tests"))
+    shutil.copy2(SCENARIO / "README.md", s / "README.md")
     for name in CHECKS:
         (s / "checks" / f"{name}.sh").write_text("#!/bin/sh\nexit 3\n", encoding="utf-8")
     (s / "bench" / "lib").mkdir(parents=True)
@@ -71,6 +75,31 @@ def team(sample: Path, bench: Path | None = None) -> dict[str, Any]:
             ("state", "state"), ("flash", "flash.bin"), ("bootloader", "mcuboot"), ("key", "keys/k.pem"),
             ("manifest_key", "keys/k.pub.pem"), ("python", "venv/bin/python"), ("imgtool", "venv/bin/imgtool"))}}
     return team_mod.check_team(t)
+
+
+FAKE_DOCKER = """#!{python}
+import json, os, sys
+a = sys.argv[1:]
+if a[0] == "rm":
+    sys.exit(0)
+with open({log!r}, "a") as f:
+    f.write(json.dumps(a) + "\\n")
+i = 1  # after "run": the options, then the image, then the command
+while a[i].startswith("-"):
+    i += 1 if a[i] == "--rm" else 2
+os.execv(a[i + 1], a[i + 1:])
+"""
+
+
+def fake_docker(tmp: Path, monkeypatch: Any) -> Path:
+    """A stand-in for ``docker`` (checks.DOCKER_BIN): it records each ``docker run`` (one JSON list per line in the
+    returned log) and runs the command on the host without its container. → the log."""
+    tmp.mkdir(parents=True, exist_ok=True)
+    exe, log = tmp / "docker", tmp / "docker.log"
+    exe.write_text(FAKE_DOCKER.format(python=sys.executable, log=str(log)), encoding="utf-8")
+    exe.chmod(0o755)
+    monkeypatch.setattr(checks, "DOCKER_BIN", str(exe))
+    return log
 
 
 class Checks:

@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from http_fakes import AppRoute, FakeWeb, call
-from robotkit import SCENARIO, Checks, make_run, scenario, set_open_values, team
+from robotkit import SCENARIO, Checks, fake_docker, make_run, scenario, set_open_values, team
 from teamkit import FakeManager, act, finish, mod
 from test_freeze import routes_for
 
@@ -173,14 +173,16 @@ def test_a_flash_plan_signs_only_the_image_build_sh_recorded(tmp_path):
     assert "没有可签的镜像" in asyncio.run(robot.flash_plan(cfg, results, tmp_path / "signed", 2, tmp_path / "plan.log"))["error"]
 
 
-def run_to_review(tmp_path, monkeypatch, verdicts=None):
+def run_to_review(tmp_path, monkeypatch, verdicts=None, tests=None):
     """A run of the rb1 team through the freeze, the start gate, tests first and the developer, its checks as
-    *verdicts* say, to the reviewer's DONE."""
+    *verdicts* say (or *tests*), to the reviewer's DONE. Its check runner is a stand-in docker (robotkit.fake_docker):
+    the evidence page generator after the rerun runs on the host."""
     sample = scenario(tmp_path)
     set_open_values(sample)  # the person set what was still to be set before the freeze
     t = team(sample, tmp_path / "bench")
     bench_state(tmp_path / "bench" / "state", "r1214test")
-    tests = Checks(verdicts)
+    fake_docker(tmp_path / "docker", monkeypatch)
+    tests = tests or Checks(verdicts)
     mgr = FakeManager()
     run = make_run(tmp_path, mgr, tests, team_=t)
 
@@ -226,7 +228,20 @@ def run_to_review(tmp_path, monkeypatch, verdicts=None):
     return run, tests, ticks
 
 
-def test_a_run_flashes_through_gate_py_and_the_console_decides_then_reruns_and_holds_without_the_evidence_page(tmp_path, monkeypatch):
+def to_the_end(run):
+    """Ticks the run until it ends, in one loop: the evidence page generator after the rerun is a real process the
+    rerun waits on (robotkit.fake_docker runs it on the host)."""
+    async def go():
+        for _ in range(400):
+            await run.tick()
+            await asyncio.sleep(0.02)
+            if run.ended:
+                return
+    asyncio.run(go())
+    assert run.ended, (run.s["status"], [e.get("code") for e in list(run.events)[-5:]])
+
+
+def test_a_run_flashes_through_gate_py_and_the_console_decides_then_reruns_and_holds_on_the_evidence(tmp_path, monkeypatch):
     asked = []
 
     async def plan(cfg, results, out, sequence, log):
@@ -246,7 +261,7 @@ def test_a_run_flashes_through_gate_py_and_the_console_decides_then_reruns_and_h
     monkeypatch.setattr(robot, "flash_plan", plan)
     monkeypatch.setattr(robot, "gate", gate)
     run, tests, ticks = run_to_review(tmp_path, monkeypatch)
-    asyncio.run(ticks(8))
+    to_the_end(run)
     steps = [a[0] for a in asked]
     assert steps == ["lease", "flash", "state", "move", "lease"], steps
     flash = next(a for a in asked if a[0] == "flash")
@@ -261,7 +276,9 @@ def test_a_run_flashes_through_gate_py_and_the_console_decides_then_reruns_and_h
     # the rerun: every check again in results/rerun, and the evidence is checked before sign-off is enabled
     assert any(c["results"].endswith("results/rerun") for c in tests.calls)
     rel = run.s["rerun"]["release"]
-    assert rel["verdict"] == "BLOCKED" and any("证据页还没有" in r for r in rel["reasons"])
+    # the stand-in checks record no build digests: the generator writes its page, and the app's own check holds
+    assert rel["verdict"] == "BLOCKED" and any("没有同一次提交的两个构建摘要" in r for r in rel["reasons"]), rel
+    assert run.s["rerun"]["evidence"] and not any("没有证据页" in r for r in rel["reasons"])
     assert run.s["status"] == "failed" and run.sign_block()
     view = board.bench_view(run)
     assert view["board_decides"] is False and view["plan"]["signed_with"] == robot.SIGNED_BY_TEST_KEY
@@ -370,7 +387,7 @@ def apps_gate_commands(tmp_path, monkeypatch):
     monkeypatch.setattr(robot, "flash_plan", plan)
     monkeypatch.setattr(robot, "gate", gate)
     run, tests, ticks = run_to_review(tmp_path, monkeypatch)
-    asyncio.run(ticks(8))
+    to_the_end(run)
     assert [a[0] for a, _ in calls] == ["lease", "flash", "state", "move", "lease"], calls
     return run.team["robot"], [c for c in calls if c[0][0] in ("flash", "move")]
 

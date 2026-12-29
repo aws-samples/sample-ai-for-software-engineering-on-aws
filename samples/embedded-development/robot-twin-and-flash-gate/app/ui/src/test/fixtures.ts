@@ -648,11 +648,11 @@ export function robotBoard(stage: Stage = 'flash'): Board {
   }
   run.release = stage === 'done' ? {
     at: t + 5800, head: '7c3e9a1f2b', results: `${run.repo.replace(/\/repo$/, '')}/results/rerun`,
-    release: { verdict: 'BLOCKED', summary: '签字前的独立重跑和证据核对', reasons: ['证据页还没有：生成器是第 8 项，还没做'] },
+    release: { verdict: 'BLOCKED', summary: '签字前的独立重跑和证据核对', reasons: ['没有证据页：evidence-page.sh 退出码 1：evidence-page: refused, no page written: the results are of more than one commit'] },
     checks: names.map((name) => ({ name, verdict: 'PASS' as const, tier: null, summary: '', reasons: [] })), differs: [], evidence: null,
   } : null
   run.commit_sizes = null
-  if (stage === 'done') Object.assign(run, { status: 'failed', ended_at: t + 5900, sign_block: '证据页还没有', signoff: null })
+  if (stage === 'done') Object.assign(run, { status: 'failed', ended_at: t + 5900, sign_block: '没有证据页：evidence-page.sh 退出码 1', signoff: null })
   else Object.assign(run, { status: at ? 'running' : 'gating', ended_at: null, sign_block: '运行结束以后才能签字' })
   run.wall_s = (run.ended_at ?? b.at) - t
   run.serial_s = run.wall_s

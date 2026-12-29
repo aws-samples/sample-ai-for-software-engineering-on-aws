@@ -43,6 +43,7 @@
     {"name": "twin", "command": ["${sample}/checks/twin.sh"], "args": ["project", "run"], "when": "before_bench",
      "owner": "developer", "max_rounds": 3, "image": "rb1-twin", "after": "fidelity"}
   ],
+  "evidence_page": ["${sample}/evidence/evidence-page.sh"],
   "twin": {
     "push": ["python3", "${sample}/twin/harness/push.py"],
     "rated_n_s": 0.45,

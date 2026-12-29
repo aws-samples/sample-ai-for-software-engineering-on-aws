@@ -43,6 +43,7 @@ READ_TIMEOUT_S = 60
 BOOTLOADER_FILES = ("bootloader.bin", "bootloader.map", "bootloader.compile_commands.json")
 BOOTLOADER_RECORD, BOOTLOADER_SBOM = "bootloader-record.json", "bootloader.spdx.json"
 TWIN_RUN = "twin-run"  # <results>/twin-run: build-host/<library>, candidate.json, out/ (push.py's)
+BENCH_ACTIONS = "bench-actions.jsonl"  # <results>/: the run's action entries the evidence page reads (evidence/README.md)
 SIGNED_BY_TEST_KEY = "台架测试密钥（第 6 项之前，app 代替 build 服务器签名）"
 CONFIG_KEYS = ("python", "imgtool", "gate", "console", "state", "flash", "bootloader", "key", "manifest_key",
                "twin_version", "move")
@@ -385,7 +386,8 @@ def evidence_problems(results: Path, flashes: list[dict[str, Any]], plan: dict[s
     for p in sorted(results.glob("*.json")):
         d = _result(p, {}) or {}
         if isinstance(d, dict) and d.get("check"):
-            commits.add(d.get("commit"))
+            if d.get("commit"):  # fidelity and twin record none: they judge the twin build given (as evidence_page.py)
+                commits.add(d["commit"])
             if d.get("tier") is None and d.get("check") in ("unit", "fidelity", "twin"):
                 out.append(f"{p.name} 没写证据等级")
     if len(commits) > 1:
