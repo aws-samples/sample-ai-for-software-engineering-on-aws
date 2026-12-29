@@ -102,13 +102,13 @@ AIDLC_PLUGIN_ROOT=<project>/.kiro/aidlc-plugins/hw AIDLC_PROJECT_DIR=<project> A
 
 The `kiro` projection also registers a session-start hook, `.kiro/hooks/aidlc-hw-compose.json`, that composes the
 plugin again at the start of each session: it runs `aidlc engine plugin sync` and, where `aidlc` is not on the PATH
-or that sync fails, the plugin's own Bun launcher. Keep an `aidlc` on the PATH at the project's release. With the native 2.11.0 first on
-the PATH and a 2.12.0 install (macOS, 2026-12-29), its `engine plugin sync` exited 1; the launcher then ran the same
-`aidlc`, which refused the plugin ("owned plugin name must start with "aidlc-""), and fell back to the plugin's
-`compose.ts`, which composed it: the hook command exited 0 and `tests/check_compose.py` passed. A reviewer saw the
-same on Linux x64. The `kiro-v2` projection has no hook, so run the compose command after every AI-DLC upgrade.
-Kiro has no trust prompt for a plugin dropped into the project folder, and the hook composes the plugin each session:
-review the plugin before you install it.
+or that sync fails, the plugin's own Bun launcher. Keep an `aidlc` on the PATH at the project's release. With the
+native 2.11.0 first on the PATH and a 2.12.0 install (macOS, 2026-12-29), its `engine plugin sync` exited 1; the
+launcher then ran the same `aidlc`, which refused the plugin ("owned plugin name must start with "aidlc-""), and fell
+back to the plugin's `compose.ts`, which composed it: the hook command exited 0 and `tests/check_compose.py` passed.
+A reviewer saw the same on Linux x64. The `kiro-v2` projection has no hook, so run the compose command after every
+AI-DLC upgrade. Kiro has no trust prompt for a plugin dropped into the project folder, and the hook composes the
+plugin each session: review the plugin before you install it.
 
 ## Cost
 
