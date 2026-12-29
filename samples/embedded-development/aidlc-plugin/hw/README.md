@@ -74,10 +74,15 @@ describes.
   a copy install of 2.12.0 needs Bun 1.4.4 or newer. Since AI-DLC 2.11.4 the Kiro harnesses are named `kiro` (Kiro IDE
   and Kiro CLI v3, built into a `kiro-ide/` folder; `kiro-ide` is still accepted) and `kiro-v2` (Kiro CLI V2, built
   into a `kiro/` folder). Up to 2.11.3, `kiro` meant Kiro CLI V2.
-- The team's MCP servers (build, simulator or twin, bench or flash, modelling tool) configured for the agents. In
-  2.12.0 the Kiro CLI V2 persona files (`.kiro/agents/aidlc-*-agent.json`) set `includeMcpJson`, so servers in the
-  project's `.kiro/settings/mcp.json` reach them; check your release's agent files if a persona does not see a
-  server. The `kiro` harness needs no such change.
+- The team's MCP servers (build, simulator or twin, bench or flash, modelling tool) configured for the agents. On
+  Kiro CLI V2 (`kiro-v2`), the agent files in `.kiro/agents/` set `includeMcpJson`, which starts the servers in the
+  project's `.kiro/settings/mcp.json`, but each persona's `tools` list decides what it may call. In 2.12.0 the 14
+  `aidlc-*-agent.json` personas list only `@context7`, `@aws-mcp`, `@aws-pricing`, `@aws-iac` and `@aws-serverless`,
+  and `aidlc.json` lists none. Add `@<server>` to `tools` in each persona file whose stages use the server (the
+  personas the plugin uses are named above), and add it again after each AI-DLC upgrade, which rewrites those files.
+  In Kiro CLI 3.14.0 (`kiro-cli chat --v2`), a project server with one tool showed as running in `/mcp`, but its tool
+  was missing from the developer persona's `/tools` until `@<server>` was added. The `kiro` harness needs no such
+  change.
 - To run `tests/verify.sh`: a packaged harness of that version, either `runtime/<harness>` from the release's
   `aidlc-copy-runtime-<version>.tar.gz` or a checkout of [aidlc-workflows](https://github.com/awslabs/aidlc-workflows)
   packaged with `bun scripts/package.ts`, and Python 3 (PSF-2.0).
@@ -96,10 +101,12 @@ AIDLC_PLUGIN_ROOT=<project>/.kiro/aidlc-plugins/hw AIDLC_PROJECT_DIR=<project> A
 ```
 
 The `kiro` projection also registers a session-start hook, `.kiro/hooks/aidlc-hw-compose.json`, that composes the
-plugin again at the start of each session: it runs `aidlc engine plugin sync` and, where `aidlc` is not on the PATH,
-the plugin's own Bun launcher. An `aidlc` on the PATH must be the project's release: with 2.11.0 on the PATH and a
-2.12.0 install, its sync refused the plugin ("owned plugin name must start with "aidlc-"") and exited 0, so the
-fallback did not run. The `kiro-v2` projection has no hook, so run the compose command after every AI-DLC upgrade.
+plugin again at the start of each session: it runs `aidlc engine plugin sync` and, where `aidlc` is not on the PATH
+or that sync fails, the plugin's own Bun launcher. Keep an `aidlc` on the PATH at the project's release. With the native 2.11.0 first on
+the PATH and a 2.12.0 install (macOS, 2026-12-29), its `engine plugin sync` exited 1; the launcher then ran the same
+`aidlc`, which refused the plugin ("owned plugin name must start with "aidlc-""), and fell back to the plugin's
+`compose.ts`, which composed it: the hook command exited 0 and `tests/check_compose.py` passed. A reviewer saw the
+same on Linux x64. The `kiro-v2` projection has no hook, so run the compose command after every AI-DLC upgrade.
 Kiro has no trust prompt for a plugin dropped into the project folder, and the hook composes the plugin each session:
 review the plugin before you install it.
 
@@ -129,15 +136,16 @@ tests/verify.sh <runtime>/kiro kiro-v2       # or dist/ of a packaged aidlc-work
 runs the official `aidlc-plugin-validate` and `aidlc-plugin-test` on the plugin. On the Kiro harnesses it then
 composes the plugin into a copy of the install and checks the stages, their edges, scopes and order, where each step
 is spliced into a core stage, and that every core stage reads as before outside the plugin's blocks. Name the harness
-that matches the folder: `kiro` on the `kiro/` folder of 2.12.0 also passes, but tests the Kiro IDE projection in a
-Kiro CLI V2 install.
+that matches the folder: `verify.sh` compares the name with the harness id in the folder's `tools/data/harness.json`
+and exits 2 when they disagree, for example on `kiro` with the `kiro/` folder or `kiro-v2` with `kiro-ide/`.
 
-Last run on 2026-12-28 with AI-DLC Workflows 2.12.0 (`aidlc-copy-runtime-2.12.0.tar.gz`, Bun 1.5.0): clean on `kiro`
+Last run on 2026-12-29 with AI-DLC Workflows 2.12.0 (`aidlc-copy-runtime-2.12.0.tar.gz`, Bun 1.5.0): clean on `kiro`
 (and `kiro-ide`) on `kiro-ide/`, `kiro-v2` on `kiro/`, `claude` and `codex`, with 195 placement checks passing on each
-Kiro harness. The only change 2.12.0 needed was in `verify.sh`, which did not take the `kiro-v2` name. The new stages
-compile as on 2.11.2: `hw-verification-planning` 2.10 (after `delivery-planning`), `hw-simulation-verification` 3.8
-(after `ci-pipeline`), `hw-bench-deployment` 4.8 (after `feedback-optimization`) and `hw-evidence-signoff` 4.9. The
-earlier run, on 2026-10-28 with 2.11.2, was clean on the same harnesses (`kiro` then meant Kiro CLI V2).
+Kiro harness, and exit 2 on the two mismatches above. The only change 2.12.0 needed was in `verify.sh`, which did not
+take the `kiro-v2` name. The new stages compile as on 2.11.2: `hw-verification-planning` 2.10 (after
+`delivery-planning`), `hw-simulation-verification` 3.8 (after `ci-pipeline`), `hw-bench-deployment` 4.8 (after
+`feedback-optimization`) and `hw-evidence-signoff` 4.9. The earlier run, on 2026-10-28 with 2.11.2, was clean on the
+same harnesses (`kiro` then meant Kiro CLI V2).
 
 First workflow with the plugin: 2026-11-05, on 2.11.2, Kiro CLI 2.34.0 with the `kiro` projection, now `kiro-v2`
 (with `kiro-ide`, Kiro CLI 2.34 did not find the `aidlc` agent and used its default agent), on a copy of the in-vehicle

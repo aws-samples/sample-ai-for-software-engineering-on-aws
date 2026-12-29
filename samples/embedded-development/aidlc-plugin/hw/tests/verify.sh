@@ -24,6 +24,20 @@ case "$harness" in
 esac
 [ -d "$dist/$hdir/tools" ] || { echo "$dist has no $hdir/tools: not a packaged $harness harness" >&2; exit 2; }
 tools="$dist/$hdir/tools"
+# The folder records its harness id in tools/data/harness.json. A release that reads the 2.11.4 names marks its
+# runtime-paths file with `kiro: "kiro-v2"`; there `kiro-v2` is the id `kiro` and `kiro` the id `kiro-ide`.
+id=$harness
+if grep -qF 'kiro: "kiro-v2"' "$tools/aidlc-runtime-paths.ts" 2>/dev/null; then
+    case "$harness" in
+        kiro-v2) id=kiro ;;
+        kiro) id=kiro-ide ;;
+    esac
+fi
+folder_id=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["name"])' "$tools/data/harness.json") ||
+    { echo "$dist: cannot read the harness id in $hdir/tools/data/harness.json" >&2; exit 2; }
+[ "$folder_id" = "$id" ] ||
+    { echo "$dist has harness id $folder_id in its harness.json, but harness $harness means id $id:" \
+        "name the harness that matches the folder" >&2; exit 2; }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
