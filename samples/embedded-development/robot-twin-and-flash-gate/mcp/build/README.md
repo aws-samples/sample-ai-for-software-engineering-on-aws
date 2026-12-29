@@ -45,27 +45,38 @@ The signing key, `signed/`, `sequence.json`, the logs and `audit.jsonl` are neve
 **Which image and which folders a check gets** is a fixed table in the server (`CHECK_SANDBOX`), not a setting: `build`,
 `static`, `unit`, `size`, `trace` and `sbom` run in `sandbox.image` (`rb1-build`); `fidelity` and `twin` in
 `sandbox.twin_image`, the twin's image with the fidelity layer (`rb1-twin-fidelity`: `twin/tools/Dockerfile`, then
-`twin/fidelity/Dockerfile`, #74 and #89). All eight publish to the one `results/` folder that `sign` and the flash
+`twin/fidelity/Dockerfile`, #74 and #89), whose Python with MuJoCo is in `/opt/rb1-twin/venv`: the sandbox's `PATH`
+(`environment.path`) starts with `/opt/rb1-twin/venv/bin`, as the `twin` server's does, or the twin checks run the
+system `python3` and are `BLOCKED`. All eight publish to the one `results/` folder that `sign` and the flash
 gate read; the `twin` server's runs never write there. `docker run --pull never`: an image that is not built on the
-host is an error, never one fetched by its name. **Until `rb1-twin-fidelity` is built** (its
-`twin/fidelity/Dockerfile` comes with #89), `fidelity` and `twin` are therefore `ERROR` ("No such image" in their
-log), so `sign` refuses: build the image on the host, the server does not fetch it.
+host is an error, never one fetched by its name. **Until `rb1-twin-fidelity` is built** on the host (`docker build -t
+rb1-twin twin/tools/`, then `docker build -t rb1-twin-fidelity twin/fidelity/`, as in
+[`checks/README.md`](../../checks/README.md)), `fidelity` and `twin` are therefore `ERROR` ("No such image" in their
+log), so `sign` refuses.
 
 Of the sample, each check mounts read-only `checks/` and `knowledge/`, and of `twin/` and `reference-project/` only the
-parts it reads (`grep` of `checks/` on main and in #87):
+parts its code reads:
 
 | Check | Of `twin/` and `reference-project/` | Why |
 | --- | --- | --- |
 | `build`, `static`, `unit`, `size`, `sbom` | nothing | they read the project, `checks/` and `knowledge/` only |
-| `trace` | `twin/README.md`, `twin/model/`, `twin/harness/`, `twin/tests/`, `twin/identify/`, `twin/params.yaml` | `check_trace.py` checks the fall values in the twin's `.md`, `.py`, `.xml` and `.yaml` files, the facts its model and harness cite, and `twin/params.yaml` when there |
-| `twin` | `twin/model/`, `twin/harness/`, `twin/identify/`, `reference-project/tools/` | the push tests, with what the `twin` server's push tests get (`PUSH_MOUNTS`) |
+| `trace` | all of `twin/` but `data/` and `tools/`: `README.md`, `verification-plan.md`, `model/`, `harness/`, `tests/`, `identify/`, `fidelity/`, `params.yaml` | `check_trace.py` checks the fall values in the twin's `.md`, `.py`, `.xml` and `.yaml` files, the facts its model and harness cite, and `twin/params.yaml` when there; `tools/` holds none of those files |
+| `twin` | `twin/model/`, `twin/harness/`, `twin/identify/`, `twin/fidelity/`, `reference-project/tools/` | the push tests, with what the `twin` server's push tests get (`PUSH_MOUNTS`), and `twin/fidelity/fidelity.py`, which loads the twin for `check_twin.py` |
 | `fidelity` | all of `twin/` and `reference-project/` | the twin judged on the recorded pushes, `twin/data/` |
 
+Two tests keep the table with the code. One reads each check's code from `checks/lib/check_<name>.py` and fails when
+it imports or opens a file of the sample outside the check's mounts (`WhatChecksRead`; without `twin/fidelity/` the
+`twin` check was `BLOCKED`, "no twin or no twin/fidelity in this release", on the server). The other fails when a
+top-level part of `twin/` is neither mounted for `trace` nor listed as left out on purpose (`data/`, `tools/`).
+
 `checks/` and `knowledge/` must be in the sample; the other parts are mounted when the sample has them at the server's
-start, as a folder or a file with no second name (hard link) and not a link, in a folder that is not a link. Each call
-is refused when one of them, or `twin/` or `reference-project/`, was replaced since (by a link to the same one, too),
-and a check during which one was replaced is an `ERROR`. A part is pinned by its identity, not its content: a file
-saved by an editor (a new file under the old name) also refuses every call, until the server is restarted.
+start, as a folder or a file with no second name (hard link) and not a link, in a folder that is not a link. A hard
+link inside a mounted folder (say `twin/harness/`) to a file of `twin/data/` is not caught: the folder is mounted whole.
+Only root or the server's user can make one, as the server refuses a sample anyone else can write. Each call is
+refused when one of the parts, or `twin/` or `reference-project/`, was replaced since (by a link to the same one, too),
+and so is a `run_check` in which one was replaced while HEAD was taken; a check during which one was replaced is an
+`ERROR`, and its output is not returned. A part is pinned by its identity, not its content: a file saved by an editor
+(a new file under the old name) also refuses every call, until the server is restarted.
 
 **The agents' user must not be able to read `rehearsal/`.** It holds the answer keys (the reference model, the
 generators, the candidate firmwares). The checks run the agents' code and the log tail comes back in `run_check` and
@@ -74,8 +85,8 @@ generators, the candidate firmwares). The checks run the agents' code and the lo
 
 **Only the fidelity check gets `twin/data/`.** It holds the recorded pushes, which only the fidelity check judges the
 twin on (the `twin` server never gives them to a push test); the build checks run the project's code, and neither
-`trace` nor the `twin` check reads them. So `trace` misses a fall value stated in `twin/data/` (its README), and a new
-top-level part of `twin/` is not mounted until it is added to the table.
+`trace` nor the `twin` check reads them. So `trace` misses a fall value stated in `twin/data/` (its READMEs), and a
+new top-level part of `twin/` fails the tests until it is added to the table or to the parts left out on purpose.
 
 What a build check publishes: its result, log and diff; the files of `artifacts/` that the later checks and the signing
 step read, each only with the SHA-256 recorded for it (by the check in its `inputs`; for the bootloader's five files, by
@@ -143,8 +154,8 @@ Each has a test in [`tests/test_guardrails.py`](tests/test_guardrails.py).
 | The server's paths are not the agents' | State, checks and bootloader outside the work tree; relative paths refused | `ServerPaths.test_server_paths_inside_the_work_tree_are_rejected`, `test_a_relative_key_or_path_is_rejected` |
 | Only the committed HEAD, fixed check arguments | `--project` and `--results` only, never `--local`, on a clone | `Checks.test_fixed_arguments_on_a_clean_clone_and_never_local` |
 | Results that are this run's | A result that disagrees with the exit status, is older than the call or judged another commit than the cloned HEAD becomes `ERROR` | `Checks.test_a_result_that_disagrees_or_is_old_is_not_published`, `test_a_result_for_another_commit_than_head_is_not_published` |
-| Each check's image and folders | A fixed table: the twin checks in the twin's image, the others in `rb1-build`; `checks/` and `knowledge/` read-only, of `twin/` and `reference-project/` only what each check reads, `twin/data/` for `fidelity` alone, never `rehearsal/`; all eight in one results folder, which signs | `Mounts.test_each_check_runs_in_its_image_and_all_eight_publish_to_one_folder`, `test_a_check_mounts_only_the_parts_of_the_sample_it_reads_never_rehearsal`, `test_in_the_container_a_check_cannot_read_rehearsal` (Docker: `rb1-build`, and `rb1-twin-fidelity` when built) |
-| Mounts as checked | Read-only mounts carry `,readonly`; a mounted folder or file swapped after start refuses the call; the container user is never root; `--pull never`, so an image not on the host is an `ERROR`, not fetched | `Mounts.test_read_only_mounts_are_readonly_and_the_run_folder_is_not`, `test_an_image_not_on_this_host_is_an_error_never_pulled` (Docker), `test_a_mounted_folder_swapped_after_start_refuses_every_call`, `test_a_part_swapped_while_a_check_runs_makes_it_an_error`, `test_the_sandbox_user_is_never_root` |
+| Each check's image and folders | A fixed table: the twin checks in the twin's image, the others in `rb1-build`; `checks/` and `knowledge/` read-only, of `twin/` and `reference-project/` only what each check reads, `twin/data/` for `fidelity` alone, never `rehearsal/`; all eight in one results folder, which signs; every file a check's code imports or opens in the sample is in its mounts | `Mounts.test_each_check_runs_in_its_image_and_all_eight_publish_to_one_folder`, `test_a_check_mounts_only_the_parts_of_the_sample_it_reads_never_rehearsal`, `test_the_twin_check_mounts_twin_fidelity`, `test_in_the_container_a_check_cannot_read_rehearsal` (Docker: `rb1-build`, and `rb1-twin-fidelity` when built), `test_in_the_twin_image_the_twin_check_loads_the_twin_with_its_mounts` (Docker: `rb1-twin-fidelity`), `test_the_sandbox_path_finds_the_twin_images_python`, `WhatChecksRead` (both) |
+| Mounts as checked | Read-only mounts carry `,readonly`; a mounted folder or file swapped after start, or while HEAD is taken, refuses the call, and one swapped during the check makes it an `ERROR` without its output; the container user is never root; `--pull never`, so an image not on the host is an `ERROR`, not fetched | `Mounts.test_read_only_mounts_are_readonly_and_the_run_folder_is_not`, `test_an_image_not_on_this_host_is_an_error_never_pulled` (Docker), `test_a_mounted_folder_swapped_after_start_refuses_every_call`, `test_a_part_swapped_while_head_is_taken_refuses_before_the_check_runs`, `test_a_part_swapped_while_a_check_runs_makes_it_an_error`, `test_the_sandbox_user_is_never_root` |
 | Artifacts with a recorded digest | No artifact without its SHA-256 (the SBOM `details.sbom` names excepted); a work folder above 256 MiB is an `ERROR` | `Artifacts` |
 | The bootloader's files are its record's | Copied only with the recorded SHA-256; a mismatch is an `ERROR`; nothing on a failing build; the generator cannot write them | `BootloaderHandOver` (all four) |
 | Signs only what every check passed | All eight `PASS`, one committed commit, the recorded image | `Signing.test_signs_only_when_every_check_passed` (FAIL, BLOCKED and ERROR of each check), `test_a_missing_check_a_local_result_or_two_commits_refuse`, `test_an_image_that_is_not_the_one_the_build_check_recorded_refuses` |
@@ -184,9 +195,18 @@ install -d -o rb1build -m 700 /srv/rb1-build/keys     # the signing key goes her
 ```
 
 `rb1build` owns the state and the key; root or `rb1build` owns the virtual environment, the configuration, the sample
-and the bootloader folder; the agents' user owns only the work tree. None of them may be writable by group or others (on
-a host whose umask is 002, `chmod -R go-w` them first; see [Tests](#tests)). The agents' user starts the server as
-`rb1build` with one fixed command line, which also fixes the role:
+and the bootloader folder; the agents' user owns only the work tree. None of them may be writable by group or others,
+or the server refuses to start. On a host whose umask is 002 (the default on some Linux hosts, DCV among them) a
+checkout and the folders made after it are group-writable, so before the first start run, as root:
+
+```bash
+chmod -R go-w /srv/sample /srv/rb1-build /opt/rb1-buildserver
+```
+
+`/srv/sample` is the sample folder, `samples/embedded-development/robot-twin-and-flash-gate/` of a clone of this
+repository (the parent of `paths.checks`; all of it, as the server checks every file under it), `/srv/rb1-build` holds
+the configuration, the state, the key and the bootloader folder, and `/opt/rb1-buildserver` is the virtual
+environment. The agents' user starts the server as `rb1build` with one fixed command line, which also fixes the role:
 
 ```text
 agent ALL=(rb1build) NOPASSWD: /opt/rb1-buildserver/bin/python -I -m rb1build --config /srv/rb1-build/config.toml --role developer
@@ -220,7 +240,8 @@ arguments. They need git and imgtool 2.5.0 (installed with the server); the MCP-
 checks who can write its paths: a group-writable folder anywhere in a path's chain is refused when its group has other
 members, such as `staff`, the primary group of every local user on a Mac; with the default umask 022 no folder is
 group-writable. A checkout made with umask 002 (the default on some Linux hosts, DCV among them) is group-writable and
-the server refuses it: run `chmod -R go-w` on the sample (and on the server's own folders) before the first start.
+the server refuses it: run `chmod -R go-w samples/embedded-development/robot-twin-and-flash-gate` from the clone's root
+(and on the server's own folders, see [Running](#running)) before the first start.
 
 ## Last run
 

@@ -20,7 +20,7 @@ console](../../bench/console.py)'s, and a person's.
 | `read_request` | observe | `gate.py status` of a request of this session: `waiting` (pending or approved), `done` (with the gate's record of the flash or move), `refused`, `expired` or `failed` |
 
 The lease and the board's power need an acting tier, `test-move` or `persistent-write`: a role that only observes (a
-reviewer) cannot take the lease and lock the developer out, or switch the board (review of #81, S3).
+reviewer) cannot take the lease and lock the developer out, or switch the board.
 
 Recovery, the scenario page's fourth tier, is not a tool: it is `console.py recover`, started by a person.
 
@@ -33,8 +33,9 @@ takes the request as the call's only when it is for that action and for the mani
 turn and duration asked (a move); otherwise it stops that request's gate process at once, as at the session's end, and
 the call fails. The gate's own process then waits for the person's answer, checks again at the time
 of use and carries the action out, or records the refusal; `read_request` reads `gate.py status`. One request of the
-lease is open at a time: a second is refused by the gate while the first waits (review of #81, S1). The lease's token
-goes to the gate in `RB1_LEASE`, never on a command line, where `ps` would show it while a flash waits (S2). Everything the gate checks stays in the gate: the lease, one action at a
+lease is open at a time: a second is refused by the gate while the first waits, so a person never has two of one
+session to answer. The lease's token goes to the gate in `RB1_LEASE`, never on a command line, where `ps` would show it
+while a flash waits. Everything the gate checks stays in the gate: the lease, one action at a
 time, the target `unknown`, the manifest's signature and fields, the image's digest, the sequence rule, every check
 `PASS` for one commit with the image those checks built and the current twin version, and the physical gate before the
 request, after the approval and right before the write (see the [bench's README](../../bench/README.md#the-flash-gate)).

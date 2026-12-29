@@ -63,22 +63,31 @@ TARGETS = ("rb1_fw.elf", "rb1_fil", "all")
 # The checks of checks/README.md, in the order the flash gate reads them (bench/lib/gate.py CHECKS). None reads a
 # triage: the robot's checks have none.
 CHECKS = ("build", "static", "unit", "size", "trace", "sbom", "fidelity", "twin")
-# The sandbox of each check (Qiang's answer of 12-16 to the review of #81): which of the configuration's images it runs
-# in, and the parts of the sample it reads, read-only. Every check reads checks/ and knowledge/ (checks/lib/common.py).
-# Of twin/, each check gets what it reads, never twin/data/ (the recorded pushes) but for the fidelity check (Qiang's
-# approval of #81): build, static, unit, size and sbom read none of it; trace reads the twin's text files
-# (check_trace.py: the fall values in every .md, .py, .xml and .yaml of twin/, the facts the model and the harness
-# cite, twin/params.yaml); the twin check runs the push tests with what the twin server's push tests get (PUSH_MOUNTS);
-# the fidelity check all of twin/ and reference-project/. Never the whole sample: rehearsal/ holds the answer keys,
-# and bench/ is not the checks'. checks/ and knowledge/ must be there; the others are mounted when the sample has them.
+# The sandbox of each check: which of the configuration's images it runs in, and the parts of the sample it reads,
+# read-only. A fixed table, so that the configuration cannot give a check more of the sample. Every check reads checks/
+# and knowledge/ (checks/lib/common.py). Of twin/, each check gets what its code reads, and only the fidelity check gets
+# twin/data/, the recorded pushes it judges the twin on: the other checks run the agents' code or the agents'
+# library, and none of them reads the recordings. build, static, unit, size and sbom read none of twin/; trace reads
+# the twin's text files (check_trace.py: the fall values in every .md, .py, .xml and .yaml of twin/, the facts the
+# model and the harness cite, twin/params.yaml), which are in every part of twin/ but data/ and tools/; the twin check
+# runs the push tests with what the twin server's push tests get (PUSH_MOUNTS), and imports twin/fidelity/fidelity.py
+# to load the twin (check_fidelity.twin_environment); the fidelity check gets all of twin/ and reference-project/.
+# Never the whole sample: rehearsal/ holds the answer keys, and bench/ is not the checks'. checks/ and knowledge/ must
+# be there; the others are mounted when the sample has them. tests/test_guardrails.py (WhatChecksRead) reads each
+# check's code for the files it imports or opens under the sample and fails when one is outside its mounts.
 SAMPLE_MOUNTS = ("checks", "knowledge")
-TRACE_TWIN = ("twin/README.md", "twin/model", "twin/harness", "twin/tests", "twin/identify", "twin/params.yaml")
+TRACE_TWIN = ("twin/README.md", "twin/verification-plan.md", "twin/model", "twin/harness", "twin/tests",
+              "twin/identify", "twin/fidelity", "twin/params.yaml")
 PUSH_TWIN = ("twin/model", "twin/harness", "twin/identify", "reference-project/tools")
 CHECK_SANDBOX = {**{c: ("image", SAMPLE_MOUNTS) for c in ("build", "static", "unit", "size", "sbom")},
                  "trace": ("image", SAMPLE_MOUNTS + TRACE_TWIN),
                  "fidelity": ("twin_image", SAMPLE_MOUNTS + ("twin", "reference-project")),
-                 "twin": ("twin_image", SAMPLE_MOUNTS + PUSH_TWIN)}
+                 "twin": ("twin_image", SAMPLE_MOUNTS + PUSH_TWIN + ("twin/fidelity",))}
 REQUIRED_MOUNTS = SAMPLE_MOUNTS
+# PATH in every sandbox. The twin's image has its Python with MuJoCo, NumPy and PyArrow in /opt/rb1-twin/venv
+# (twin/tools/Dockerfile); without it there, python3 is the system one and the twin checks are BLOCKED ("not the
+# twin's environment"). The build image has no such folder, so there PATH finds its usual python3.
+SANDBOX_PATH = "/opt/rb1-twin/venv/bin:/usr/local/bin:/usr/bin:/bin"
 WORK_LIMIT = 256 * 1024 * 1024  # what the build check's work folder may hold, published as a whole for checks/sbom.sh
 LOG_KINDS = ("configure", "build")
 TOOLS = {
@@ -447,7 +456,9 @@ class BuildService:
         self.check_dirs = {r: self.sample / r for r in {m for _, ms in CHECK_SANDBOX.values() for m in ms}
                            if (real_dir(self.sample / r) or real_file(self.sample / r)
                                and os.lstat(self.sample / r).st_nlink == 1) and real_dir((self.sample / r).parent)}
-        # With the folders they are in (twin/, reference-project/), so that none of those becomes a link either.
+        # With the folders they are in (twin/, reference-project/), so that none of those becomes a link either. A
+        # second layer that no test can catch: today both are pinned as the fidelity check's own mounts too; this
+        # keeps them pinned if that check's mounts change.
         self.mounted = {p: os.stat(p)[1:3] for p in (self.workspace, self.state, self.sample, self.bootloader,
                                                      *self.check_dirs.values(),
                                                      *(d.parent for d in self.check_dirs.values()))}
@@ -464,7 +475,7 @@ class BuildService:
         self.granted = set(granted)
         self.timeouts = {"status": 60, "snapshot": 300, "configure": 600, "build": 1800, "check": 3600, "sbom": 300,
                          "sign": 120, **cfg.get("timeouts", {})}
-        env_path = cfg.get("environment", {}).get("path", "/usr/local/bin:/usr/bin:/bin")
+        env_path = cfg.get("environment", {}).get("path", SANDBOX_PATH)
         label = hashlib.sha256(str(self.state).encode()).hexdigest()[:16]
         self.sandbox = Sandbox(cfg.get("sandbox", {}), env_path, label)
         tools = cfg.get("tools", {})
@@ -710,15 +721,19 @@ class BuildService:
         cmd = [self.checks / f"{check}.sh", "--project", project, "--results", results]
         log = self.state / "logs" / f"check-{check}.out"
         call_start = now()
+        # Taking HEAD ran two containers since the call's own check_mounts(): a part swapped meanwhile is refused here,
+        # before the check sees it. One swapped from here to `docker run` is still swapped after the check.
+        self.check_mounts()
         r = self.sandbox.run(cmd, log, self.timeouts["check"], ro=self.check_mounts_of(check), rw=[run], workdir=run,
                              extra=self.sandbox.check_args.get(check, ()),
                              image=self.sandbox.images[CHECK_SANDBOX[check][0]])
         verdict = VERDICTS.get(r["exit_status"], "ERROR")
         data, problem = self.judge(results, check, verdict, call_start, head)
-        try:  # a part swapped between check_mounts() and `docker run` is still swapped now
+        swapped = False
+        try:
             self.check_mounts()
         except Refused as e:
-            problem = f"the mounts changed during the check: {e}"
+            problem, swapped = f"the mounts changed during the check: {e}", True
         if r["outcome"] == "timeout" and not problem:
             problem = "the check timed out"
         if not problem and check == "build" and real_dir(results / "work" / "build") and \
@@ -729,10 +744,12 @@ class BuildService:
             problem = self.bootloader_into(run, results, project, head, handed)
         if problem:
             verdict = "ERROR"
-            self.record_error(check, head, problem, call_start, log)
+            self.record_error(check, head, problem, call_start, None if swapped else log)
         else:
             self.publish(results, check, data, handed)
-        out = {**r, "check": check, "commit": head, "verdict": verdict, "summary": tail(log, 2048)}
+        # The log of a check that ran on a swapped part can carry what was swapped in: it is not returned.
+        out = {**r, "check": check, "commit": head, "verdict": verdict,
+               "summary": "" if swapped else tail(log, 2048)}
         if problem:
             out["problem"] = problem
         else:
@@ -844,14 +861,16 @@ class BuildService:
             copy_plain(results / "work" / "build", dest / "work" / "build")
 
     def record_error(self, check, head, problem, call_start, log):
-        """Replaces what this check published with an ERROR record written by the server."""
+        """Replaces what this check published with an ERROR record written by the server, with the tail of the check's
+        output unless `log` is None."""
         dest = self.state / "results"
         self.drop(dest, check)
         record = {"check": check, "verdict": "ERROR", "commit": head, "local": False, "started": call_start,
                   "ended": now(), "summary": problem, "reasons": [f"build server: {problem}"], "inputs": {},
                   "details": {}}
         write_atomic(dest / f"{check}.json", json.dumps(record, indent=2) + "\n")
-        write_atomic(dest / f"{check}.log", f"build server: {problem}\n--- the check's output ---\n{tail(log)}")
+        output = f"--- the check's output ---\n{tail(log)}" if log else "the check's output is not kept\n"
+        write_atomic(dest / f"{check}.log", f"build server: {problem}\n{output}")
 
     def _read_result(self, check):
         self.pick("check", check, CHECKS)

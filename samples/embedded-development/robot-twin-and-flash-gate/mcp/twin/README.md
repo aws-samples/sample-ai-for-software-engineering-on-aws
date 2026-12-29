@@ -5,9 +5,10 @@ the frozen push tests of [`twin/harness/push.py`](../../twin/harness/push.py) (b
 build of the firmware in the loop, on the build that the build server's `checks/build.sh` recorded, for exploration.
 It returns the twin version and the results, labelled *simulation*. **It never writes a result the flash gate reads:**
 the gate's eight checks, `fidelity` and `twin` among them, are the [`build` server](../build/README.md)'s
-`run_check`, published in its results folder (Qiang's review of #81, M2; the `run_fidelity` and `read_fidelity` tools
-of `9b95173` are gone). The tests, the model and the recorded pushes are read-only, and nothing of `rehearsal/` (the reference
-model that generates the recorded pushes, the generators and the answer keys) is ever mounted.
+`run_check`, published in its results folder, so that a run that explores with any library never passes for a check
+the gate signs on (there is no `run_fidelity` or `read_fidelity` tool). The tests, the model and the recorded pushes
+are read-only, and nothing of `rehearsal/` (the reference model that generates the recorded pushes, the generators and
+the answer keys) is ever mounted.
 
 ## Tools
 
@@ -111,7 +112,7 @@ server over MCP stdio (`python -I -m rb1twin --config … --role developer`), wh
 
 - The fidelity check and the frozen push tests the gate reads: the `build` server's `run_check fidelity` and
   `run_check twin` (in the twin's image with the fidelity layer, #89).
-- Open question (S7 of the review of #81): the firmware library runs inside the twin harness's process
+- Open question: the firmware library runs inside the twin harness's process
   (`twin/harness/fil.py`, ctypes), so once `twin.sh` judges for the gate, the agents' native code could forge its
   results. A design question for #74/3B and build plan item 5, e.g. the library in a separate process that only
   exchanges the I/O structures.

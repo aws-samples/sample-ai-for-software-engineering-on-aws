@@ -18,14 +18,14 @@ those are the operator console's, and a person's.
   request expires and cannot be approved any more, and it gives the lease back. An action already begun (approved,
   the target busy with it) is left to finish: stopping a write half-way would leave the board unknown. `lease
   release` stops the lease's requests the same way once it has given the lease back, and a call stops at once a
-  request the gate names that is not the call's (Quick's review of a948f2e, points 1 and 2).
+  request the gate names that is not the call's, so no request the server knows of stays open to be approved.
 - The images it can ask to flash are the build server's signed images (`<build state>/signed/<sequence>/`), checked
   by the gate against the build server's published check results. No tool takes a path, a key or a results folder.
 - The server holds the lease's token itself: the agent asks for the lease and never sees the token, and the gate gets
-  it in RB1_LEASE, never on a command line (Qiang's review of #81, S2).
+  it in RB1_LEASE, never on a command line, where `ps` would show it while a flash waits.
 - At start the server refuses its paths (the sample, its state and configuration, the bench, the manifest key, the
   build server's results and signed images) when someone other than root, the server's user or `trust.readers` could
-  write or replace them: an agent-writable results folder would be trusted by the gate (S4).
+  write or replace them: an agent-writable results folder would be trusted by the gate.
 - Every call is recorded with its risk tier, its result and the build digest in the server's audit log; the bench
   records the action in its own record (`actions.jsonl`).
 
@@ -53,7 +53,7 @@ import tomllib
 OBSERVE, TEST_MOVE, PERSISTENT_WRITE = "observe", "test-move", "persistent-write"
 CLASSES = (OBSERVE, TEST_MOVE, PERSISTENT_WRITE)
 # The lease and the board's power are for a role that may act on the robot, not for one that only observes: a reviewer
-# holding the lease would lock the developer out (Qiang's review of #81, S3). Either acting tier grants them.
+# holding the lease would lock the developer out. Either acting tier grants them.
 ACTS = (TEST_MOVE, PERSISTENT_WRITE)
 TOOLS = {
     "state": (OBSERVE, ()),
@@ -324,8 +324,8 @@ class RobotService:
         why = None if req.get("action") == command else f"it is a {req.get('action')!r} request"
         why = why or expect(req)
         if why:
-            # Point 1 of Quick's review of a948f2e: the one request the server knows should not exist is stopped now,
-            # not only at the session's end, so it cannot be approved meanwhile.
+            # The one request the server knows should not exist is stopped now, not only at the session's end, so it
+            # cannot be approved meanwhile.
             try:
                 self.stop_requests({rid}, f"the request gate.py returned is not this call's ({why})")
             except Exception as e:  # noqa: BLE001 - the session's end tries again; the mismatch is still reported
@@ -468,9 +468,8 @@ class RobotService:
             self.lease_ids.add(self.lease_id)
             return {"holder": lease["holder"], "acquired": lease["acquired"]}
         if action == "release":
-            # Point 2 of Quick's review of a948f2e: as at the session's end, the lease is given back first (from then
-            # on the gate makes no request of it and begins none), then its requests not begun are stopped, so none
-            # stays pending at the console.
+            # As at the session's end, the lease is given back first (from then on the gate makes no request of it and
+            # begins none), then its requests not begun are stopped, so none stays pending at the console.
             rc, out, err = self.gate_run("lease", "release", timeout=self.timeouts["read"], lease=True)
             self.refused(rc, err, "lease")
             self.token, lease_id, self.lease_id = None, self.lease_id, None
