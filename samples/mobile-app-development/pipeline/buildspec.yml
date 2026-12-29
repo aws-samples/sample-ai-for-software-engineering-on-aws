@@ -1,0 +1,49 @@
+# Builds the AAB and the APK with the upload key, then checks both against the rule packs.
+# If a Google Play rule does not pass, the build fails and the pipeline stops here.
+version: 0.2
+env:
+  shell: bash
+  variables:
+    ANDROID_HOME: /opt/android-sdk
+    ANDROID_SDK_ROOT: /opt/android-sdk
+    CI: "1"
+    GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx8g -Dorg.gradle.daemon=false"
+phases:
+  install:
+    runtime-versions:
+      java: corretto17
+      nodejs: 24
+    commands:
+      - mkdir -p $ANDROID_HOME/cmdline-tools out
+      - curl -fsSL -o /tmp/cmdline.zip https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip
+      - curl -fsSL -o /tmp/bundletool.jar https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar
+      # Checksums as published by Google, in repository2-3.xml and in the bundletool release.
+      - echo "5fdcc763663eefb86a5b8879697aa6088b041e70  /tmp/cmdline.zip" | sha1sum -c -
+      - echo "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29  /tmp/bundletool.jar" | sha256sum -c -
+      - unzip -q /tmp/cmdline.zip -d $ANDROID_HOME/cmdline-tools && mv $ANDROID_HOME/cmdline-tools/cmdline-tools $ANDROID_HOME/cmdline-tools/latest
+      - yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null
+      - $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platform-tools" "build-tools;36.0.0" | tail -3
+  pre_build:
+    commands:
+      - node --test release/checks/check.test.mjs
+      - npm ci --no-audit --no-fund
+      - npm test --if-present
+      - npx expo prebuild --platform android --no-install --clean
+  build:
+    commands:
+      - . release/pipeline/restore-keystore.sh
+      - (cd android && ./gradlew assembleRelease bundleRelease -PreactNativeArchitectures=arm64-v8a --no-daemon)
+      - cp android/app/build/outputs/apk/release/app-release.apk out/app.apk
+      - cp android/app/build/outputs/bundle/release/app-release.aab out/app.aab
+      - bash release/pipeline/run-checks.sh out/app.aab out/app.apk
+      - if [ -n "$DEVICE_FARM_PROJECT" ]; then bash release/pipeline/upload-to-device-farm.sh out/app.apk "$DEVICE_FARM_PROJECT"; fi
+    finally:
+      - rm -f /tmp/upload.p12 /tmp/keystore-secret.json
+      - unset UPLOAD_KEYSTORE UPLOAD_KEYSTORE_PASSWORD UPLOAD_KEY_ALIAS
+artifacts:
+  files:
+    - out/**/*
+cache:
+  paths:
+    - /root/.gradle/caches/**/*
+    - /root/.gradle/wrapper/**/*
