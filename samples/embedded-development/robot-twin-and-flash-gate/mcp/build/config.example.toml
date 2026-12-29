@@ -49,7 +49,8 @@ sbom = 300                        # the bootloader's SBOM after a passing build 
 sign = 120
 
 [environment]
-path = "/usr/local/bin:/usr/bin:/bin"          # PATH inside the sandbox
+# PATH inside the sandbox; the first folder is the twin image's Python (twin/tools/Dockerfile), for fidelity and twin.
+path = "/opt/rb1-twin/venv/bin:/usr/local/bin:/usr/bin:/bin"
 
 [tools]
 cmake = "cmake"
