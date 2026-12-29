@@ -48,23 +48,22 @@ for every three to four engineers.
 ## What must exist first
 
 The scenario's [build plan](../README.md#build-plan) lists nine items. The rehearsal needs, at least (state on `main` at
-`b8621f5`, 2026-12-28):
+`36e7d1b`, 2026-12-29):
 
 | Needed | Build plan item | State |
 | --- | --- | --- |
-| Knowledge, requirement, push tests, hazard log, frozen | 1 | Merged, not frozen. `PUSH-RATED` has no value, and `TRAVEL-LIMIT` (0.15 m) and `STOP-TRAVEL` (0.70 m) still say *to be confirmed*. Any one of the three keeps `trace.sh` BLOCKED, so the 需求冻结 gate offers no approval. The drive tests and `STOP-TRAVEL` also need the drive/stop validation set before the freeze (#100) |
+| Knowledge, requirement, push tests, hazard log, frozen | 1 | Merged, not frozen. `PUSH-RATED` has no value, and `TRAVEL-LIMIT` (0.15 m) and `STOP-TRAVEL` (0.70 m) still say *to be confirmed*. Any one of the three keeps `trace.sh` BLOCKED, so the 需求冻结 gate offers no approval. The data for all three is in: the push sweep, and the recorded drives (#100: PASS, L = 0.63 m). The values are the approver's |
 | Firmware reference project | 2 | Merged |
-| Twin, the recorded pushes, the twin's measured error, the sweep that sets the rated impulse | 3 (3A, 3B, 3C) | Merged: the twin (3A, #74) and the push sweep with its answer-key candidates (#80, #103). Open: 3B's recorded pushes (#89, approved, still a draft; its result is **FAIL**, 11 of 12 pushes within the verification plan's thresholds) and drives (#100, not judged). On `main`, `fidelity.sh` and `twin.sh` are BLOCKED placeholders. The simple simulator and the rewritten controller of difficulty 1 are not on `main` and have no open pull request |
+| Twin, the recorded pushes, the twin's measured error, the sweep that sets the rated impulse | 3 (3A, 3B, 3C) | Merged: the twin (#74), the push sweep (#80, #103), the recorded pushes (#89: **FAIL**, 11 of 12 pushes within the verification plan's thresholds), the recorded drives (#100: PASS, 12 of 12) and the simple simulator with the rewritten controller (#110). Because of the FAIL, `twin.sh` stays BLOCKED unless the approver narrows the twin's context of use (verification plan §1) |
 | Emulated board, operator console, flash gate | 4 | Merged (#75, #76, #99). The bootloader has downgrade prevention on: one built before #99 is refused and must be rebuilt |
-| Checks with a failing and a passing example | 5 | Partly merged. `build.sh`, `static.sh` (balance angle), `unit.sh`, `size.sh`, `trace.sh` (fall definition) and `sbom.sh` are on `main`; `fidelity.sh` and `twin.sh` come with #89. The checks read text: a fault counts as caught only in the forms [checks/README.md](../checks/README.md) lists as read |
+| Checks with a failing and a passing example | 5 | Merged. `fidelity.sh` FAILs on the recorded pushes as they are, and `twin.sh` is BLOCKED until `fidelity.sh` passes. The checks read text: a fault counts as caught only in the forms [checks/README.md](../checks/README.md) lists as read |
 | `build`, `twin` and `robot` MCP servers | 6 | Merged (#81, #105). The `build` server signs, and the flash gate flashes, only when all eight checks PASS, so neither does while `trace.sh`, `fidelity.sh` or `twin.sh` does not |
 | The Kiro Crew app, its `setup.sh` and the agents' templates | 7 | Design notes merged (#82); the app is #83, approved, still a draft, not merged |
-| Evidence page generator | 8 | Not built. The app cannot reach the sign-off without its page (#83) |
+| Evidence page generator | 8 | Not merged: #109, changes requested. The app cannot reach the sign-off without its page (#83 does not run the generator yet) |
 
 Do not start a rehearsal until each row is merged and its tests pass on the commit the day uses. Update the table when
 you do. With `main` as above, a run cannot reach a flash or a sign-off: the freeze has three open values, `fidelity.sh`
-and `twin.sh` are BLOCKED, and there is no app and no evidence page. Merging #89 as it is would turn `fidelity.sh` into a
-FAIL, and `twin.sh` stays BLOCKED until `fidelity.sh` passes.
+is FAIL and `twin.sh` BLOCKED, and the app and the evidence page are not merged.
 
 ## Preparation, one to two weeks before
 
