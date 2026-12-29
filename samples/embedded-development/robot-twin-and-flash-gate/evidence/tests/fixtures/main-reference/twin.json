@@ -1,0 +1,21 @@
+{
+  "check": "twin",
+  "verdict": "BLOCKED",
+  "commit": null,
+  "local": false,
+  "tier": "simulation",
+  "inputs": {
+    "push_tests": {
+      "path": "/sample/knowledge/tests/push-tests.yaml",
+      "sha256": "db9887b5de651e267181cc11e4ff72dd6ab796387b921bf30ddbdb5185cf25f5"
+    }
+  },
+  "details": {},
+  "reasons": [
+    "not the twin's environment (twin/fidelity/Dockerfile): No module named 'pyarrow'"
+  ],
+  "tools": {},
+  "started": "2026-12-28T13:08:02Z",
+  "ended": "2026-12-28T13:08:02Z",
+  "summary": "needs the twin"
+}

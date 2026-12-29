@@ -471,7 +471,7 @@ empty, never estimated:
 | Requests refused because the robot was not in a safe state; actions outside a safe state | Physical-gate refusals in `actions.jsonl`; the second is *TBD* (no record names it) | Partly |
 | Back-to-back differences at SIL and PIL (model-based profile) | `backtoback.json` | Once the profile exists |
 
-**The evidence page.** Its generator is build plan item 8 (not built). The app shows the page in the sign-off dialog
+**The evidence page.** Its generator is build plan item 8, [`evidence/`](../evidence/README.md). The app shows the page in the sign-off dialog
 and enables sign-off only when it exists for the final commit. The page carries, and the app checks before it enables
 sign-off:
 
