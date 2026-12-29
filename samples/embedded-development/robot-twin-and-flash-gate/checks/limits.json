@@ -78,6 +78,30 @@
     ],
     "source": "[REQ-RB1-007] The rated push impulse and the travel limit are frozen, with the push tests, before any code of this change is written"
   },
+  "fidelity_peak_tilt_rel": {
+    "value": 0.10,
+    "source": "[VP §5] T1 Peak tilt: the twin's mean over the replay seeds is within 10 % of the recorded peak tilt."
+  },
+  "fidelity_recovery_s": {
+    "value": 0.25,
+    "source": "[VP §5] T2 Time to recover: the twin's mean over the replay seeds is within 0.25 s of the recorded time, or both are not stable."
+  },
+  "fidelity_replay_seeds": {
+    "value": [1, 2, 3, 4, 5],
+    "source": "[VP §4] with the IMU's noise and bias of each of the seeds 1 to 5"
+  },
+  "fidelity_dataset_manifest_sha256": {
+    "value": "5106c584973bad36604c6711f319454129a444af1370cda7f0bc6db4bcab2b1b",
+    "source": "[VP §7] The SHA-256 of manifest.json is 5106c584973bad36604c6711f319454129a444af1370cda7f0bc6db4bcab2b1b."
+  },
+  "twin_push_tests_sha256": {
+    "value": "db9887b5de651e267181cc11e4ff72dd6ab796387b921bf30ddbdb5185cf25f5",
+    "source": "[VP §1] Does a candidate controller firmware meet REQ-RB1-007 AC-1 to AC-5 for the frozen push tests"
+  },
+  "drive_dataset_manifest_sha256": {
+    "value": "eb295069bacda6fe62069d426e172e8ab3907c56edaf15005623811a4a35b661",
+    "source": "[VP §9.6] The SHA-256 of `manifest.json` is eb295069bacda6fe62069d426e172e8ab3907c56edaf15005623811a4a35b661, given to the owner of `checks/limits.json` to add."
+  },
   "frozen_folders": {
     "value": [
       "facts/",

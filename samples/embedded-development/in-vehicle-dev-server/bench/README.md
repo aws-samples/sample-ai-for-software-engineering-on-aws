@@ -103,7 +103,9 @@ format of [checks/README.md](../checks/README.md#run-and-baseline-directories), 
   or another action) refuses it. `start` and `stop` record the target `unknown` before they touch the container, so
   one stopped before its end leaves it `unknown` for a reconcile. `reset` and `stop-vstatd` do not change the
   target's state or its `since` (a `reset` that finds an installed build other than the approved one makes it
-  `unknown`), so an approval made before them can still begin. `start` builds the runner image and
+  `unknown`), so an approval made before them can still begin. A `restart` or `replay` asked for while an action runs
+  is refused and leaves the target as it is. A `start` that `docker run` refuses, and a `stop` that cannot remove the
+  container, leave the target `unknown`: reconcile at the console, then run the command again. `start` builds the runner image and
   creates its volumes before it takes the lock. A lock
   kept longer than `CC1_LOCK_TIMEOUT_S` (default 60 s) is a refusal; one whose holder died is free again. A signal to
   an owner command's process (SIGINT, SIGTERM, SIGHUP, SIGQUIT) reaches the command once: it runs in a process group of

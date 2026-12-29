@@ -6,7 +6,7 @@ follows the scenario page (`../README.md`, "Twin", "What the twin is trusted for
 
 Item 3B (#89), on a branch of its own, adds the verification plan, the reference model and the
 recorded pushes, the twin's measured error on them, and `checks/fidelity.sh` and `checks/twin.sh`. Not in either
-(3C and item 6): the simple simulator with the rewritten controller, and the `twin` MCP server. Until the fidelity
+(item 6): the `twin` MCP server. Until the fidelity
 check passes, a twin result is not a verdict a gate may use ([TR §4.3]); it is labelled *simulation* and never more
 [RB1-NOTES p.8 §7.1, §7.2].
 

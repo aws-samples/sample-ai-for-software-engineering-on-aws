@@ -1,0 +1,12 @@
+episode  0: DT-18 +0.70 m/s ramp; peak 7.16 vs 7.108 deg; stop travel 0.58029 vs 0.58183 m; stable 2.17 vs 2.16 s; ok
+episode  1: DT-12 -0.50 m/s ramp; peak 5.06 vs 4.9453 deg; stop travel 0.37875 vs 0.39881 m; stable 1.775 vs 1.859 s; ok
+episode  2: DT-15 -0.60 m/s step; peak 6.35 vs 6.3003 deg; stop travel 0.4914 vs 0.48963 m; stable 2.01 vs 2.025 s; ok
+episode  3: DT-06 +0.40 m/s ramp; peak 4.81 vs 4.7683 deg; stop travel 0.30435 vs 0.30943 m; stable 1.675 vs 1.639 s; ok
+episode  4: DT-04 -0.30 m/s ramp; peak 3.07 vs 2.9889 deg; stop travel 0.22041 vs 0.22049 m; stable 1.415 vs 1.384 s; ok
+episode  5: DT-09 +0.50 m/s step; peak 5.77 vs 5.8216 deg; stop travel 0.41117 vs 0.40304 m; stable 1.985 vs 1.87 s; ok
+episode  6: DT-14 +0.60 m/s ramp; peak 6.11 vs 6.0586 deg; stop travel 0.48239 vs 0.49336 m; stable 2.03 vs 2.048 s; ok
+episode  7: DT-07 -0.40 m/s step; peak 4.44 vs 4.2687 deg; stop travel 0.30489 vs 0.3151 m; stable 1.66 vs 1.676 s; ok
+episode  8: DT-01 +0.30 m/s step; peak 3.97 vs 4.0025 deg; stop travel 0.23248 vs 0.21725 m; stable 1.47 vs 1.357 s; ok
+episode  9: DT-20 -0.70 m/s ramp; peak 7.19 vs 7.1325 deg; stop travel 0.5946 vs 0.59167 m; stable 2.285 vs 2.229 s; ok
+episode 10: DT-19 -0.70 m/s step; peak 7.35 vs 7.2887 deg; stop travel 0.56287 vs 0.58072 m; stable 2.145 vs 2.171 s; ok
+episode 11: DT-17 +0.70 m/s step; peak 7.75 vs 7.7875 deg; stop travel 0.59114 vs 0.58122 m; stable 2.25 vs 2.158 s; ok

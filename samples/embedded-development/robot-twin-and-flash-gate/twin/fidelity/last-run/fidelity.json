@@ -1,0 +1,658 @@
+{
+  "check": "fidelity",
+  "verdict": "FAIL",
+  "commit": null,
+  "local": false,
+  "tier": "simulation",
+  "inputs": {
+    "dataset_manifest": {
+      "path": "/sample/twin/data/recorded-pushes/manifest.json",
+      "sha256": "5106c584973bad36604c6711f319454129a444af1370cda7f0bc6db4bcab2b1b"
+    },
+    "library": {
+      "path": "/run-out/candidates/baseline/build-host/librb1_fil.so",
+      "sha256": "a64c5c7b8e04009814bc69ece5b410b4266ed58a6c22c1efcee1ec099524ce58"
+    },
+    "build_record": {
+      "path": "/run-out/candidates/baseline/candidate.json",
+      "sha256": "76cea6353b1b1e896c944d5807bbee7669a78d68a80a5fd5983189e60342c759"
+    }
+  },
+  "details": {
+    "twin_version": "rb1-twin-14bae3fe2eb7",
+    "method": "push-from-trace v1",
+    "dataset_manifest_sha256": "5106c584973bad36604c6711f319454129a444af1370cda7f0bc6db4bcab2b1b",
+    "firmware": {
+      "name": "baseline",
+      "source_commit": "57d49e360ca4c59e47de5defdbb0841c5b532115",
+      "rb1_fw.bin_sha256": "9c1341f144c2afd5ad58789e46723cdc13416bcf7613836c50c540e09f429e39",
+      "kat_crc": "0x8FCFE8E2"
+    },
+    "lib_sha256": "a64c5c7b8e04009814bc69ece5b410b4266ed58a6c22c1efcee1ec099524ce58",
+    "replay_seeds": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "pushes": [
+      {
+        "episode": 0,
+        "estimate": {
+          "method": "push-from-trace v1",
+          "start_s": 0.9625,
+          "duration_s": 0.05,
+          "impulse_n_s": 0.4923,
+          "direction": "back",
+          "noise_n_m": 0.05656
+        },
+        "recorded": {
+          "peak_tilt_dev_deg": 6.115,
+          "stable_s": 1.942
+        },
+        "recorded_verdict": {
+          "AC-1": true,
+          "AC-2": false,
+          "AC-3": true,
+          "AC-4": true,
+          "AC-5": true
+        },
+        "passed": true,
+        "problems": [],
+        "guard_band": [],
+        "verdicts_checked": 4,
+        "peak_twin_deg": 6.021,
+        "peak_err_deg": -0.094,
+        "peak_err_rel": -0.0154,
+        "stable_twin_s": 1.883,
+        "stable_err_s": -0.059,
+        "twin_verdicts": {
+          "AC-1": [
+            true
+          ],
+          "AC-2": [
+            false
+          ],
+          "AC-3": [
+            true
+          ],
+          "AC-4": [
+            true
+          ],
+          "AC-5": [
+            true
+          ]
+        },
+        "j_err_n_s": 0.0077
+      },
+      {
+        "episode": 1,
+        "estimate": {
+          "method": "push-from-trace v1",
+          "start_s": 0.9325,
+          "duration_s": 0.05,
+          "impulse_n_s": 0.45234,
+          "direction": "back",
+          "noise_n_m": 0.06436
+        },
+        "recorded": {
+          "peak_tilt_dev_deg": 5.465,
+          "stable_s": 1.922
+        },
+        "recorded_verdict": {
+          "AC-1": true,
+          "AC-2": false,
+          "AC-3": true,
+          "AC-4": true,
+          "AC-5": true
+        },
+        "passed": true,
+        "problems": [],
+        "guard_band": [],
+        "verdicts_checked": 4,
+        "peak_twin_deg": 5.567,
+        "peak_err_deg": 0.102,
+        "peak_err_rel": 0.0186,
+        "stable_twin_s": 1.8,
+        "stable_err_s": -0.122,
+        "twin_verdicts": {
+          "AC-1": [
+            true
+          ],
+          "AC-2": [
+            false
+          ],
+          "AC-3": [
+            true
+          ],
+          "AC-4": [
+            true
+          ],
+          "AC-5": [
+            true
+          ]
+        },
+        "j_err_n_s": -0.0083
+      },
+      {
+        "episode": 2,
+        "estimate": {
+          "method": "push-from-trace v1",
+          "start_s": 1.1225,
+          "duration_s": 0.05,
+          "impulse_n_s": 0.56329,
+          "direction": "back",
+          "noise_n_m": 0.05303
+        },
+        "recorded": {
+          "peak_tilt_dev_deg": 7.25,
+          "stable_s": 2.028
+        },
+        "recorded_verdict": {
+          "AC-1": true,
+          "AC-2": false,
+          "AC-3": true,
+          "AC-4": true,
+          "AC-5": false
+        },
+        "passed": true,
+        "problems": [],
+        "guard_band": [
+          "AC-5: recorded False, twin [False, True], within the guard band"
+        ],
+        "verdicts_checked": 4,
+        "peak_twin_deg": 6.885,
+        "peak_err_deg": -0.365,
+        "peak_err_rel": -0.0503,
+        "stable_twin_s": 1.991,
+        "stable_err_s": -0.037,
+        "twin_verdicts": {
+          "AC-1": [
+            true
+          ],
+          "AC-2": [
+            false
+          ],
+          "AC-3": [
+            true
+          ],
+          "AC-4": [
+            true
+          ],
+          "AC-5": [
+            false,
+            true
+          ]
+        },
+        "j_err_n_s": 0.0299
+      },
+      {
+        "episode": 3,
+        "estimate": {
+          "method": "push-from-trace v1",
+          "start_s": 0.9125,
+          "duration_s": 0.05,
+          "impulse_n_s": 0.34817,
+          "direction": "back",
+          "noise_n_m": 0.06027
+        },
+        "recorded": {
+          "peak_tilt_dev_deg": 4.522,
+          "stable_s": 1.508
+        },
+        "recorded_verdict": {
+          "AC-1": true,
+          "AC-2": false,
+          "AC-3": true,
+          "AC-4": true,
+          "AC-5": true
+        },
+        "passed": true,
+        "problems": [],
+        "guard_band": [],
+        "verdicts_checked": 5,
+        "peak_twin_deg": 4.331,
+        "peak_err_deg": -0.191,
+        "peak_err_rel": -0.0422,
+        "stable_twin_s": 1.521,
+        "stable_err_s": 0.013,
+        "twin_verdicts": {
+          "AC-1": [
+            true
+          ],
+          "AC-2": [
+            false
+          ],
+          "AC-3": [
+            true
+          ],
+          "AC-4": [
+            true
+          ],
+          "AC-5": [
+            true
+          ]
+        },
+        "j_err_n_s": 0.0154
+      },
+      {
+        "episode": 4,
+        "estimate": {
+          "method": "push-from-trace v1",
+          "start_s": 0.9925,
+          "duration_s": 0.045,
+          "impulse_n_s": -0.40242,
+          "direction": "front",
+          "noise_n_m": 0.05282
+        },
+        "recorded": {
+          "peak_tilt_dev_deg": 5.707,
+          "stable_s": 1.683
+        },
+        "recorded_verdict": {
+          "AC-1": true,
+          "AC-2": false,
+          "AC-3": true,
+          "AC-4": true,
+          "AC-5": true
+        },
+        "passed": true,
+        "problems": [],
+        "guard_band": [],
+        "verdicts_checked": 5,
+        "peak_twin_deg": 5.776,
+        "peak_err_deg": 0.069,
+        "peak_err_rel": 0.0122,
+        "stable_twin_s": 1.661,
+        "stable_err_s": -0.022,
+        "twin_verdicts": {
+          "AC-1": [
+            true
+          ],
+          "AC-2": [
+            false
+          ],
+          "AC-3": [
+            true
+          ],
+          "AC-4": [
+            true
+          ],
+          "AC-5": [
+            true
+          ]
+        },
+        "j_err_n_s": -0.0048
+      },
+      {
+        "episode": 5,
+        "estimate": {
+          "method": "push-from-trace v1",
+          "start_s": 1.1625,
+          "duration_s": 0.045,
+          "impulse_n_s": -0.50011,
+          "direction": "front",
+          "noise_n_m": 0.06905
+        },
+        "recorded": {
+          "peak_tilt_dev_deg": 6.51,
+          "stable_s": 1.862
+        },
+        "recorded_verdict": {
+          "AC-1": true,
+          "AC-2": false,
+          "AC-3": true,
+          "AC-4": true,
+          "AC-5": true
+        },
+        "passed": true,
+        "problems": [],
+        "guard_band": [],
+        "verdicts_checked": 4,
+        "peak_twin_deg": 6.922,
+        "peak_err_deg": 0.412,
+        "peak_err_rel": 0.0632,
+        "stable_twin_s": 1.883,
+        "stable_err_s": 0.021,
+        "twin_verdicts": {
+          "AC-1": [
+            true
+          ],
+          "AC-2": [
+            false
+          ],
+          "AC-3": [
+            true
+          ],
+          "AC-4": [
+            true
+          ],
+          "AC-5": [
+            true
+          ]
+        },
+        "j_err_n_s": -0.0298
+      },
+      {
+        "episode": 6,
+        "estimate": {
+          "method": "push-from-trace v1",
+          "start_s": 0.8675,
+          "duration_s": 0.04,
+          "impulse_n_s": -0.58722,
+          "direction": "front",
+          "noise_n_m": 0.06705
+        },
+        "recorded": {
+          "peak_tilt_dev_deg": 7.524,
+          "stable_s": 2.118
+        },
+        "recorded_verdict": {
+          "AC-1": true,
+          "AC-2": false,
+          "AC-3": true,
+          "AC-4": true,
+          "AC-5": false
+        },
+        "passed": true,
+        "problems": [],
+        "guard_band": [
+          "AC-5: recorded False, twin [False, True], within the guard band"
+        ],
+        "verdicts_checked": 4,
+        "peak_twin_deg": 7.935,
+        "peak_err_deg": 0.411,
+        "peak_err_rel": 0.0546,
+        "stable_twin_s": 2.032,
+        "stable_err_s": -0.086,
+        "twin_verdicts": {
+          "AC-1": [
+            true
+          ],
+          "AC-2": [
+            false
+          ],
+          "AC-3": [
+            true
+          ],
+          "AC-4": [
+            true
+          ],
+          "AC-5": [
+            false,
+            true
+          ]
+        },
+        "j_err_n_s": -0.0304
+      },
+      {
+        "episode": 7,
+        "estimate": {
+          "method": "push-from-trace v1",
+          "start_s": 1.1425,
+          "duration_s": 0.055,
+          "impulse_n_s": -0.46465,
+          "direction": "front",
+          "noise_n_m": 0.05793
+        },
+        "recorded": {
+          "peak_tilt_dev_deg": 5.996,
+          "stable_s": 1.753
+        },
+        "recorded_verdict": {
+          "AC-1": true,
+          "AC-2": false,
+          "AC-3": true,
+          "AC-4": true,
+          "AC-5": true
+        },
+        "passed": false,
+        "problems": [
+          "T1 peak tilt: twin 6.61 deg, recorded 6.00 deg (+10.3%, allowed 10%)"
+        ],
+        "guard_band": [],
+        "verdicts_checked": 4,
+        "peak_twin_deg": 6.611,
+        "peak_err_deg": 0.615,
+        "peak_err_rel": 0.1026,
+        "stable_twin_s": 1.766,
+        "stable_err_s": 0.013,
+        "twin_verdicts": {
+          "AC-1": [
+            true
+          ],
+          "AC-2": [
+            false
+          ],
+          "AC-3": [
+            true
+          ],
+          "AC-4": [
+            true
+          ],
+          "AC-5": [
+            true
+          ]
+        },
+        "j_err_n_s": -0.0432
+      },
+      {
+        "episode": 8,
+        "estimate": {
+          "method": "push-from-trace v1",
+          "start_s": 0.8525,
+          "duration_s": 0.06,
+          "impulse_n_s": -0.34366,
+          "direction": "front",
+          "noise_n_m": 0.06468
+        },
+        "recorded": {
+          "peak_tilt_dev_deg": 4.87,
+          "stable_s": 1.447
+        },
+        "recorded_verdict": {
+          "AC-1": true,
+          "AC-2": false,
+          "AC-3": true,
+          "AC-4": true,
+          "AC-5": true
+        },
+        "passed": true,
+        "problems": [],
+        "guard_band": [],
+        "verdicts_checked": 5,
+        "peak_twin_deg": 5.136,
+        "peak_err_deg": 0.266,
+        "peak_err_rel": 0.0546,
+        "stable_twin_s": 1.499,
+        "stable_err_s": 0.052,
+        "twin_verdicts": {
+          "AC-1": [
+            true
+          ],
+          "AC-2": [
+            false
+          ],
+          "AC-3": [
+            true
+          ],
+          "AC-4": [
+            true
+          ],
+          "AC-5": [
+            true
+          ]
+        },
+        "j_err_n_s": -0.0178
+      },
+      {
+        "episode": 9,
+        "estimate": {
+          "method": "push-from-trace v1",
+          "start_s": 1.1775,
+          "duration_s": 0.045,
+          "impulse_n_s": 0.60107,
+          "direction": "back",
+          "noise_n_m": 0.05201
+        },
+        "recorded": {
+          "peak_tilt_dev_deg": 8.018,
+          "stable_s": 2.093
+        },
+        "recorded_verdict": {
+          "AC-1": true,
+          "AC-2": false,
+          "AC-3": true,
+          "AC-4": true,
+          "AC-5": false
+        },
+        "passed": true,
+        "problems": [],
+        "guard_band": [],
+        "verdicts_checked": 4,
+        "peak_twin_deg": 7.32,
+        "peak_err_deg": -0.698,
+        "peak_err_rel": -0.0871,
+        "stable_twin_s": 2.051,
+        "stable_err_s": -0.042,
+        "twin_verdicts": {
+          "AC-1": [
+            true
+          ],
+          "AC-2": [
+            false
+          ],
+          "AC-3": [
+            true
+          ],
+          "AC-4": [
+            true
+          ],
+          "AC-5": [
+            false
+          ]
+        },
+        "j_err_n_s": 0.0573
+      },
+      {
+        "episode": 10,
+        "estimate": {
+          "method": "push-from-trace v1",
+          "start_s": 1.0225,
+          "duration_s": 0.05,
+          "impulse_n_s": 0.38353,
+          "direction": "back",
+          "noise_n_m": 0.0572
+        },
+        "recorded": {
+          "peak_tilt_dev_deg": 4.872,
+          "stable_s": 1.638
+        },
+        "recorded_verdict": {
+          "AC-1": true,
+          "AC-2": false,
+          "AC-3": true,
+          "AC-4": true,
+          "AC-5": true
+        },
+        "passed": true,
+        "problems": [],
+        "guard_band": [],
+        "verdicts_checked": 5,
+        "peak_twin_deg": 4.75,
+        "peak_err_deg": -0.122,
+        "peak_err_rel": -0.0251,
+        "stable_twin_s": 1.615,
+        "stable_err_s": -0.023,
+        "twin_verdicts": {
+          "AC-1": [
+            true
+          ],
+          "AC-2": [
+            false
+          ],
+          "AC-3": [
+            true
+          ],
+          "AC-4": [
+            true
+          ],
+          "AC-5": [
+            true
+          ]
+        },
+        "j_err_n_s": 0.0099
+      },
+      {
+        "episode": 11,
+        "estimate": {
+          "method": "push-from-trace v1",
+          "start_s": 0.9175,
+          "duration_s": 0.055,
+          "impulse_n_s": -0.54424,
+          "direction": "front",
+          "noise_n_m": 0.0576
+        },
+        "recorded": {
+          "peak_tilt_dev_deg": 7.316,
+          "stable_s": 1.928
+        },
+        "recorded_verdict": {
+          "AC-1": true,
+          "AC-2": false,
+          "AC-3": true,
+          "AC-4": true,
+          "AC-5": true
+        },
+        "passed": true,
+        "problems": [],
+        "guard_band": [
+          "AC-5: recorded True, twin [False, True], within the guard band"
+        ],
+        "verdicts_checked": 4,
+        "peak_twin_deg": 7.441,
+        "peak_err_deg": 0.125,
+        "peak_err_rel": 0.0171,
+        "stable_twin_s": 1.953,
+        "stable_err_s": 0.025,
+        "twin_verdicts": {
+          "AC-1": [
+            true
+          ],
+          "AC-2": [
+            false
+          ],
+          "AC-3": [
+            true
+          ],
+          "AC-4": [
+            true
+          ],
+          "AC-5": [
+            false,
+            true
+          ]
+        },
+        "j_err_n_s": -0.0091
+      }
+    ],
+    "passed": false,
+    "max_peak_err_rel": 0.1026,
+    "max_stable_err_s": 0.122,
+    "max_j_err_n_s": 0.0573,
+    "verdicts_checked": 52,
+    "guard_band": [
+      "episode 2: AC-5: recorded False, twin [False, True], within the guard band",
+      "episode 6: AC-5: recorded False, twin [False, True], within the guard band",
+      "episode 11: AC-5: recorded True, twin [False, True], within the guard band"
+    ]
+  },
+  "reasons": [
+    "episode 7: T1 peak tilt: twin 6.61 deg, recorded 6.00 deg (+10.3%, allowed 10%)"
+  ],
+  "tools": {},
+  "started": "2026-12-25T03:55:21Z",
+  "ended": "2026-12-25T03:55:26Z",
+  "summary": "twin rb1-twin-14bae3fe2eb7: 11 of 12 pushes within [VP \u00a75]; largest peak tilt error 10.3%, time to recover 0.122 s, J_err 0.0573 N*s"
+}

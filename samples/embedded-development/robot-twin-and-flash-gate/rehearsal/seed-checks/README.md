@@ -253,7 +253,8 @@ What the edits are (`candidates.py`, each an exact text edit that must match onc
   `travel-term`'s. `candidates.py` builds it from `travel-term`'s own edits: all but the six of the compensation,
   with the two edits of `tests/test_controller.c` written without its three tests (13 edits). It passes the
   analysers and its host tests. In the twin it hunts at rest and does not meet STABLE-DEF
-  ([its last run](#last-run-of-travel-term-uncompensated)).
+  ([its last run](#last-run-of-travel-term-uncompensated)). It is the C version of seeded difficulty 1's rewrite,
+  which passes in a simple simulator ([simple-sim/](simple-sim/README.md)).
 
 Each candidate that changes the controller regenerates `src/kat_expected.h` from its own host build
 (`build-host/tests/rb1_kat > src/kat_expected.h`), as the project's README tells an agent to, before the tests run.

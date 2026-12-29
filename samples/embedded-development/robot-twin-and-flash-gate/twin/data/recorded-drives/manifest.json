@@ -1,0 +1,11 @@
+{
+  "files": {
+    "README.md": "3eeb12e4bce1b92bcc51a6ddc360274f1b7c752be83e8a803be252c37ba663a7",
+    "data/chunk-000/file-000.parquet": "d7f7349d605c7680a01a710c35e74f5489cc2dfa6e526e58453c5482bf1cb3b1",
+    "meta/episodes/chunk-000/file-000.parquet": "f8365b40b8ca108a696b7849e79e979b79dc104f26df507a29c6eb92ca7195e1",
+    "meta/info.json": "9f12665d3c956279c484302dea903ee0f49c2305564647df276950a8b3372419",
+    "meta/stats.json": "c5f5a63ca635c08f370ce00faa30c4a7e0861ae98d442a20bd4d24079b83240d",
+    "meta/tasks.parquet": "51700b3f2bec8d66b45bf55c011cf5da651125a62cb5d8020510d5ca80c2c629",
+    "rb1-recording.json": "1d2534330c8ed5af2260c3d8347da26ef5e2c91280d8934a596930b0e0462016"
+  }
+}

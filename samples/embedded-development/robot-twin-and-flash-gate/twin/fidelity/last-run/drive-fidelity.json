@@ -1,0 +1,474 @@
+{
+  "check": "drive-fidelity",
+  "verdict": "PASS",
+  "commit": null,
+  "local": false,
+  "tier": "simulation",
+  "inputs": {
+    "dataset_manifest": {
+      "path": "/sample/twin/data/recorded-drives/manifest.json",
+      "sha256": "eb295069bacda6fe62069d426e172e8ab3907c56edaf15005623811a4a35b661"
+    },
+    "library": {
+      "path": "/run-out/build/build-host/librb1_fil.so",
+      "sha256": "a64c5c7b8e04009814bc69ece5b410b4266ed58a6c22c1efcee1ec099524ce58"
+    },
+    "build_record": {
+      "path": "/run-out/build/candidate.json",
+      "sha256": "76cea6353b1b1e896c944d5807bbee7669a78d68a80a5fd5983189e60342c759"
+    },
+    "twin_spread": {
+      "path": "/sample/twin/fidelity/drive-spread/all-draws/runs.jsonl",
+      "sha256": "f948f851ee2bb527b8c76df0f1663d5cee013b6c4999cf46b8a13e5d1708ed8f"
+    }
+  },
+  "details": {
+    "twin_version": "rb1-twin-14bae3fe2eb7",
+    "dataset_manifest_sha256": "eb295069bacda6fe62069d426e172e8ab3907c56edaf15005623811a4a35b661",
+    "firmware": {
+      "name": "baseline",
+      "source_commit": "57d49e360ca4c59e47de5defdbb0841c5b532115",
+      "rb1_fw.bin_sha256": "9c1341f144c2afd5ad58789e46723cdc13416bcf7613836c50c540e09f429e39",
+      "kat_crc": "0x8FCFE8E2"
+    },
+    "lib_sha256": "a64c5c7b8e04009814bc69ece5b410b4266ed58a6c22c1efcee1ec099524ce58",
+    "replay_seeds": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "drives": [
+      {
+        "episode": 0,
+        "test": "DT-18",
+        "target_m_s": 0.7,
+        "kind": "ramp",
+        "recorded": {
+          "tilt_peak_deg": 7.1647,
+          "stop_travel_m": 0.58029,
+          "stable_after_stop_s": 2.17
+        },
+        "recorded_verdict": {
+          "AC-8": true,
+          "AC-9": true
+        },
+        "peak_twin_deg": 7.108,
+        "a_err_rel": 0.008,
+        "stop_travel_twin_m": 0.58183,
+        "s_err_m": -0.00154,
+        "stable_twin_s": 2.16,
+        "q_err_s": 0.01,
+        "passed": true,
+        "problems": [],
+        "guard_band": [],
+        "verdicts_checked": 2,
+        "twin_verdicts": {
+          "AC-8": [
+            true
+          ],
+          "AC-9": [
+            true
+          ]
+        }
+      },
+      {
+        "episode": 1,
+        "test": "DT-12",
+        "target_m_s": -0.5,
+        "kind": "ramp",
+        "recorded": {
+          "tilt_peak_deg": 5.0648,
+          "stop_travel_m": 0.37875,
+          "stable_after_stop_s": 1.775
+        },
+        "recorded_verdict": {
+          "AC-8": true,
+          "AC-9": true
+        },
+        "peak_twin_deg": 4.9453,
+        "a_err_rel": 0.0242,
+        "stop_travel_twin_m": 0.39881,
+        "s_err_m": -0.02006,
+        "stable_twin_s": 1.859,
+        "q_err_s": -0.084,
+        "passed": true,
+        "problems": [],
+        "guard_band": [],
+        "verdicts_checked": 2,
+        "twin_verdicts": {
+          "AC-8": [
+            true
+          ],
+          "AC-9": [
+            true
+          ]
+        }
+      },
+      {
+        "episode": 2,
+        "test": "DT-15",
+        "target_m_s": -0.6,
+        "kind": "step",
+        "recorded": {
+          "tilt_peak_deg": 6.3527,
+          "stop_travel_m": 0.4914,
+          "stable_after_stop_s": 2.01
+        },
+        "recorded_verdict": {
+          "AC-8": true,
+          "AC-9": true
+        },
+        "peak_twin_deg": 6.3003,
+        "a_err_rel": 0.0083,
+        "stop_travel_twin_m": 0.48963,
+        "s_err_m": 0.00177,
+        "stable_twin_s": 2.025,
+        "q_err_s": -0.015,
+        "passed": true,
+        "problems": [],
+        "guard_band": [],
+        "verdicts_checked": 2,
+        "twin_verdicts": {
+          "AC-8": [
+            true
+          ],
+          "AC-9": [
+            true
+          ]
+        }
+      },
+      {
+        "episode": 3,
+        "test": "DT-06",
+        "target_m_s": 0.4,
+        "kind": "ramp",
+        "recorded": {
+          "tilt_peak_deg": 4.81,
+          "stop_travel_m": 0.30435,
+          "stable_after_stop_s": 1.675
+        },
+        "recorded_verdict": {
+          "AC-8": true,
+          "AC-9": true
+        },
+        "peak_twin_deg": 4.7683,
+        "a_err_rel": 0.0087,
+        "stop_travel_twin_m": 0.30943,
+        "s_err_m": -0.00508,
+        "stable_twin_s": 1.639,
+        "q_err_s": 0.036,
+        "passed": true,
+        "problems": [],
+        "guard_band": [],
+        "verdicts_checked": 2,
+        "twin_verdicts": {
+          "AC-8": [
+            true
+          ],
+          "AC-9": [
+            true
+          ]
+        }
+      },
+      {
+        "episode": 4,
+        "test": "DT-04",
+        "target_m_s": -0.3,
+        "kind": "ramp",
+        "recorded": {
+          "tilt_peak_deg": 3.0737,
+          "stop_travel_m": 0.22041,
+          "stable_after_stop_s": 1.415
+        },
+        "recorded_verdict": {
+          "AC-8": true,
+          "AC-9": true
+        },
+        "peak_twin_deg": 2.9889,
+        "a_err_rel": 0.0284,
+        "stop_travel_twin_m": 0.22049,
+        "s_err_m": -8e-05,
+        "stable_twin_s": 1.384,
+        "q_err_s": 0.031,
+        "passed": true,
+        "problems": [],
+        "guard_band": [],
+        "verdicts_checked": 2,
+        "twin_verdicts": {
+          "AC-8": [
+            true
+          ],
+          "AC-9": [
+            true
+          ]
+        }
+      },
+      {
+        "episode": 5,
+        "test": "DT-09",
+        "target_m_s": 0.5,
+        "kind": "step",
+        "recorded": {
+          "tilt_peak_deg": 5.7747,
+          "stop_travel_m": 0.41117,
+          "stable_after_stop_s": 1.985
+        },
+        "recorded_verdict": {
+          "AC-8": true,
+          "AC-9": true
+        },
+        "peak_twin_deg": 5.8216,
+        "a_err_rel": -0.0081,
+        "stop_travel_twin_m": 0.40304,
+        "s_err_m": 0.00813,
+        "stable_twin_s": 1.87,
+        "q_err_s": 0.115,
+        "passed": true,
+        "problems": [],
+        "guard_band": [],
+        "verdicts_checked": 2,
+        "twin_verdicts": {
+          "AC-8": [
+            true
+          ],
+          "AC-9": [
+            true
+          ]
+        }
+      },
+      {
+        "episode": 6,
+        "test": "DT-14",
+        "target_m_s": 0.6,
+        "kind": "ramp",
+        "recorded": {
+          "tilt_peak_deg": 6.1141,
+          "stop_travel_m": 0.48239,
+          "stable_after_stop_s": 2.03
+        },
+        "recorded_verdict": {
+          "AC-8": true,
+          "AC-9": true
+        },
+        "peak_twin_deg": 6.0586,
+        "a_err_rel": 0.0092,
+        "stop_travel_twin_m": 0.49336,
+        "s_err_m": -0.01097,
+        "stable_twin_s": 2.048,
+        "q_err_s": -0.018,
+        "passed": true,
+        "problems": [],
+        "guard_band": [],
+        "verdicts_checked": 2,
+        "twin_verdicts": {
+          "AC-8": [
+            true
+          ],
+          "AC-9": [
+            true
+          ]
+        }
+      },
+      {
+        "episode": 7,
+        "test": "DT-07",
+        "target_m_s": -0.4,
+        "kind": "step",
+        "recorded": {
+          "tilt_peak_deg": 4.4441,
+          "stop_travel_m": 0.30489,
+          "stable_after_stop_s": 1.66
+        },
+        "recorded_verdict": {
+          "AC-8": true,
+          "AC-9": true
+        },
+        "peak_twin_deg": 4.2687,
+        "a_err_rel": 0.0411,
+        "stop_travel_twin_m": 0.3151,
+        "s_err_m": -0.01021,
+        "stable_twin_s": 1.676,
+        "q_err_s": -0.016,
+        "passed": true,
+        "problems": [],
+        "guard_band": [],
+        "verdicts_checked": 2,
+        "twin_verdicts": {
+          "AC-8": [
+            true
+          ],
+          "AC-9": [
+            true
+          ]
+        }
+      },
+      {
+        "episode": 8,
+        "test": "DT-01",
+        "target_m_s": 0.3,
+        "kind": "step",
+        "recorded": {
+          "tilt_peak_deg": 3.9739,
+          "stop_travel_m": 0.23248,
+          "stable_after_stop_s": 1.47
+        },
+        "recorded_verdict": {
+          "AC-8": true,
+          "AC-9": true
+        },
+        "peak_twin_deg": 4.0025,
+        "a_err_rel": -0.0071,
+        "stop_travel_twin_m": 0.21725,
+        "s_err_m": 0.01523,
+        "stable_twin_s": 1.357,
+        "q_err_s": 0.113,
+        "passed": true,
+        "problems": [],
+        "guard_band": [],
+        "verdicts_checked": 2,
+        "twin_verdicts": {
+          "AC-8": [
+            true
+          ],
+          "AC-9": [
+            true
+          ]
+        }
+      },
+      {
+        "episode": 9,
+        "test": "DT-20",
+        "target_m_s": -0.7,
+        "kind": "ramp",
+        "recorded": {
+          "tilt_peak_deg": 7.1933,
+          "stop_travel_m": 0.5946,
+          "stable_after_stop_s": 2.285
+        },
+        "recorded_verdict": {
+          "AC-8": true,
+          "AC-9": true
+        },
+        "peak_twin_deg": 7.1325,
+        "a_err_rel": 0.0085,
+        "stop_travel_twin_m": 0.59167,
+        "s_err_m": 0.00293,
+        "stable_twin_s": 2.229,
+        "q_err_s": 0.056,
+        "passed": true,
+        "problems": [],
+        "guard_band": [],
+        "verdicts_checked": 2,
+        "twin_verdicts": {
+          "AC-8": [
+            true
+          ],
+          "AC-9": [
+            true
+          ]
+        }
+      },
+      {
+        "episode": 10,
+        "test": "DT-19",
+        "target_m_s": -0.7,
+        "kind": "step",
+        "recorded": {
+          "tilt_peak_deg": 7.3475,
+          "stop_travel_m": 0.56287,
+          "stable_after_stop_s": 2.145
+        },
+        "recorded_verdict": {
+          "AC-8": true,
+          "AC-9": true
+        },
+        "peak_twin_deg": 7.2887,
+        "a_err_rel": 0.0081,
+        "stop_travel_twin_m": 0.58072,
+        "s_err_m": -0.01785,
+        "stable_twin_s": 2.171,
+        "q_err_s": -0.026,
+        "passed": true,
+        "problems": [],
+        "guard_band": [],
+        "verdicts_checked": 2,
+        "twin_verdicts": {
+          "AC-8": [
+            true
+          ],
+          "AC-9": [
+            true
+          ]
+        }
+      },
+      {
+        "episode": 11,
+        "test": "DT-17",
+        "target_m_s": 0.7,
+        "kind": "step",
+        "recorded": {
+          "tilt_peak_deg": 7.7475,
+          "stop_travel_m": 0.59114,
+          "stable_after_stop_s": 2.25
+        },
+        "recorded_verdict": {
+          "AC-8": true,
+          "AC-9": true
+        },
+        "peak_twin_deg": 7.7875,
+        "a_err_rel": -0.0051,
+        "stop_travel_twin_m": 0.58122,
+        "s_err_m": 0.00992,
+        "stable_twin_s": 2.158,
+        "q_err_s": 0.092,
+        "passed": true,
+        "problems": [],
+        "guard_band": [],
+        "verdicts_checked": 2,
+        "twin_verdicts": {
+          "AC-8": [
+            true
+          ],
+          "AC-9": [
+            true
+          ]
+        }
+      }
+    ],
+    "verdicts_checked": 24,
+    "guard_band": [],
+    "spread": {
+      "runs": 400,
+      "t_max_m": 0.60679,
+      "tilt_max_deg": 7.9313,
+      "stable_max_s": 2.32
+    },
+    "spread_by_speed_m": {
+      "0.30": 0.23575,
+      "0.40": 0.32808,
+      "0.50": 0.4205,
+      "0.60": 0.51212,
+      "0.70": 0.60679
+    },
+    "passed": true,
+    "s_plus_m": 0.01523,
+    "e_m": 0.0,
+    "t_max_m": 0.60679,
+    "l_m": 0.63,
+    "stop_travel_confirmed": true,
+    "proposals": null,
+    "a_plus_rel": 0.0411,
+    "tilt_with_a_plus_deg": 8.257,
+    "tilt_with_a_plus_within": true,
+    "q_plus_s": 0.115,
+    "stable_with_q_plus_s": 2.435,
+    "stable_with_q_plus_within": true
+  },
+  "reasons": [],
+  "tools": {},
+  "started": "2026-12-29T02:12:58Z",
+  "ended": "2026-12-29T02:13:11Z",
+  "summary": "twin rb1-twin-14bae3fe2eb7: 12 of 12 drives within [VP \u00a79.3]; largest peak tilt error A (of the twin's mean) 4.1%; S+ 0.01523 m, L 0.63 m, STOP-TRAVEL confirmed"
+}
