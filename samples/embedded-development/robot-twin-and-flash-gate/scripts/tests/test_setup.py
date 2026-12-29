@@ -236,6 +236,7 @@ def test_setup_dry_run_says_what_it_would_do_and_writes_nothing(home):
     assert "+ robot-architect-agent" in out and "would add it (" in out
     assert "workspace" not in out.split("[3/5]")[1].split("[4/5]")[0] and "members" not in out  # no members (D6)
     for line in ("docker build -t rb1-build reference-project/tools/", "docker build -t rb1-twin twin/tools/",
+                 "docker build -t rb1-twin-fidelity twin/fidelity/",  # fidelity and twin run in it, on rb1-twin
                  "docker build -t rb1-board -f bench/tools/Dockerfile bench/tools/", "python3 bench/console.py --lang zh"):
         assert line in out, line
     assert "Dry run: nothing was changed." in out
@@ -253,7 +254,8 @@ def test_cleanup_dry_run_lists_exactly_what_setup_recorded(home):
     env, sh = home["env"], ["bash", str(SAMPLE / "cleanup.sh"), "--dry-run"]
     first = subprocess.run(sh, capture_output=True, text=True, env=env)
     assert first.returncode == 0 and "nothing: setup.sh has recorded nothing in this folder" in first.stdout
-    assert "docker image rm rb1-build rb1-twin rb1-board" in first.stdout and "rm -rf ~/.rb1-bench" in first.stdout
+    assert "docker image rm rb1-build rb1-twin-fidelity rb1-twin rb1-board" in first.stdout
+    assert "rm -rf ~/.rb1-bench" in first.stdout
     assert "rm -rf ~/workplace/robot-bench" in first.stdout and "vstatd" not in first.stdout  # the in-vehicle app's names: never this script's
     assert (f"rm -rf {env['HOME']}/workplace/rb1-team/server   # servers mode (app/README): its venv, configs, work"
             " tree and the servers' state") in first.stdout  # setup.sh does not make it, so cleanup.sh leaves it

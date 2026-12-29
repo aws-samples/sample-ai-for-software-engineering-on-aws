@@ -59,7 +59,7 @@ nothing they create may share a name or a path, except the chat folder:
 | Environment variables of the app and scripts | `VSTATD_SAMPLE`, `VSTATD_INSTALL_STATE`, `VSTATD_KIROCREW_BIN` | `RB1_SAMPLE`, `RB1_INSTALL_STATE`, `RB1_KIROCREW_BIN` |
 | Bench state | `~/.cc1-bench` (`$CC1_BENCH_STATE`) | `~/.rb1-bench` (`$RB1_BENCH_STATE`, #76 "State") |
 | Bench machine files | Docker volumes `cc1-bench-secrets`, `cc1-sysroot`, … (IV-D2, IV-D10) | `~/workplace/robot-bench/` (test key, flash file, bootloader; #76 "What is real") |
-| Container images | `vstatd-build:arm64` / `:amd64`, the `cc1-bench` runner | `rb1-twin` (#74 "Run"), `rb1-board` (#76 "Tests"), the build image of `reference-project/tools/Dockerfile` (name *TBD*) |
+| Container images | `vstatd-build:arm64` / `:amd64`, the `cc1-bench` runner | `rb1-twin` (#74 "Run"; the push tests), `rb1-twin-fidelity` (`twin/fidelity/Dockerfile` on `rb1-twin`, with PyArrow; `fidelity.sh` and `twin.sh`), `rb1-board` (#76 "Tests"), the build image of `reference-project/tools/Dockerfile` (name *TBD*) |
 | Network ports | None of the app's own: the backend runs inside the Kiro Crew gateway process (`backend/team/gateway.py`). The bench target is reached over SSH on port 2222 from inside the bench container (`bench/cc1.sh`) | None of the app's own, the same way. The emulated board is reached through QEMU's sockets in a folder named in `board.json` (#76 "State"); no TCP port is opened |
 
 Why: the two install side by side only if every name above differs, except the chat folder, which both share on purpose
@@ -420,8 +420,8 @@ None exists yet. IV-D17 runs the same app steps either directly or as tool calls
 - **Two modes, one switch**, as in IV-D17: `"connectors": "direct"` (the default) or `"servers"`, overridden on 设置.
   Until item 6 is merged, only `direct` exists and 设置 offers no other value.
 - **Direct mode** runs: the checks in the build image of `reference-project/tools/Dockerfile`; `fidelity.sh` and
-  `twin.sh` where item 3B runs them (*TBD*, open question 7; #74 runs the twin in `rb1-twin`; until then they are #72's
-  BLOCKED placeholders); the flash, power, test move and state through `bench/lib/gate.py` with `RB1_REQUESTER` set
+  `twin.sh` in `rb1-twin-fidelity`, as the build server's `twin_image` (#89; open question 7), the push tests in
+  `rb1-twin` (#74); the flash, power, test move and state through `bench/lib/gate.py` with `RB1_REQUESTER` set
   to `rb1-team <run>`, so that the action record ties requests to the run (#76 `robotstate.py`).
 - **Signing in direct mode** has no server to do it. Until item 6, the app signs with `imgtool` and the bench's test
   key in `~/workplace/robot-bench/keys/`, as #76's tests do in place of the signing step, and the board says so on

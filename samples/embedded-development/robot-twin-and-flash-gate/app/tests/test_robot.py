@@ -642,7 +642,10 @@ def test_twin_waits_for_fidelity_and_fidelity_has_no_owner_so_it_holds_for_a_per
     t = team(sample)
     fid = next(c for c in t["checks"] if c["name"] == "fidelity")
     tw = next(c for c in t["checks"] if c["name"] == "twin")
-    assert fid["owner"] is None and fid["image"] == "rb1-twin" and tw["after"] == "fidelity" and tw["max_rounds"] == 3
+    assert fid["owner"] is None and tw["after"] == "fidelity" and tw["max_rounds"] == 3
+    # the twin's image with the fidelity layer (PyArrow), as the build server runs them (core.py twin_image); the
+    # push tests need only the twin's image
+    assert fid["image"] == tw["image"] == "rb1-twin-fidelity" and t["twin"]["image"] == "rb1-twin"
     res = {"verdict": "FAIL", "reasons": ["the twin's error is out of the plan"], "tier": "simulation", "summary": ""}
     assert checks_mod.attribute(fid, res, sample, t) == {None: ["the twin's error is out of the plan"]}
     with pytest.raises(ValueError):

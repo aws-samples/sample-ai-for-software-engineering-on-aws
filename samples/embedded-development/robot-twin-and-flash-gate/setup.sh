@@ -122,6 +122,7 @@ echo "  The checks run in the build container, the twin in its own, and the benc
 echo "  Build them once, from this folder (bench/README.md):"
 echo "    docker build -t rb1-build reference-project/tools/      # the checks' build container"
 echo "    docker build -t rb1-twin twin/tools/                    # the twin's container"
+echo "    docker build -t rb1-twin-fidelity twin/fidelity/        # on rb1-twin: fidelity and twin run in it"
 echo "    docker build -t rb1-board -f bench/tools/Dockerfile bench/tools/"
 echo "    mkdir -p -m 700 ~/workplace/robot-bench/keys            # then make-test-key.sh and build-mcuboot.sh"
 echo "  Then open the operator console in a terminal of its own (python3 bench/console.py --lang zh, with the RB1_*"

@@ -94,11 +94,12 @@ class Probes:
 
 
 def images(team: dict[str, Any]) -> list[str]:
-    """The images the checks and the twin run in: the build image, then each check's and the twin's own."""
+    """The images the checks and the twin run in: the build image, the twin's (the push tests), then each check's own
+    (fidelity and twin: rb1-twin-fidelity, built on the twin's, so listed after it)."""
     runner = runner_here(team)
     out = [runner["image"]] if runner.get("image") else []
-    out += [c["image"] for c in team.get("checks") or [] if c.get("image")]
     out += [(team.get("twin") or {}).get("image") or ""]
+    out += [c["image"] for c in team.get("checks") or [] if c.get("image")]
     return [i for i in dict.fromkeys(out) if i]
 
 
@@ -146,7 +147,9 @@ def items(team: dict[str, Any], probes: Probes, knowledge: dict[str, Any] | None
     missing = [Path(c["command"][0]).name for c in team.get("checks") or [] if not Path(c["command"][0]).is_file()]
     add("checks", "场景的检查 checks/（#72）", not missing, "都在" if not missing else f"没有 {'、'.join(missing[:4])}",
         "等 #72 合入，或把它的 checks/ 放进场景文件夹", "start")
-    dockerfiles = {"rb1-build": sample / "reference-project" / "tools", "rb1-twin": sample / "twin" / "tools"}
+    # rb1-twin-fidelity: the twin's image with PyArrow, FROM rb1-twin (twin/fidelity/Dockerfile, core.py twin_image)
+    dockerfiles = {"rb1-build": sample / "reference-project" / "tools", "rb1-twin": sample / "twin" / "tools",
+                   "rb1-twin-fidelity": sample / "twin" / "fidelity"}
     for name in images(team):
         img = probes.images.get(name)
         src = dockerfiles.get(name)

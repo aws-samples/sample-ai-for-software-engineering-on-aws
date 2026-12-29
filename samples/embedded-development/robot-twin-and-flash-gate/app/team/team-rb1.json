@@ -39,9 +39,9 @@
     {"name": "sbom", "command": ["${sample}/checks/sbom.sh"], "args": ["project"], "when": "before_bench",
      "owner": "developer"},
     {"name": "fidelity", "command": ["${sample}/checks/fidelity.sh"], "args": ["project", "run"], "when": "before_bench",
-     "owner": null, "image": "rb1-twin"},
+     "owner": null, "image": "rb1-twin-fidelity"},
     {"name": "twin", "command": ["${sample}/checks/twin.sh"], "args": ["project", "run"], "when": "before_bench",
-     "owner": "developer", "max_rounds": 3, "image": "rb1-twin", "after": "fidelity"}
+     "owner": "developer", "max_rounds": 3, "image": "rb1-twin-fidelity", "after": "fidelity"}
   ],
   "evidence_page": ["${sample}/evidence/evidence-page.sh"],
   "twin": {

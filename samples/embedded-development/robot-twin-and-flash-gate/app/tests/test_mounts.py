@@ -8,13 +8,14 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
-from robotkit import Checks, make_run, scenario, team
+from robotkit import SCENARIO, TEAM_FILE, Checks, make_run, scenario, team
 from teamkit import FakeManager, mod
 from test_checks import repo
 
@@ -258,7 +259,7 @@ EOF
 """
 
 
-@pytest.mark.parametrize("check, image", [("build", "rb1-build"), ("fidelity", "rb1-twin")])
+@pytest.mark.parametrize("check, image", [("build", "rb1-build"), ("fidelity", "rb1-twin-fidelity")])
 def test_in_the_container_a_check_cannot_read_rehearsal(tmp_path, check, image):
     """What run_checks mounts for a check, used by a program in the check's image in the check's place: it reads
     checks/ and knowledge/ (and fidelity the recorded pushes), and not rehearsal/, the scenario page or the diagnostic
@@ -285,3 +286,39 @@ def test_in_the_container_a_check_cannot_read_rehearsal(tmp_path, check, image):
     assert lines[4].startswith(f"{paths[4]} {{"), log
     if check == "fidelity":
         assert lines[-1] == f"{paths[-1]} recorded", log
+
+
+TWIN_PROBE = """import sys
+sys.path.insert(0, {lib!r})
+import check_fidelity
+class Result:
+    def reason(self, why):
+        print("REASON", why)
+env = check_fidelity.twin_environment(Result())
+print("MODULE", env and env[0].__name__)
+if env:
+    print("VERSION", env[0]._twin_modules()[1].twin_version())
+"""
+
+
+@pytest.mark.parametrize("check", ["fidelity", "twin"])
+def test_in_the_team_files_image_the_twin_checks_find_the_fidelity_module_and_the_twin(check):
+    """Lin's review of 61e1a90: fidelity and twin ran in rb1-twin, which has no PyArrow, so fidelity.py could not be
+    imported and both were BLOCKED on every run. In the image the team file gives them, with the mounts direct_mounts
+    gives them of the real scenario, check_fidelity.twin_environment returns the module and the twin names its
+    version."""
+    image = next(c for c in json.loads(TEAM_FILE.read_text(encoding="utf-8"))["checks"] if c["name"] == check)["image"]
+    docker = shutil.which("docker")
+    if not docker or subprocess.run([docker, "image", "inspect", image], capture_output=True, timeout=60).returncode:
+        pytest.skip(f"needs Docker and the {image} image")
+    s = SCENARIO.resolve()
+    mounts = checks.direct_mounts(str(s / "checks" / f"{check}.sh"), "checks", check, [])
+    assert isinstance(mounts, list), mounts
+    code = TWIN_PROBE.format(lib=str(s / "checks" / "lib"))
+    runner = {"docker": [docker, "run", "--rm"], "image": image}
+    cmd = checks.docker_command(runner, mounts, ["python3", "-B", "-c", code])
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "REASON" not in r.stdout and "MODULE fidelity" in r.stdout, r.stdout + r.stderr
+    version = [ln.split(" ", 1)[1] for ln in r.stdout.splitlines() if ln.startswith("VERSION ")]
+    assert len(version) == 1 and re.fullmatch(r"rb1-twin-[0-9a-f]{12}", version[0]), r.stdout

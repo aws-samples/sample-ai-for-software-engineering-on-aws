@@ -78,12 +78,13 @@ def test_the_checklist_answers_at_once_and_says_what_to_run(tmp_path, monkeypatc
             assert r.status == 200 and time.monotonic() - t0 < 1.0 and r.body["board_decides"] is False
             assert r.body["team"] == "AIDLC-Robot团队" and r.body["error"] == ""
             keys = [i["key"] for i in r.body["items"]]
-            assert keys == ["knowledge", "checks", "image:rb1-build", "image:rb1-twin", "python", "bootloader", "key",
-                            "manifest_key", "flash", "bench_state", "twin_version", "console"]
+            images = ["image:rb1-build", "image:rb1-twin", "image:rb1-twin-fidelity"]
+            assert keys == ["knowledge", "checks", *images, "python", "bootloader", "key", "manifest_key", "flash",
+                            "bench_state", "twin_version", "console"]
             for _ in range(100):
                 await asyncio.sleep(0.05)
                 items = {i["key"]: i for i in (await call(routes, "GET", "/readiness")).body["items"]}
-                if all(items[k]["ok"] is not None for k in ("image:rb1-build", "image:rb1-twin")):
+                if all(items[k]["ok"] is not None for k in images):
                     break
             assert items["knowledge"]["ok"] is None  # Kiro Crew's sources not read yet
             assert items["checks"]["ok"] is False and "build.sh" in items["checks"]["detail"]
@@ -91,6 +92,10 @@ def test_the_checklist_answers_at_once_and_says_what_to_run(tmp_path, monkeypatc
             assert items["image:rb1-build"]["command"] == (
                 f"docker build -t rb1-build {shown(str(sample))}/reference-project/tools/")
             assert items["image:rb1-twin"]["command"] == f"docker build -t rb1-twin {shown(str(sample))}/twin/tools/"
+            # fidelity and twin run in the twin's image with PyArrow, built on rb1-twin (so listed after it)
+            fid = items["image:rb1-twin-fidelity"]
+            assert fid["ok"] is False and fid["detail"] == "镜像不在本机"
+            assert fid["command"] == f"docker build -t rb1-twin-fidelity {shown(str(sample))}/twin/fidelity/"
             assert items["python"]["ok"] is False and "imgtool==2.5.0" in items["python"]["command"]
             assert items["bootloader"]["ok"] is False and "build-mcuboot.sh" in items["bootloader"]["command"]
             assert items["key"]["ok"] is False and items["manifest_key"]["ok"] is False

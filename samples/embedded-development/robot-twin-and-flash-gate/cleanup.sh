@@ -79,7 +79,7 @@ remove_if_ours() {
 bench_note() {
   echo
   echo "${B}Not removed:${N} the container images, the bench, its files and its state. To remove them too (bench/README.md):"
-  echo "    docker image rm rb1-build rb1-twin rb1-board   # the ones you built"
+  echo "    docker image rm rb1-build rb1-twin-fidelity rb1-twin rb1-board   # the ones you built"
   echo "    rm -rf ~/.rb1-bench            # the bench state, including the action record"
   echo "    rm -rf ~/workplace/robot-bench # the test key, the flash file, the bootloader and the bench's venv"
   echo "    rm -rf $RUNS/server   # servers mode (app/README): its venv, configs, work tree and the servers' state"
