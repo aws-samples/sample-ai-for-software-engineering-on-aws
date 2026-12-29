@@ -1,0 +1,49 @@
+{
+  "check": "sbom",
+  "verdict": "BLOCKED",
+  "commit": "fde3e9546f1d41de64f32b213035e23cc5b5d987",
+  "local": false,
+  "tier": "n/a",
+  "inputs": {
+    "build_result": {
+      "path": "/runs/r1/results/build.json",
+      "sha256": "31eaa886304d95c2890aedea87224fb51974a51d3f7225409c95590d5be60e68"
+    },
+    "dependencies": {
+      "path": "/runs/r1/results/work/build/tree/dependencies.yaml",
+      "sha256": "78f24fc982ced372d11210a868d81d4c1d3290b1fefac15a4257e7317afbf0c1"
+    },
+    "controller_sbom": {
+      "path": "/runs/r1/results/artifacts/rb1_fw.spdx.json",
+      "sha256": "fc25f0fcd66a807fb5545b5e26d3497e2326d3e471e7bd4e682ede1604e8e726"
+    }
+  },
+  "details": {
+    "controller_linked": {
+      "/usr/lib/gcc/arm-none-eabi/13.2.1/../../../arm-none-eabi/lib/thumb/v7-m/nofp/libc_nano.a(libc_a-memcmp.o)": "newlib-nano",
+      "/usr/lib/gcc/arm-none-eabi/13.2.1/../../../arm-none-eabi/lib/thumb/v7-m/nofp/libc_nano.a(libc_a-memcpy.o)": "newlib-nano",
+      "/usr/lib/gcc/arm-none-eabi/13.2.1/../../../arm-none-eabi/lib/thumb/v7-m/nofp/libc_nano.a(libc_a-memset.o)": "newlib-nano",
+      "/usr/lib/gcc/arm-none-eabi/13.2.1/thumb/v7-m/nofp/libgcc.a(_aeabi_ldivmod.o)": "libgcc",
+      "/usr/lib/gcc/arm-none-eabi/13.2.1/thumb/v7-m/nofp/libgcc.a(_dvmd_tls.o)": "libgcc",
+      "/usr/lib/gcc/arm-none-eabi/13.2.1/thumb/v7-m/nofp/libgcc.a(_udivmoddi4.o)": "libgcc",
+      "CMakeFiles/rb1_fw.elf.dir/src/boot.c.obj": "rb1-firmware",
+      "CMakeFiles/rb1_fw.elf.dir/src/calibration.c.obj": "rb1-firmware",
+      "CMakeFiles/rb1_fw.elf.dir/src/controller.c.obj": "rb1-firmware",
+      "CMakeFiles/rb1_fw.elf.dir/src/estimator.c.obj": "rb1-firmware",
+      "CMakeFiles/rb1_fw.elf.dir/src/firmware.c.obj": "rb1-firmware",
+      "CMakeFiles/rb1_fw.elf.dir/src/fixed.c.obj": "rb1-firmware",
+      "CMakeFiles/rb1_fw.elf.dir/src/guard.c.obj": "rb1-firmware",
+      "CMakeFiles/rb1_fw.elf.dir/src/hal/mps2_an385/hal_mps2.c.obj": "rb1-firmware",
+      "CMakeFiles/rb1_fw.elf.dir/src/hal/mps2_an385/startup.c.obj": "rb1-firmware",
+      "CMakeFiles/rb1_fw.elf.dir/src/kat.c.obj": "rb1-firmware",
+      "CMakeFiles/rb1_fw.elf.dir/src/link.c.obj": "rb1-firmware"
+    }
+  },
+  "reasons": [
+    "bootloader: no bootloader image, SBOM or components yet (build plan item 4)"
+  ],
+  "tools": {},
+  "started": "2026-12-28T13:08:00Z",
+  "ended": "2026-12-28T13:08:00Z",
+  "summary": "the controller's SBOM is complete; the bootloader's or its link evidence is not there yet"
+}
