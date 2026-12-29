@@ -63,7 +63,7 @@ def sha256(path):
 def version():
     """rb1-ref- and 12 hex digits of a SHA-256 over this model's files."""
     h = hashlib.sha256()
-    for name in ("rb1_ref.xml", "reference.py", "generate.py"):
+    for name in ("rb1_ref.xml", "reference.py", "generate.py", "generate_drives.py"):
         h.update(name.encode() + b"\0" + (HERE / name).read_bytes() + b"\0")
     return "rb1-ref-" + h.hexdigest()[:12]
 
@@ -119,6 +119,10 @@ class Firmware:
         while self.lib.rb1_fil_uart_receive(self.rx, len(self.rx)):
             pass
         return self.out
+
+    def send(self, data):
+        """Bytes from the main computer on the serial link, read by the firmware in its next cycle."""
+        self.lib.rb1_fil_uart_send((C.c_uint8 * len(data)).from_buffer_copy(data), len(data))
 
 
 def calibration_record(balance_angle_deg):
@@ -291,14 +295,14 @@ def held_imu(theta, rate, acc, h):
     return (h * acc - G * math.sin(theta), 0.0, G * math.cos(theta) - h * rate * rate), (0.0, rate, 0.0)
 
 
-def run_push(fw, facts, push, rng_imu, rng_bench, battery_v, tilt0_deg, stand_deg, gyro_bias_dps, observe_s):
-    """One recorded push: on the stand, stood up and held until the firmware balances, released, the push, observed.
-    Returns (frames, verdict, truth): frames from the release at every loop cycle, with the bench's measurement."""
+def stand_up(fw, facts, rng_imu, battery_v, tilt0_deg, stand_deg, gyro_bias_dps):
+    """On the stand, stood up by a person and held until the firmware balances, then released at rest in the held
+    pose. Returns (robot, imu, t_ms, out): the robot at its release, the IMU, the time and the firmware's last
+    output."""
     robot = Robot(facts)
     beta = robot.beta
     imu = Imu(facts, rng_imu, gyro_bias_dps)
     fw.start(calibration_record(beta))
-    dt = facts["LOOP-PERIOD"]["ms"] / 1000
     h = facts["IMU-MOUNT"]["m"]
     mv = round(battery_v * 1000)
     th_s, th_e = math.radians(stand_deg), math.radians(beta + tilt0_deg)
@@ -336,6 +340,30 @@ def run_push(fw, facts, push, rng_imu, rng_bench, battery_v, tilt0_deg, stand_de
 
     # Released at rest in the held pose; physics from here.
     robot.place(beta + tilt0_deg)
+    return robot, imu, t_ms, out
+
+
+def bench_frame(robot, rng_bench, battery_v, t, o):
+    """One frame of the bench's measurement of the physical state, with the firmware's output o, and the true state."""
+    n = rng_bench.standard_normal(5)
+    vl, vr = robot.wheel_speeds()
+    return {"t": t, "tilt": robot.tilt_deg() + BENCH_NOISE["tilt_deg"] * n[0],
+            "rate": robot.rate_dps() + BENCH_NOISE["rate_dps"] * n[1],
+            "x": robot.axle_x() + BENCH_NOISE["x_m"] * n[2],
+            "vl": vl + BENCH_NOISE["wheel_m_s"] * n[3], "vr": vr + BENCH_NOISE["wheel_m_s"] * n[4],
+            "battery_v": round(battery_v, 2), "mode": int(o.mode),
+            "cmd": [o.wheel_cmd_q16[0] / Q16, o.wheel_cmd_q16[1] / Q16, o.torque_cmd_q16[0] / Q16,
+                    o.torque_cmd_q16[1] / Q16],
+            "true": (robot.tilt_deg(), robot.axle_x(), vl, vr)}
+
+
+def run_push(fw, facts, push, rng_imu, rng_bench, battery_v, tilt0_deg, stand_deg, gyro_bias_dps, observe_s):
+    """One recorded push: on the stand, stood up and held until the firmware balances, released, the push, observed.
+    Returns (frames, verdict, truth): frames from the release at every loop cycle, with the bench's measurement."""
+    robot, imu, t_ms, out = stand_up(fw, facts, rng_imu, battery_v, tilt0_deg, stand_deg, gyro_bias_dps)
+    beta = robot.beta
+    dt = facts["LOOP-PERIOD"]["ms"] / 1000
+    mv = round(battery_v * 1000)
     t_rel = t_ms / 1000
     sp = push["start_s"]
     push_abs = dict(push, start_s=t_rel + sp, end_s=t_rel + sp + push["duration_s"])
@@ -346,16 +374,7 @@ def run_push(fw, facts, push, rng_imu, rng_bench, battery_v, tilt0_deg, stand_de
     end_t = sp + push["duration_s"] + observe_s
 
     def frame(t, o):
-        n = rng_bench.standard_normal(5)
-        vl, vr = robot.wheel_speeds()
-        frames.append({"t": t, "tilt": robot.tilt_deg() + BENCH_NOISE["tilt_deg"] * n[0],
-                       "rate": robot.rate_dps() + BENCH_NOISE["rate_dps"] * n[1],
-                       "x": robot.axle_x() + BENCH_NOISE["x_m"] * n[2],
-                       "vl": vl + BENCH_NOISE["wheel_m_s"] * n[3], "vr": vr + BENCH_NOISE["wheel_m_s"] * n[4],
-                       "battery_v": round(battery_v, 2), "mode": int(o.mode),
-                       "cmd": [o.wheel_cmd_q16[0] / Q16, o.wheel_cmd_q16[1] / Q16, o.torque_cmd_q16[0] / Q16,
-                               o.torque_cmd_q16[1] / Q16],
-                       "true": (robot.tilt_deg(), robot.axle_x(), vl, vr)})
+        frames.append(bench_frame(robot, rng_bench, battery_v, t, o))
 
     frame(0.0, out)
     k = 0
@@ -403,4 +422,98 @@ def run_push(fw, facts, push, rng_imu, rng_bench, battery_v, tilt0_deg, stand_de
                "AC-5": stable_s is not None and stable_s <= stable["within_s"]}
     truth = {"impulse_applied_n_s": applied, "travel_m": travel, "peak_tilt_dev_deg": peak, "stable_s": stable_s,
              "fell": fell, "release_after_s": t_rel}
+    return frames, verdict, truth
+
+
+# ------------------------------------------------------------------ the drive tests: the main computer on the link
+
+LINK_DRIVE, LINK_MOTION, LINK_STOP = 0x10, 0x11, 0x12  # frame kinds [RB1-NOTES p.5 §4.2]
+LINK_REPEAT_CYCLES = 20  # design choice: an unchanged frame is repeated every 100 ms (LINK-TIMEOUT is 500 ms)
+
+
+def link_frame(kind, payload=()):
+    """A frame of the link [RB1-NOTES p.5 §4.1]: 0xA5, kind, length, payload, CRC-8/SMBUS over kind to payload."""
+    body = bytes([kind, len(payload)]) + bytes(payload)
+    crc = 0
+    for b in body:
+        crc ^= b
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x07) & 0xFF if crc & 0x80 else (crc << 1) & 0xFF
+    return bytes([0xA5]) + body + bytes([crc])
+
+
+def drive_payload(m_s):
+    """`drive`: speed in mm/s and turn rate in deg/s, int16 little-endian; no turn."""
+    v = round(m_s * 1000) & 0xFFFF
+    return [v & 0xFF, v >> 8, 0, 0]
+
+
+def run_drive(fw, facts, drive, rng_imu, rng_bench, battery_v, tilt0_deg, stand_deg, gyro_bias_dps, observe_s):
+    """One recorded drive test (DRIVE-PROFILE): on the stand, stood up and held until the firmware balances, released;
+    the main computer enables motion in the second cycle and keeps the link alive with `stop`, sends the `drive`
+    command at drive["command_s"] after the release (a step, or a ramp of DRIVE-PROFILE's rate: a frame every cycle),
+    holds it DRIVE-PROFILE's 6 s, then sends `stop` (the target to 0 at once) and keeps the link alive for observe_s.
+    drive["target_m_s"] is signed (+ forward, +x), drive["kind"] "step" or "ramp".
+    Returns (frames, verdict, truth) as run_push does; the verdict is the robot's own on AC-8 and AC-9."""
+    robot, imu, t_ms, out = stand_up(fw, facts, rng_imu, battery_v, tilt0_deg, stand_deg, gyro_bias_dps)
+    beta = robot.beta
+    dt = facts["LOOP-PERIOD"]["ms"] / 1000
+    mv = round(battery_v * 1000)
+    t_rel = t_ms / 1000
+    prof = facts["DRIVE-PROFILE"]
+    k_drive = round(drive["command_s"] / dt)
+    k_stop = k_drive + round(prof["hold_s"] / dt)
+    n_end = k_stop + round(observe_s / dt)
+    ramp = prof["ramp_m_s2"] * dt if drive["kind"] == "ramp" else None
+    target = drive["target_m_s"]
+    fall_n = round(facts["FALL-DEF"]["hold_s"] / dt)
+    frames, fall_run, fell, cmd = [bench_frame(robot, rng_bench, battery_v, 0.0, out)], 0, False, 0.0
+    for k in range(n_end):
+        if k == 1:
+            fw.send(link_frame(LINK_MOTION, [1]))
+        elif k < k_drive:
+            if k % LINK_REPEAT_CYCLES == 0:
+                fw.send(link_frame(LINK_STOP))
+        elif k < k_stop:
+            cmd = target if ramp is None else cmd + max(-ramp, min(ramp, target - cmd))
+            if ramp is not None or k == k_drive or k % LINK_REPEAT_CYCLES == 0:
+                fw.send(link_frame(LINK_DRIVE, drive_payload(cmd)))
+        else:
+            cmd = 0.0
+            if k == k_stop or k % LINK_REPEAT_CYCLES == 0:
+                fw.send(link_frame(LINK_STOP))
+        o = fw.cycle(*imu.read(t_ms), robot.encoders(), mv)
+        robot.cycle(t_rel + k * dt, o.duty, bool(o.motors_enabled), battery_v, imu)
+        t_ms += 5
+        frames.append(bench_frame(robot, rng_bench, battery_v, (k + 1) * dt, o))
+        fall_run = fall_run + 1 if abs(robot.tilt_deg()) > facts["FALL-DEF"]["deg"] else 0
+        if fall_run >= fall_n:
+            fell = True
+            break
+
+    # The robot's own verdict, on the true state. frames[k] is the state k cycles after the release; the stop command
+    # went out at the start of cycle k_stop, so frames[k_stop] is where the robot was then.
+    peak = max(abs(fr["true"][0] - beta) for fr in frames[1:])
+    travel = stable_s = None
+    if not fell:
+        x_stop = frames[k_stop]["true"][1]
+        after = frames[k_stop + 1:]
+        travel = max(abs(fr["true"][1] - x_stop) for fr in after)
+        st = facts["STABLE-DEF"]
+        hold_n, run = round(st["hold_s"] / dt), 0
+        for i, fr in enumerate(after):
+            tl, _, vl, vr = fr["true"]
+            if abs(tl - beta) < st["deg"] and max(abs(vl), abs(vr)) < st["m_s"]:
+                run += 1
+                if run >= hold_n:
+                    stable_s = (i - hold_n + 2) * dt  # the hold's first frame, after[i - hold_n + 1]
+                    break
+            else:
+                run = 0
+    verdict = {"AC-8": not fell and peak <= facts["DRIVE-TILT"]["deg"],
+               "AC-9": not fell and travel <= facts["STOP-TRAVEL"]["m"] and stable_s is not None
+               and stable_s <= facts["STOP-STABLE"]["within_s"]}
+    truth = {"tilt_peak_deg": peak, "stop_travel_m": travel, "stable_after_stop_s": stable_s, "fell": fell,
+             "fall_t_s": frames[-1]["t"] if fell else None, "release_after_s": t_rel,
+             "stop_command_s": k_stop * dt, "drive_command_s": k_drive * dt}
     return frames, verdict, truth

@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: MIT-0
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
-"""Tests of the reference model and of the frozen recorded pushes. Run in the image of this folder's Dockerfile, with
-the candidates of ../seed-checks/make-candidates.sh in RB1_CANDIDATES (see README.md); without them the tests that need
-the firmware fail rather than skip."""
+"""Tests of the reference model, the frozen recorded pushes and the drive tests. Run in the image of this folder's
+Dockerfile, with the candidates of ../seed-checks/make-candidates.sh in RB1_CANDIDATES (see README.md); without them
+the tests that need the firmware fail rather than skip."""
 import json
 import math
 import os
@@ -88,12 +88,17 @@ class Firmware(unittest.TestCase):
 
 class Dataset(unittest.TestCase):
     def test_the_frozen_dataset_is_what_the_generator_gives(self):
-        """Regenerates the dataset and the answer key; both must equal the frozen ones byte for byte."""
+        """Regenerates the dataset and the answer key; both must equal the frozen ones byte for byte, but for the
+        key's generator version, which moved when the drives were added (the frozen key names the version that
+        generated it)."""
         with tempfile.TemporaryDirectory() as tmp:
             out, key = pathlib.Path(tmp) / "recorded-pushes", pathlib.Path(tmp) / "key.json"
             self.assertEqual(generate.main(["--firmware", str(baseline()), "--out", str(out), "--key", str(key)]), 0)
             self.assertEqual((out / "manifest.json").read_bytes(), (DATASET / "manifest.json").read_bytes())
-            self.assertEqual(key.read_bytes(), KEY.read_bytes())
+            got, frozen = json.loads(key.read_text()), json.loads(KEY.read_text())
+            self.assertEqual(got.pop("generator"), ref.version())
+            self.assertEqual(frozen.pop("generator"), "rb1-ref-76b77fea371b")
+            self.assertEqual(got, frozen)
 
     def test_the_manifest_covers_every_file(self):
         manifest = json.loads((DATASET / "manifest.json").read_text())["files"]
@@ -121,6 +126,54 @@ class Dataset(unittest.TestCase):
             self.assertLessEqual(abs(abs(p["impulse_n_s"]) - p["level_n_s"]), 0.010)
             self.assertAlmostEqual(p["truth"]["impulse_applied_n_s"], p["impulse_n_s"], places=9)
             self.assertEqual(p["impulse_n_s"] < 0, p["direction"] == "front")
+
+
+class Drive(unittest.TestCase):
+    """The drive tests in the reference model (run_drive), on draws of the tests' own, never the recorded drives'."""
+
+    def setUp(self):
+        self.facts = ref.load_facts()
+
+    def drive(self, target, kind, seed):
+        rng = np.random.default_rng(seed)
+        return ref.run_drive(ref.Firmware(baseline()), self.facts,
+                             {"target_m_s": target, "kind": kind, "command_s": 1.0}, rng,
+                             np.random.default_rng(seed + 1),
+                             float(rng.uniform(6.6, 8.4)), float(rng.uniform(-0.5, 0.5)), -32.5, [0.1, -0.2, 0.05], 5.0)
+
+    def assert_balanced(self, fr, beta, what):
+        st = self.facts["STABLE-DEF"]
+        tilt, _, vl, vr = fr["true"]
+        self.assertEqual(fr["mode"], ref.MODE_BALANCING, what)
+        self.assertLess(abs(tilt - beta), st["deg"], what)
+        self.assertLess(max(abs(vl), abs(vr)), st["m_s"], what)
+
+    def test_it_balances_before_the_drive_and_after_the_stop(self):
+        beta = ref.Robot(self.facts).beta
+        dt = self.facts["LOOP-PERIOD"]["ms"] / 1000
+        for target, kind, seed in ((0.70, "step", 11), (-0.70, "ramp", 12), (0.30, "ramp", 13)):
+            frames, _, truth = self.drive(target, kind, seed)
+            self.assertFalse(truth["fell"])
+            self.assertEqual(len(frames), round(12.0 / dt) + 1)  # 1 s, 6 s held, 5 s observed, and the release
+            self.assert_balanced(frames[round(1.0 / dt)], beta, "at the drive command")
+            self.assert_balanced(frames[-1], beta, "at the end")
+            # It drove: the axle went the commanded way, and the guard saw the target.
+            x_stop = frames[round(truth["stop_command_s"] / dt)]["true"][1]
+            self.assertGreater(x_stop * target / abs(target), 6 * abs(target) / 2)
+            self.assertIsNotNone(truth["stable_after_stop_s"])
+
+    def test_the_main_computer_frames_are_the_links(self):
+        """The reference model's own frame writer against the twin's (twin/fidelity/drive.py), byte for byte."""
+        sys.path.insert(0, str(SAMPLE / "twin" / "fidelity"))
+        import drive as twin_drive
+        for kind, payload in ((ref.LINK_STOP, ()), (ref.LINK_MOTION, (1,))):
+            self.assertEqual(ref.link_frame(kind, payload), twin_drive.frame(kind, payload))
+        for v in (0.7, -0.7, 0.01, -0.3):
+            self.assertEqual(ref.link_frame(ref.LINK_DRIVE, ref.drive_payload(v)), twin_drive.drive_frame(v))
+
+    def test_the_same_draws_give_the_same_frames(self):
+        a, b = self.drive(-0.5, "step", 21), self.drive(-0.5, "step", 21)
+        self.assertEqual(json.dumps(a, default=float), json.dumps(b, default=float))
 
 
 class Estimate(unittest.TestCase):
