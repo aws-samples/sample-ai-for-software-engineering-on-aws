@@ -1,4 +1,4 @@
-# Rules and limits extracted from RB1-NOTES rev 1.2 and REQ-RB1-007. Synthetic, written for this sample.
+# Rules and limits extracted from RB1-NOTES rev 1.3 and REQ-RB1-007. Synthetic, written for this sample.
 # Every entry cites its page and section, or the requirement; tools/check_knowledge.py checks that its numbers are
 # there.
 facts:
@@ -83,8 +83,7 @@ facts:
   values: {deg: 45, hold_s: 0.3}
   source: 'REQ-RB1-007'
 - id: TRAVEL-LIMIT
-  statement: The largest travel from the start of a push to the end of the observation stays within the limit. To be
-    confirmed after the twin's sweep.
+  statement: The largest travel from the start of a push to the end of the observation stays within the limit.
   values: {m: 0.15}
   source: 'REQ-RB1-007 AC-2'
 - id: STABLE-DEF
@@ -103,7 +102,7 @@ facts:
   source: 'REQ-RB1-007 AC-8'
 - id: STOP-TRAVEL
   statement: The largest travel from where the robot was at the stop command of a drive test to the end of the
-    observation stays within the limit. To be confirmed with the twin's measured error.
+    observation stays within the limit.
   values: {m: 0.70}
   source: 'REQ-RB1-007 AC-9'
 - id: STOP-STABLE

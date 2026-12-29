@@ -129,13 +129,12 @@ class Verdicts(Tmp):
             self.assertEqual(rc, 3, out)
 
     def test_the_twin_checks_are_blocked_without_their_inputs(self):
-        """Outside the twin's environment, or in it without a firmware build, or with the requirement not frozen."""
+        """Outside the twin's environment, or in it without a firmware build or a fidelity result."""
         rc, out = sh(CHECKS / "fidelity.sh", "--run", self.tmp / "none", "--results", self.tmp / "r")
         self.assertEqual(rc, 3, out)
         rc, out = sh(CHECKS / "twin.sh", "--run", self.tmp / "none", "--results", self.tmp / "r")
         self.assertEqual(rc, 3, out)
-        self.assertIsNone(c.facts()["PUSH-RATED"]["values"]["n_s"])
-        self.assertTrue(any(x in out for x in ("needs the twin", "requirement not frozen")), out)
+        self.assertTrue(any(x in out for x in ("needs the twin", "no candidate", "twin error not measured")), out)
 
     def test_the_twin_check_is_blocked_on_push_tests_that_are_not_the_frozen_ones(self):
         """twin.sh is bound to the frozen push tests by their SHA-256 in limits.json, before it reads anything else, so

@@ -5,7 +5,7 @@ RB-1 describes no real robot, supplier or product.
 
 | File | What it is | Cite as |
 | --- | --- | --- |
-| [`rb1-robot-notes.md`](rb1-robot-notes.md) and [`rb1-robot-notes.pdf`](rb1-robot-notes.pdf) | RB1-NOTES rev 1.2: mechanics, motors and IMU, the controller firmware, its serial interface, the flash layout and images, the safe operating conditions, the evidence tiers. 8 pages; the PDF has the same page breaks | `[RB1-NOTES p.4 §3.3]` |
+| [`rb1-robot-notes.md`](rb1-robot-notes.md) and [`rb1-robot-notes.pdf`](rb1-robot-notes.pdf) | RB1-NOTES rev 1.3: mechanics, motors and IMU, the controller firmware, its serial interface, the flash layout and images, the safe operating conditions, the evidence tiers. 8 pages; the PDF has the same page breaks | `[RB1-NOTES p.4 §3.3]` |
 | [`team-rules.md`](team-rules.md) | Firmware rules, both builds, resource limits, requirements and frozen tests, bounded repair, physical actions, definition of done | `[TR §4.2]` |
 | [`hazard-log.md`](hazard-log.md) | The hazards of a firmware change, each with its measure and the check or gate that verifies it | `HL-4` |
 | [`requirement.md`](requirement.md) | The change request REQ-RB1-007, a recovery limit in the actuator guard, with its acceptance criteria | `REQ-RB1-007 AC-2` |
@@ -13,10 +13,9 @@ RB-1 describes no real robot, supplier or product.
 | [`tests/drive-tests.yaml`](tests/drive-tests.yaml) | The drive tests of AC-8 and AC-9, frozen with the push tests: points, seeds, pass thresholds, each a fact entry | `DT-20` |
 | [`facts/`](facts/) | Fact entries extracted from RB1-NOTES and the requirement: 28 parameters (`parameters.yaml`) and 25 rules and limits (`rules.yaml`), each with its page and section | the entry's `source` |
 
-Three values are *to be set*: the rated push impulse (`PUSH-RATED`) and the confirmation of the travel limit
-(`TRAVEL-LIMIT`) and of the stop travel limit (`STOP-TRAVEL`). They are frozen, with the push and drive tests, after
-the twin's sweep and validation of build plan item 3 and before any firmware change is written
-([TR §4.2](team-rules.md)).
+The rated push impulse (`PUSH-RATED`, 0.45 N·s), the travel limit (`TRAVEL-LIMIT`, 0.15 m) and the stop travel
+limit (`STOP-TRAVEL`, 0.70 m) are set. A person freezes them, with the push and drive tests, before any firmware
+change is written ([TR §4.2](team-rules.md)); `checks/frozen.json` records that approval.
 
 ## How the agents use it
 

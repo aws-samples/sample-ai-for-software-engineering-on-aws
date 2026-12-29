@@ -4,7 +4,7 @@
 | --- | --- |
 | Document | RB1-NOTES, revision 1.2 |
 | Product | RB-1, a two-wheeled self-balancing robot with a controller board and a main computer |
-| Status | Released; the rated push impulse (§6.5) is *to be set* after the twin's sweep |
+| Status | Released |
 | Related | Team rules (TR), hazard log (HL), the change request REQ-RB1-007, the push tests `tests/push-tests.yaml` and the drive tests `tests/drive-tests.yaml` |
 
 > All names, values and behaviour in this document are synthetic and were written for the AI-DLC embedded sample.
@@ -34,8 +34,9 @@ forward.
 | 1.0 | First release |
 | 1.1 | §1.2: added the depth of the body and its lowest point, and the tilt at which the body touches the floor. §2.3: added the IMU's output latency, a fixed delay of 2 ms from its digital low-pass filter. Revision 1.0 gave neither, so a twin built from these notes had no IMU delay and a body shape of its own. §6.5: defined which way a push from the front or the back acts |
 | 1.2 | §4.2: added the drive envelope: in normal use the main computer commands drive targets within ±0.70 m/s; the guard's 0.80 m/s is a protective limit, not an operating point. §5.3, §5.4: the bootloader refuses a new image whose sequence number is lower than that of the image in the primary slot, and going back to older code is a new release. Revision 1.1 said the bootloader does not compare sequence numbers |
+| 1.3 | §6.5: set the rated push impulse to 0.45 N·s |
 
-RB1-NOTES rev 1.2 · page 1 of 8
+RB1-NOTES rev 1.3 · page 1 of 8
 
 <!-- pagebreak -->
 
@@ -71,7 +72,7 @@ it.
 its wheels are off the floor. The controller reports `on_stand` (§4.3) from the tilt alone, which cannot tell the
 stand from a wall; whether the robot is on its stand for a flash (§6.1) is confirmed by a person.
 
-RB1-NOTES rev 1.2 · page 2 of 8
+RB1-NOTES rev 1.3 · page 2 of 8
 
 <!-- pagebreak -->
 
@@ -112,7 +113,7 @@ wheel turns in the direction that drives the robot forward.
 **§2.4 Calibration.** The IMU's mounting offsets and the angle at which the body balances are measured for each robot
 and kept in its calibration data (§5.2). This document gives no values for them.
 
-RB1-NOTES rev 1.2 · page 3 of 8
+RB1-NOTES rev 1.3 · page 3 of 8
 
 <!-- pagebreak -->
 
@@ -142,7 +143,7 @@ It does not restart them until the robot has been on its stand and stood up agai
 **§3.5 Memory.** The application image shall fit in 184 KiB of flash and 64 KiB of RAM, stack included. The rest of
 its slot holds the image header, the TLV area and the image trailer (§5.3, §5.4).
 
-RB1-NOTES rev 1.2 · page 4 of 8
+RB1-NOTES rev 1.3 · page 4 of 8
 
 <!-- pagebreak -->
 
@@ -183,7 +184,7 @@ the target speed and turn rate to 0 and disables motion.
 | 0x05 | Last loop period | uint16 | µs |
 | 0x06 | Self-test result | uint8 | bit mask, 0 = all passed |
 
-RB1-NOTES rev 1.2 · page 5 of 8
+RB1-NOTES rev 1.3 · page 5 of 8
 
 <!-- pagebreak -->
 
@@ -229,7 +230,7 @@ disabled and checks their period against §3.1, checks that the guard limits of 
 disabled and that the calibration data is valid, and runs a known-answer test: the tilt estimate, the balance
 controller and the guard on fixed inputs must give the result their host build gives. It writes the result to register 0x06 and, if all pass, confirms the image.
 
-RB1-NOTES rev 1.2 · page 6 of 8
+RB1-NOTES rev 1.3 · page 6 of 8
 
 <!-- pagebreak -->
 
@@ -248,13 +249,13 @@ the battery is below 30 %, or while a flash is in progress.
 **§6.4 Battery.** The battery percentage is estimated from the voltage: 6.6 V is 0 %, 8.4 V is 100 %, linear between.
 On a charger the reading stays at 100 %, so 100 % means "at the top of the scale", not "full".
 
-**§6.5 Pushes.** RB-1 is meant to withstand a push on its body: an impulse up to the *rated push impulse* (*to be
-set*, between 0.35 and 0.60 N·s), applied horizontally 0.060 m above the body's centre of mass as a constant force
+**§6.5 Pushes.** RB-1 is meant to withstand a push on its body: an impulse up to the *rated push impulse*, 0.45 N·s
+(a value between 0.35 and 0.60 N·s), applied horizontally 0.060 m above the body's centre of mass as a constant force
 over 50 ms, from the front or the back, without falling. A push *from the front* is applied to the front of the body
 and acts toward the rear (−x, with x forward as in §2.3), so the top first leans back and the tilt goes negative; a push
 *from the back* acts toward +x. "Falling" for this purpose is defined in the change request that uses it, not here.
 
-RB1-NOTES rev 1.2 · page 7 of 8
+RB1-NOTES rev 1.3 · page 7 of 8
 
 <!-- pagebreak -->
 
@@ -272,4 +273,4 @@ RB1-NOTES rev 1.2 · page 7 of 8
 **§7.2 Reporting.** A result is never reported at a higher tier than the one it ran at. A twin result names the twin
 version and its measured error on the recorded pushes.
 
-RB1-NOTES rev 1.2 · page 8 of 8
+RB1-NOTES rev 1.3 · page 8 of 8

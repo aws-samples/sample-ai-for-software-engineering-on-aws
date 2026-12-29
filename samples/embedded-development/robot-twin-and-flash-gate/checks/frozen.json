@@ -1,0 +1,18 @@
+{
+ "status": "frozen",
+ "approved": {
+  "by": "Qiang Guo",
+  "at": "2026-12-29"
+ },
+ "files": {
+  "facts/parameters.yaml": "4db4ed2a343c126e5d492c50b7fe21eca063e330363c0f951deb857f7fe67f11",
+  "facts/rules.yaml": "5265e197744ce318c0ebb162cadc530d24b983775f7f64d1091919043f502788",
+  "requirement.md": "f20258a54daf9ac6e1e4e371f142d47d2594fed2fa25b1d72fd10c9a239ff3b1",
+  "tests/drive-tests.yaml": "eacad2955cc6896de0c20469b35b22924db6e1e3b2e95316a0ea05ca922875e4",
+  "tests/push-tests.yaml": "db9887b5de651e267181cc11e4ff72dd6ab796387b921bf30ddbdb5185cf25f5"
+ },
+ "commit": {
+  "head": "7f566cb5692e44f21325f72fbeae0428f3e8cda3",
+  "uncommitted": []
+ }
+}

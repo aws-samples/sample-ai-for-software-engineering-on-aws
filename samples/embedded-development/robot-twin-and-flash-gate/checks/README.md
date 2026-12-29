@@ -183,8 +183,9 @@ guard and tests linked to the firmware without sanitizers; for `size.sh` an imag
 `trace.sh` a limit without its fact, the fall stop moved to the requirement's 45°, the requirement's fall at 60° with
 `FALL-DEF`, AC-1 stating a fall at 60°, the push tests and the drive tests judging a fall by `FALL-STOP` and the twin
 judging a fall at 60° of its own, after a freeze a fact file added and the drive tests removed or changed, a fact file
-that gives the travel limit another value (defined twice), and a drive-test threshold of its own, and, passing (BLOCKED
-only on the values still open), the knowledge frozen as it is, the fall stop under one block comment, the requirement
+that gives the travel limit another value (defined twice), and a drive-test threshold of its own; the knowledge frozen
+as it is (PASS) and frozen with the rated impulse not set (BLOCKED); and, passing (BLOCKED only because the examples
+judge a copy without a freeze record), the fall stop under one block comment, the requirement
 stating its fall twice, AC-1 stating `FALL-DEF`'s values and the twin as it is (a stand-in for its fall judging until
 build plan item 3's `twin/` is in the checkout); for `sbom.sh` a library linked without being listed, and the
 bootloader's SBOM from excerpts of build plan item 4's real link map and compile database
@@ -195,8 +196,8 @@ such reason), so an open finding of the project as it is does not decide them. I
 those it expected. With `--twin`, on copies of the sample's checks, knowledge and twin, with the release build and two
 candidate builds given as arguments: `fidelity.sh` on the frozen recordings, with MOTOR-STALL 30 % higher in the copy's
 fact entries (the twin is changed, the recordings are not), with a recorded file changed and with a firmware the robot
-did not run; `twin.sh` without a fidelity result, while PUSH-RATED is not set, and with a copy of the fact entries that
-sets it to 0.45 N·s, for both candidates (BLOCKED while `fidelity.sh` fails). Past the fidelity gate, with a
+did not run; `twin.sh` without a fidelity result, with a copy of the fact entries in which PUSH-RATED is not set, and
+with the fact entries as they are, for both candidates (BLOCKED while `fidelity.sh` fails). Past the fidelity gate, with a
 `fidelity.json` written by hand (the real one is a FAIL): a PASS for another twin version, for another dataset in its
 details or in its inputs, a PASS of another check, one with the push tests changed and one with PUSH-RATED not set are
 BLOCKED; with every field right and PUSH-RATED set, `twin.sh` judges the push tests (RUNS: PASS or FAIL, the

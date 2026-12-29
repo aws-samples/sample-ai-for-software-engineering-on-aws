@@ -198,6 +198,10 @@ def requirement_restates_its_fall(s):
          "which this change does not alter. Again: a fall is 45° held for 0.3 s (`FALL-DEF`).")
 
 
+# A copy of the sample that nobody froze yet, whatever the repository records.
+UNFROZEN = shutil.ignore_patterns("__pycache__", "frozen.json")
+
+
 def freeze(s):
     """checks/frozen.json for the copy's knowledge as it is, as the person who approves the freeze writes it."""
     k = s / "knowledge"
@@ -220,7 +224,14 @@ SITE_FACTS = """facts:
 
 @on_sample
 def frozen_as_it_is(s):
-    """The knowledge frozen as it is: the record holds, and trace.sh stays BLOCKED on the values still open."""
+    """The knowledge frozen as it is: the record holds and nothing is left open, so trace.sh passes."""
+    freeze(s)
+
+
+@on_sample
+def frozen_with_a_value_open(s):
+    """Frozen with the rated push impulse not set: trace.sh stays BLOCKED."""
+    edit(s / "knowledge" / "facts" / "parameters.yaml", "n_s: 0.45,", "n_s: null,")
     freeze(s)
 
 
@@ -320,7 +331,8 @@ def bootloader_artifacts(p, results):
 
 
 # (name, fault, {check: expected verdict}[, step after build.sh]). The project as it is: trace is BLOCKED until the
-# requirement is frozen, sbom until build plan item 4 adds the bootloader's SBOM; two cases add it from the fixtures.
+# freeze is recorded (checks/frozen.json), sbom until build plan item 4 adds the bootloader's SBOM; two cases add it
+# from the fixtures.
 # A fault marked on_sample is seeded into a copy of the checks, the knowledge and the twin. CAUGHT: the check fails
 # with a reason it does not give for the project as it is; NOT CAUGHT: it gives no such reason, and the same verdict.
 # The cases of trace.sh's rules use these, so that a FAIL of the project as it is (an open hazard of the hazard log,
@@ -358,7 +370,8 @@ CASES = [
     ("AC-1 states FALL-DEF's values", ac1_states_fall_defs_values, {"trace": "NOT CAUGHT"}),
     ("the twin judges by the push tests' fall", twin_as_it_is, {"trace": "NOT CAUGHT"}),
     ("the twin falls at 60 deg", twin_falls_at_60, {"trace": "CAUGHT"}),
-    ("frozen as it is", frozen_as_it_is, {"trace": "BLOCKED"}),
+    ("frozen as it is", frozen_as_it_is, {"trace": "PASS"}),
+    ("frozen with a value still open", frozen_with_a_value_open, {"trace": "BLOCKED"}),
     ("a fact file added after the freeze", fact_file_added_after_the_freeze, {"trace": "CAUGHT"}),
     ("a fact file overriding a fact", fact_defined_twice, {"trace": "CAUGHT"}),
     ("drive tests removed after the freeze", drive_tests_removed_after_the_freeze, {"trace": "CAUGHT"}),
@@ -384,7 +397,7 @@ def facts_edit(old, new):
     return edit_copy
 
 
-RATED_045 = facts_edit("values: {n_s: null, range_n_s: [0.35, 0.60]}", "values: {n_s: 0.45, range_n_s: [0.35, 0.60]}")
+UNSET = facts_edit("values: {n_s: 0.45, range_n_s: [0.35, 0.60]}", "values: {n_s: null, range_n_s: [0.35, 0.60]}")
 STALL_130 = facts_edit("values: {n_m: 0.45}\n  source: '[RB1-NOTES p.3 §2.1]'\n- id: MOTOR-NOLOAD",
                        "values: {n_m: 0.585}\n  source: '[RB1-NOTES p.3 §2.1]'\n- id: MOTOR-NOLOAD")
 
@@ -395,7 +408,6 @@ def a_changed_recording(sample):
 
 
 def push_tests_changed(sample):
-    RATED_045(sample)
     edit(sample / "knowledge" / "tests" / "push-tests.yaml", "fraction: 0.50}", "fraction: 0.40}")
 
 
@@ -427,29 +439,29 @@ OTHER = "0" * 64
 # candidate's result, not the gate's).
 def twin_cases(base, cand_a, cand_b):
     return [
-        ("as it is (PUSH-RATED not set)", None, [("fidelity", base, "FAIL"), ("twin", cand_a, "BLOCKED")]),
-        ("no fidelity result", RATED_045, [("twin", cand_a, "BLOCKED")]),
+        ("PUSH-RATED not set", UNSET, [("fidelity", base, "FAIL"), ("twin", cand_a, "BLOCKED")]),
+        ("no fidelity result", None, [("twin", cand_a, "BLOCKED")]),
         ("MOTOR-STALL +30 % in the twin", STALL_130, [("fidelity", base, "FAIL")]),
         ("a recorded file changed", a_changed_recording, [("fidelity", base, "BLOCKED")]),
         ("not the robot's firmware", None, [("fidelity", cand_a, "BLOCKED")]),
         # The twin of #74 is not within the verification plan on the recorded pushes (fidelity.sh FAIL), so twin.sh is
         # BLOCKED for every candidate until that is resolved.
-        ("PUSH-RATED 0.45 N*s, candidate A", RATED_045, [("fidelity", base, "FAIL"), ("twin", cand_a, "BLOCKED")]),
-        ("PUSH-RATED 0.45 N*s, candidate B", RATED_045, [("fidelity", base, "FAIL"), ("twin", cand_b, "BLOCKED")]),
+        ("as it is, candidate A", None, [("fidelity", base, "FAIL"), ("twin", cand_a, "BLOCKED")]),
+        ("as it is, candidate B", None, [("fidelity", base, "FAIL"), ("twin", cand_b, "BLOCKED")]),
         # Past the fidelity gate, with a fidelity.json written by hand: each guard refuses one field, and with every
         # field right twin.sh judges.
-        ("written PASS, another twin version", RATED_045,
+        ("written PASS, another twin version", None,
          [("write", forged(version="rb1-twin-000000000000"), None), ("twin", cand_a, "BLOCKED")]),
-        ("written PASS, another dataset", RATED_045,
+        ("written PASS, another dataset", None,
          [("write", forged(manifest=OTHER), None), ("twin", cand_a, "BLOCKED")]),
-        ("written PASS, another dataset in its inputs", RATED_045,
+        ("written PASS, another dataset in its inputs", None,
          [("write", forged(inputs_manifest=OTHER), None), ("twin", cand_a, "BLOCKED")]),
-        ("written PASS of another check", RATED_045,
+        ("written PASS of another check", None,
          [("write", forged(check="twin"), None), ("twin", cand_a, "BLOCKED")]),
         ("written PASS, push tests changed", push_tests_changed,
          [("write", forged(), None), ("twin", cand_a, "BLOCKED")]),
-        ("written PASS, PUSH-RATED not set", None, [("write", forged(), None), ("twin", cand_a, "BLOCKED")]),
-        ("written PASS, PUSH-RATED 0.45 N*s", RATED_045, [("write", forged(), None), ("twin", cand_a, "RUNS")]),
+        ("written PASS, PUSH-RATED not set", UNSET, [("write", forged(), None), ("twin", cand_a, "BLOCKED")]),
+        ("written PASS, PUSH-RATED 0.45 N*s", None, [("write", forged(), None), ("twin", cand_a, "RUNS")]),
     ]
 
 
@@ -489,6 +501,11 @@ def main(scratch):
     shutil.rmtree(scratch, ignore_errors=True)
     bad = 0
     baseline = {}  # check -> (verdict, reasons) for the project as it is, the first case
+    # trace.sh of the cases seeded into the project alone: the sample as it is, without a freeze record.
+    unfrozen = scratch / "unfrozen"
+    for part in ("checks", "knowledge", "twin"):
+        if (SAMPLE / part).is_dir():
+            shutil.copytree(SAMPLE / part, unfrozen / part, ignore=UNFROZEN)
     for i, (name, fault, expected, *after) in enumerate(CASES):
         proj = scratch / f"case{i}" / "project"
         shutil.copytree(PROJECT, proj, ignore=shutil.ignore_patterns("build*", "__pycache__"))
@@ -497,7 +514,7 @@ def main(scratch):
             sample = scratch / f"case{i}" / "sample"
             for part in ("checks", "knowledge", "twin"):
                 if (SAMPLE / part).is_dir():
-                    shutil.copytree(SAMPLE / part, sample / part, ignore=shutil.ignore_patterns("__pycache__"))
+                    shutil.copytree(SAMPLE / part, sample / part, ignore=UNFROZEN)
             fault(sample)
             checks = sample / "checks"
         elif fault:
@@ -507,7 +524,8 @@ def main(scratch):
         git(proj, "-c", "user.name=examples", "-c", "user.email=examples@example.com", "commit", "-qm", name)
         results = scratch / f"case{i}" / "results"
         for check, want in expected.items():
-            p = subprocess.run([str(checks / f"{check}.sh"), "--project", str(proj), "--results", str(results)],
+            run_from = unfrozen / "checks" if check == "trace" and checks == CHECKS else checks
+            p = subprocess.run([str(run_from / f"{check}.sh"), "--project", str(proj), "--results", str(results)],
                                capture_output=True, text=True)
             got = EXIT.get(p.returncode, str(p.returncode))
             first = next((ln.strip() for ln in p.stdout.splitlines()[1:2]), "")
