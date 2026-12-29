@@ -16,6 +16,7 @@ written; 2 on a usage error. Python 3's standard library only. Reads nothing und
 """
 
 import json
+import os
 import pathlib
 import re
 import sys
@@ -427,8 +428,14 @@ def generate(results, actions_path=None, out=None):
             out.unlink()  # a page left from before would read as this directory's
         raise
     tmp = out.with_name(out.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    tmp.replace(out)
+    # A check of the same rerun can write this folder: whatever is at the temporary name (a link left there included)
+    # is removed, and the page goes only into a file created here, never through a link.
+    if tmp.is_symlink() or tmp.exists():
+        tmp.unlink()
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, out)
     return out
 
 

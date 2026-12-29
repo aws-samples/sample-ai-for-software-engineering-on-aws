@@ -14,6 +14,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -299,6 +300,20 @@ class Refusals(Base):
         self.assertEqual(rc, 1)
         self.assertIn("is a symbolic link", err)
         self.assertFalse((self.r / "evidence.md").exists())
+
+    def test_a_link_at_the_page_or_its_temporary_name_is_not_written_through(self):
+        for name in ("evidence.md.tmp", "evidence.md"):
+            with self.subTest(name):
+                victim = self.tmp / f"victim-{name}"
+                victim.write_text("ORIGINAL")
+                (self.r / name).symlink_to(victim)
+                rc, page = self.run_page()
+                self.assertEqual(rc, 0)
+                self.assertEqual(victim.read_text(), "ORIGINAL")
+                self.assertFalse((self.r / "evidence.md").is_symlink())
+                self.assertIn("# Evidence page", page)
+                self.assertFalse(os.path.lexists(self.r / "evidence.md.tmp"))
+                (self.r / "evidence.md").unlink()
 
     def test_a_symlinked_result_file_is_refused(self):
         real = self.tmp / "unit-elsewhere.json"
