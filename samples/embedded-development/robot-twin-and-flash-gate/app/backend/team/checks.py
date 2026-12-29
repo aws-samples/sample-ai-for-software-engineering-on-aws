@@ -55,7 +55,8 @@ SAMPLE_MOUNTS = ("checks", "knowledge")
 TRACE_TWIN = ("twin/README.md", "twin/model", "twin/harness", "twin/tests", "twin/identify", "twin/params.yaml")
 PUSH_TWIN = ("twin/model", "twin/harness", "twin/identify", "reference-project/tools")
 # Of twin/data, only the recorded pushes the fidelity check judges (twin/fidelity/fidelity.py DATASET), not the
-# diagnostic sets beside them; and twin/fidelity, whose module check_twin.py imports too (check_fidelity.py
+# diagnostic sets beside them, nor #100's recorded drives (twin/fidelity/drive_fidelity.py, which no check runs yet:
+# mount them when checks/ reads them); and twin/fidelity, whose module check_twin.py imports too (check_fidelity.py
 # twin_environment). core.py gives fidelity all of twin/ and reference-project/, and twin no twin/fidelity.
 SCENARIO_PARTS = {**{c: SAMPLE_MOUNTS for c in ("build", "static", "unit", "size", "sbom")},
                   "trace": SAMPLE_MOUNTS + TRACE_TWIN,
