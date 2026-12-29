@@ -1,0 +1,86 @@
+{
+    "codebase_version": "v3.0",
+    "fps": 200,
+    "features": {
+        "observation.state": {
+            "dtype": "float32",
+            "shape": [
+                6
+            ],
+            "names": [
+                "tilt_deg",
+                "tilt_rate_dps",
+                "axle_x_m",
+                "wheel_l_m_s",
+                "wheel_r_m_s",
+                "battery_v"
+            ]
+        },
+        "action": {
+            "dtype": "float32",
+            "shape": [
+                4
+            ],
+            "names": [
+                "wheel_cmd_l_m_s",
+                "wheel_cmd_r_m_s",
+                "torque_cmd_l_n_m",
+                "torque_cmd_r_n_m"
+            ]
+        },
+        "observation.mode": {
+            "dtype": "int64",
+            "shape": [
+                1
+            ],
+            "names": null
+        },
+        "timestamp": {
+            "dtype": "float32",
+            "shape": [
+                1
+            ],
+            "names": null
+        },
+        "frame_index": {
+            "dtype": "int64",
+            "shape": [
+                1
+            ],
+            "names": null
+        },
+        "episode_index": {
+            "dtype": "int64",
+            "shape": [
+                1
+            ],
+            "names": null
+        },
+        "index": {
+            "dtype": "int64",
+            "shape": [
+                1
+            ],
+            "names": null
+        },
+        "task_index": {
+            "dtype": "int64",
+            "shape": [
+                1
+            ],
+            "names": null
+        }
+    },
+    "total_episodes": 12,
+    "total_frames": 12213,
+    "total_tasks": 1,
+    "chunks_size": 1000,
+    "data_files_size_in_mb": 100,
+    "video_files_size_in_mb": 200,
+    "data_path": "data/chunk-{chunk_index:03d}/file-{file_index:03d}.parquet",
+    "video_path": null,
+    "robot_type": "rb1",
+    "splits": {
+        "train": "0:12"
+    }
+}

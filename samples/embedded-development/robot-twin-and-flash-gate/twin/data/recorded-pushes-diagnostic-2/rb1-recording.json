@@ -1,0 +1,18 @@
+{
+  "what": "Synthetic recordings of RB-1 pushes from the reference model (rehearsal/reference-model), standing in for recordings of the robot. Not device evidence.",
+  "frames": "One frame per 5 ms loop cycle from the release of the robot (timestamp 0) to 4.0 s after the push.",
+  "observation.state": "The bench's measurement of the physical state: tilt and its rate (deg, deg/s, positive top forward), the axle's position along the floor from where it was released (m), each wheel centre's speed over the floor (m/s), and the battery voltage (V).",
+  "action": "The guard's commanded wheel speeds (m/s) and torques (N*m), from the firmware's log.",
+  "observation.mode": "The firmware's mode (rb1_fil.h: 2 balancing, 3 fallen).",
+  "verdict": "The robot's own verdict on REQ-RB1-007 AC-1 to AC-5, in meta/episodes (rb1/verdict/AC-n).",
+  "not_recorded": "The push's impulse, force, duration, point and direction.",
+  "calibration": {
+    "balance_angle_deg": 1.7
+  },
+  "firmware": {
+    "name": "baseline",
+    "source_commit": "5849d0e947cde1c46cd56773436b4cb15b0d95ee",
+    "rb1_fw.bin_sha256": "9bb441b572d96edb7354e794246e7d8d991adfd8d539e7a846cdedea8a18a6a3",
+    "kat_crc": "0x8FCFE8E2"
+  }
+}
