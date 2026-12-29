@@ -82,7 +82,12 @@ def passing(root):
                            details={"twin_version": TWIN, "pushes": [{"passed": True}] * 12,
                                     "max_peak_err_rel": 0.05, "max_stable_err_s": 0.1, "max_j_err_n_s": 0.02,
                                     "firmware": {"source_commit": COMMIT}}),
-        "twin": result("twin", tier="simulation", commit=None, details={"twin_version": TWIN}),
+        # as checks/lib/check_twin.py records the library it tested: the candidate's build, outside the results
+        "twin": result("twin", tier="simulation", commit=None,
+                       inputs={"library": {"path": "/run-out/cand-a/build-host/librb1_fil.so",
+                                           "sha256": recorded["twin_library"]["sha256"]}},
+                       details={"twin_version": TWIN, "candidate": "cand-a",
+                                "lib_sha256": recorded["twin_library"]["sha256"]}),
     }
     for name, data in res.items():
         (r / f"{name}.json").write_text(json.dumps(data))
@@ -122,7 +127,10 @@ class Base(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             rc = ep.main(["--results", str(results or self.r), *extra])
         page = (results or self.r) / "evidence.md"
-        return rc, page.read_text() if page.is_file() else None
+        if not page.is_file():
+            return rc, None
+        with open(page, encoding="utf-8", newline="") as f:  # as written: a \r is not turned into a \n
+            return rc, f.read()
 
     def row(self, page, check):
         return next(line for line in page.splitlines() if line.startswith(f"| `{check}` |"))
@@ -136,8 +144,9 @@ class Base(unittest.TestCase):
         stale = (results or self.r) / "evidence.md"
         if not stale.is_symlink() and (results or self.r).is_dir() and not (results or self.r).is_symlink():
             stale.write_text("a page from before")
+        # a timeout: an input that blocks the read (a FIFO) must not hang the generator
         p = subprocess.run([str(EVIDENCE / "evidence-page.sh"), "--results", str(results or self.r), *extra],
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, timeout=30)
         page = (results or self.r) / "evidence.md"
         return p.returncode, (page.read_text() if page.is_file() and not (results or self.r).is_symlink() else None), \
             p.stderr
@@ -149,7 +158,7 @@ class FullSet(Base):
         self.assertEqual(rc, 0)
         for heading in ("## Source and builds", "## Frozen requirement", "## The twin", "## Check results",
                         "## What each tier cannot show", "## Software bills of materials", "## Flashes and test moves",
-                        "### Approvals of flashes and test moves", "### Test moves", "## Integrity"):
+                        "### Approvals of flashes, recoveries and test moves", "### Test moves", "## Integrity"):
             self.assertIn(heading, page)
         build = json.loads((self.r / "build.json").read_text())["details"]["artifacts"]
         self.assertIn(f"Source commit: `{COMMIT}`", page)
@@ -434,39 +443,51 @@ class Rehearsal(Base):
 
     def setUp(self):
         super().setUp()
-        self.sentinel = SAMPLE / "rehearsal" / "evidence-page-sentinel.txt"
+        # A rehearsal/ of the test's own: the checkout's is never written (it may be mounted read-only).
+        rehearsal = self.tmp / "rehearsal"
+        rehearsal.mkdir()
+        self.sentinel = rehearsal / "evidence-page-sentinel.txt"
         self.sentinel.write_text(self.SENTINEL + "\n")
-        self.addCleanup(self.sentinel.unlink)
+        old, ep.REHEARSAL = ep.REHEARSAL, rehearsal
+        self.addCleanup(setattr, ep, "REHEARSAL", old)
 
     def test_a_full_run_opens_no_file_under_rehearsal(self):
         opened = []
-        rehearsal = str((SAMPLE / "rehearsal").resolve())
+        sample = SAMPLE.resolve()
+        allowed = [sample / "checks", sample / "evidence", sample / "README.md"]
 
         def hook(event, args):
             if event == "open" and isinstance(args[0], (str, bytes, pathlib.Path)):
-                opened.append(str(args[0]))
+                opened.append(os.fsdecode(args[0]))
 
         sys.addaudithook(hook)
         rc, page = self.run_page()
         self.assertEqual(rc, 0)
         self.assertTrue(opened)
-        self.assertEqual([p for p in opened if str(pathlib.Path(p).resolve()).startswith(rehearsal)], [])
+        paths = [pathlib.Path(p).resolve() for p in opened]
+        self.assertEqual([p for p in paths if sample / "rehearsal" in p.parents], [])
+        # of the scenario folder, only what PR #83 mounts for the generator (evidence/README.md)
+        self.assertEqual([p for p in paths if sample in p.parents
+                          and not any(p == a or a in p.parents for a in allowed)], [])
         self.assertNotIn(self.SENTINEL, page)
 
     def test_an_artifact_linked_into_rehearsal_is_refused_and_not_read(self):
         (self.r / "artifacts" / "rb1_fw.bin").unlink()
         (self.r / "artifacts" / "rb1_fw.bin").symlink_to(self.sentinel)
-        rc = subprocess.run([str(EVIDENCE / "evidence-page.sh"), "--results", str(self.r)], capture_output=True,
-                            text=True)
-        self.assertEqual(rc.returncode, 1)
-        self.assertNotIn(self.SENTINEL, rc.stdout + rc.stderr)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc, page = self.run_page()
+        self.assertEqual(rc, 1)
+        self.assertIsNone(page)
+        self.assertNotIn(self.SENTINEL, err.getvalue())
 
     def test_an_action_record_under_rehearsal_is_refused(self):
-        rc = subprocess.run([str(EVIDENCE / "evidence-page.sh"), "--results", str(self.r), "--actions",
-                             str(self.sentinel)], capture_output=True, text=True)
-        self.assertEqual(rc.returncode, 1)
-        self.assertIn("under rehearsal/", rc.stderr)
-        self.assertNotIn(self.SENTINEL, rc.stdout + rc.stderr)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc, page = self.run_page("--actions", str(self.sentinel))
+        self.assertEqual(rc, 1)
+        self.assertIn("under rehearsal/", err.getvalue())
+        self.assertNotIn(self.SENTINEL, err.getvalue())
 
     def test_the_page_and_the_generator_name_no_seeded_difficulty(self):
         _, page = self.run_page()
@@ -499,6 +520,313 @@ class MainReference(Base):
         self.assertIn("none can be taken as done", page)
         self.assertIn("2 file(s) of this results directory have the SHA-256", page)  # build.json, the SBOM
         self.assertIn("- `artifacts/rb1_fw.bin (build.json, controller_image)`", page)
+
+
+def write_actions(r, entries):
+    (r / ep.ACTIONS).write_text("".join(json.dumps(e) + "\n" for e in entries))
+
+
+def actions(r):
+    return [json.loads(line) for line in (r / ep.ACTIONS).read_text().splitlines()]
+
+
+class TwinLibrary(Base):
+    """Qiang's review of 9cea6c5, must-fix 1: the twin result names the library it tested (checks/lib/check_twin.py:
+    `details.lib_sha256`, `details.candidate`, the input `library`); the page compares it with build.json's."""
+
+    def other_library(self, verdict="PASS"):
+        data = json.loads((self.r / "twin.json").read_text())
+        data["verdict"] = verdict
+        data["details"].update(lib_sha256="0" * 64, candidate="cand-other")
+        data["inputs"]["library"] = {"path": "/run-out/build/build-host/librb1_fil.so", "sha256": "0" * 64}
+        (self.r / "twin.json").write_text(json.dumps(data))
+
+    def test_qiangs_reproduction_a_twin_pass_for_another_library_is_marked(self):
+        self.other_library()
+        rc, page = self.run_page()
+        self.assertEqual(rc, 0)
+        self.assertIn("| `twin` | **PASS** (**another library**) |", page)
+        section = page.split("## The twin")[1].split("\n## ")[0]
+        self.assertIn("**Note:** `checks/twin.sh` (PASS) tested candidate `cand-other`, library SHA-256 `" + "0" * 64,
+                      section)
+        self.assertIn("**That is not the host build of these results", section)
+
+    def test_a_twin_fail_or_another_verdict_for_another_library_is_marked_too(self):
+        for verdict in ("FAIL", "ERROR"):
+            with self.subTest(verdict):
+                self.other_library(verdict)
+                _, page = self.run_page()
+                self.assertIn(f"| `twin` | **{verdict}** (**another library**) |", page)
+
+    def test_a_twin_result_that_names_no_library_is_marked(self):
+        data = json.loads((self.r / "twin.json").read_text())
+        data["details"].pop("lib_sha256")
+        data["inputs"].pop("library")
+        (self.r / "twin.json").write_text(json.dumps(data))
+        _, page = self.run_page()
+        self.assertIn("| `twin` | **PASS** (**tested library not recorded**) |", page)
+        self.assertIn("It records no SHA-256 of the library it tested", page)
+
+    def test_a_twin_whose_two_records_of_the_library_disagree_is_marked(self):
+        data = json.loads((self.r / "twin.json").read_text())
+        data["inputs"]["library"]["sha256"] = "0" * 64
+        (self.r / "twin.json").write_text(json.dumps(data))
+        _, page = self.run_page()
+        self.assertIn("(**another library**)", self.row(page, "twin"))
+        self.assertIn("(its input `library`: `" + "0" * 64 + "`)", page)
+
+    def test_the_host_build_of_these_results_is_named_as_such(self):
+        _, page = self.run_page()
+        lib = json.loads((self.r / "build.json").read_text())["details"]["artifacts"]["twin_library"]["sha256"]
+        self.assertIn(f"`checks/twin.sh` (PASS) tested candidate `cand-a`, library SHA-256 `{lib}`: the host build "
+                      "of these results.", page)
+        self.assertNotIn("another library", page)
+
+    def test_a_blocked_twin_tested_no_library_and_gets_no_note(self):
+        self.other_library("BLOCKED")
+        _, page = self.run_page()
+        self.assertNotIn("another library", page)
+
+
+class Unreadable(Base):
+    """Qiang's review of 9cea6c5, must-fix 2: an input that crashed or blocked the generator left the page from before.
+    Every one is now a refusal (exit 1, no page), and none blocks (refused() runs with a timeout)."""
+
+    def assert_no_page(self, words="refused"):
+        rc, page, err = self.refused()
+        self.assert_refused(rc, page, err, words)
+        self.assertNotIn("Traceback", err)
+        self.assertFalse(os.path.lexists(self.r / "evidence.md.tmp"))
+
+    def test_a_fifo_result_is_refused_without_blocking(self):
+        (self.r / "unit.json").unlink()
+        os.mkfifo(self.r / "unit.json")
+        self.assert_no_page("unit.json is not a regular file")
+
+    def test_a_fifo_action_record_is_refused_without_blocking(self):
+        (self.r / ep.ACTIONS).unlink()
+        os.mkfifo(self.r / ep.ACTIONS)
+        self.assert_no_page(f"{ep.ACTIONS} is not a regular file")
+
+    def test_a_directory_as_a_result_is_refused(self):
+        (self.r / "unit.json").unlink()
+        (self.r / "unit.json").mkdir()
+        self.assert_no_page("unit.json is not a regular file")
+
+    def test_a_deeply_nested_result_is_refused(self):
+        (self.r / "unit.json").write_text("[" * 200000 + "]" * 200000)
+        self.assert_no_page("unit.json cannot be read as JSON")
+
+    def test_a_details_list_is_refused(self):
+        edit(self.r, "fidelity", details=["x"])
+        self.assert_no_page("fidelity.json: details is a JSON list")
+
+    def test_a_commit_list_is_refused(self):
+        edit(self.r, "static", commit=["a"])
+        self.assert_no_page("static.json: commit is a JSON list")
+
+    def test_an_action_record_line_that_is_not_an_object_is_refused(self):
+        with open(self.r / ep.ACTIONS, "a") as f:
+            f.write("[]\n")
+        self.assert_no_page("line 7 is not an entry of the action record")
+
+    def test_an_action_record_that_is_not_utf8_is_refused(self):
+        with open(self.r / ep.ACTIONS, "ab") as f:
+            f.write(b'{"event": "\xff\xfe"}\n')
+        self.assert_no_page(f"{ep.ACTIONS} is not UTF-8")
+
+    def test_a_directory_as_the_action_record_is_refused(self):
+        (self.r / ep.ACTIONS).unlink()
+        (self.r / ep.ACTIONS).mkdir()
+        self.assert_no_page(f"{ep.ACTIONS} is not a regular file")
+
+    def test_a_dangling_link_as_the_action_record_is_refused(self):
+        (self.r / ep.ACTIONS).unlink()
+        (self.r / ep.ACTIONS).symlink_to(self.tmp / "gone.jsonl")
+        self.assert_no_page(f"{ep.ACTIONS} is a symbolic link")
+
+    def test_a_linked_action_record_is_refused(self):
+        real = self.tmp / "elsewhere.jsonl"
+        (self.r / ep.ACTIONS).rename(real)
+        (self.r / ep.ACTIONS).symlink_to(real)
+        self.assert_no_page(f"{ep.ACTIONS} is a symbolic link")
+
+    def test_any_other_wrong_shape_is_a_refusal_not_a_traceback(self):
+        entries = actions(self.r)
+        entries[0]["id"] = ["not", "hashable"]
+        write_actions(self.r, entries)
+        self.assert_no_page("the results cannot be shown (TypeError")
+
+    def test_an_empty_results_directory_is_refused(self):
+        empty = self.tmp / "empty"
+        empty.mkdir()
+        rc, page, err = self.refused(results=empty)
+        self.assert_refused(rc, page, err, "no result names the commit it judged")
+
+
+class OneLineEach(Base):
+    """Qiang's review of 9cea6c5, suggestion 1: a value of a result or of the action record cannot start a line, end a
+    table cell, open HTML or end a code span of the page."""
+
+    def lines(self, page):
+        return page.splitlines()  # \r, \u2028 and the other line breaks of Python count
+
+    def test_a_newline_in_the_commit_writes_no_heading(self):
+        forged = COMMIT + "\n## Sign-off: APPROVED"
+        for name in ("build", "static", "unit", "size", "trace", "sbom"):
+            edit(self.r, name, commit=forged)
+        rc, page = self.run_page()
+        self.assertEqual(rc, 0)
+        self.assertFalse([x for x in self.lines(page) if x.startswith("## Sign-off")])
+
+    def test_a_newline_in_the_fidelity_verdict_writes_no_second_verdict(self):
+        edit(self.r, "fidelity", verdict="FAIL\nFidelity verdict: **PASS** (ok).")
+        _, page = self.run_page()
+        self.assertEqual([x for x in self.lines(page) if x.startswith("Fidelity verdict:")],
+                         ["Fidelity verdict: **FAIL Fidelity verdict: **PASS** (ok).** (ok)."])
+
+    def test_a_carriage_return_in_a_reason_writes_no_table_row(self):
+        edit(self.r, "unit", verdict="FAIL", reasons=["x\r| `unit` | **PASS** | mock | ok |"])
+        _, page = self.run_page()
+        self.assertNotIn("\r", page)
+        self.assertEqual([x for x in self.lines(page) if x.startswith("| `unit` |")], [self.row(page, "unit")])
+        self.assertIn("**FAIL**", self.row(page, "unit"))
+
+    def test_action_fields_are_escaped_like_the_results(self):
+        entries = actions(self.r)
+        entries[0]["id"] = entries[1]["id"] = "f1|x"
+        entries[5]["stopped"] = "at its time`</pre><b>forged</b>\u2028## Sign-off"
+        entries[4]["by"] = "alice\rbob"
+        write_actions(self.r, entries)
+        _, page = self.run_page()
+        for raw in ("</pre>", "<b>", "\u2028", "\r"):
+            self.assertNotIn(raw, page)
+        self.assertFalse([x for x in self.lines(page) if x.startswith("## Sign-off")])
+        row = next(x for x in self.lines(page) if x.startswith("| `f1"))
+        self.assertEqual(row.replace("\\|", "").count("|"), 5)  # four cells
+        self.assertIn("ended at its time'&lt;/pre>&lt;b>forged&lt;/b> ## Sign-off;", page)
+
+
+class ActionRecord(Base):
+    """Qiang's review of 9cea6c5, suggestion 2: what the bench's action record holds (bench/lib/gate.py,
+    bench/console.py) is shown, and nothing it does not hold."""
+
+    def test_an_approved_flash_killed_after_its_write_started_is_not_no_flash(self):
+        entries = actions(self.r)[:2] + [{"event": "write", "id": "f1", "slot": "secondary", "stage": "started"}]
+        write_actions(self.r, entries)
+        _, page = self.run_page()
+        self.assertNotIn("No flash in the action record", page)
+        self.assertIn("- Flash `f1`: approved by alice; **no outcome recorded**; its write had started", page)
+        self.assertIn("At the end of the record the board runs an image that is not known: the write of `f1` started",
+                      page)
+
+    def test_a_recovery_after_the_flash_is_shown_and_the_image_it_restored(self):
+        entries = actions(self.r) + [
+            {"event": "gate", "action": "recover", "passed": False, "why": "no backup x.bin"},
+            {"event": "request", "id": "r1", "action": "recover", "digest": "7" * 64, "requested_by": "console"},
+            {"event": "decision", "id": "r1", "verdict": "approved", "action": "recover", "digest": "7" * 64,
+             "by": "alice"},
+            {"event": "write", "id": "r1", "stage": "read back", "sha256": "7" * 64, "matches": True},
+            {"event": "recover", "id": "r1", "kind": "backup", "result": "restored", "swap": ["none"],
+             "kept": {"sequence": 2, "build_digest": "b" * 64, "confirmed": True, "selftest": 0},
+             "backup": "20261229T100000-f1-aaaaaaaaaaaa.bin", "by": "alice"}]
+        write_actions(self.r, entries)
+        _, page = self.run_page()
+        self.assertIn("### Recoveries", page)
+        self.assertIn("- Recovery `r1`: approved by alice; **restored** from backup "
+                      "`20261229T100000-f1-aaaaaaaaaaaa.bin`; the board runs sequence 2, build `" + "b" * 64, page)
+        self.assertIn("the bootloader kept the new image (sequence 3); later, recovery `r1` changed the image", page)
+        self.assertIn("At the end of the record the board runs sequence 2, build `" + "b" * 64 + "` (recovery `r1`)",
+                      page)
+        self.assertIn("| `r1` | recover |", page)
+        self.assertIn("- recover: no backup x.bin", page)
+
+    def test_the_physical_gates_list_of_conditions_is_written_as_text(self):
+        write_actions(self.r, actions(self.r) + [
+            {"event": "gate", "action": "flash", "digest": "e" * 64, "stage": "before the request", "passed": False,
+             "why": ["the motion switch is on", "the robot is moving"]}])
+        _, page = self.run_page()
+        self.assertIn("- flash: the motion switch is on; the robot is moving", page)
+        self.assertNotIn("['", page)
+
+    def test_a_returned_re_flash_of_the_same_build_is_not_the_new_image(self):
+        entries = actions(self.r)
+        entries[2].update(result="reverted", trial="not confirmed in time")  # kept: the same sequence and build
+        write_actions(self.r, entries)
+        _, page = self.run_page()
+        self.assertNotIn("kept the new image", page)
+        self.assertIn("the bootloader kept the previous image (sequence 3, build `", page)
+        self.assertIn("the same build and sequence as this flash (a re-flash): the new copy was not confirmed", page)
+
+
+class Integrity(Base):
+    """Qiang's review of 9cea6c5, suggestion 3."""
+
+    def test_deleted_artifacts_do_not_print_their_digests_as_present(self):
+        (self.r / "artifacts" / "rb1_fw.bin").unlink()
+        (self.r / "artifacts" / "librb1_fil.so").unlink()
+        _, page = self.run_page()
+        for label in ("Controller build", "Host build"):
+            line = next(x for x in page.splitlines() if x.startswith(f"- {label}"))
+            self.assertIn("**the file is not in this results directory** (not checked)", line)
+
+    def test_a_controller_sbom_of_another_image_is_marked(self):
+        p = self.r / "artifacts" / "rb1_fw.spdx.json"
+        p.write_text(json.dumps(sbom("rb1-controller-image", "3" * 64, [("rb1-firmware", "1.0.0", "MIT-0")])))
+        data = json.loads((self.r / "sbom.json").read_text())
+        data["inputs"]["controller_sbom"]["sha256"] = ep.c.sha256(p)  # as if sbom.sh had judged this one
+        (self.r / "sbom.json").write_text(json.dumps(data))
+        _, page = self.run_page()
+        self.assertIn("**This SBOM does not describe the controller build of these results", page)
+        self.assertNotIn("That is the controller build of these results.", page)
+
+    def test_the_controller_sbom_of_this_build_says_so(self):
+        _, page = self.run_page()
+        self.assertIn("That is the controller build of these results.", page)
+
+    def test_a_moved_directory_without_build_json_still_checks_what_sbom_sh_recorded(self):
+        m = self.tmp / "main"
+        shutil.copytree(FIXTURES / "main-reference", m, ignore=shutil.ignore_patterns("README.md"))
+        (m / "build.json").unlink()
+        sb = m / "artifacts" / "rb1_fw.spdx.json"
+        sb.write_text(sb.read_text().replace("rb1", "rb2"))
+        self.assert_refused(*self.refused(results=m), "artifacts/rb1_fw.spdx.json no longer has the SHA-256 sbom.json")
+
+    def test_recorded_files_outside_the_results_are_listed_not_skipped_silently(self):
+        _, page = self.run_page()
+        section = page.split("## Integrity")[1]
+        self.assertIn("Recorded outside this results directory, not read here", section)
+        self.assertIn("- `trace.json` `requirement.md`: `/sample/knowledge/requirement.md`", section)
+
+    def test_a_linked_artifacts_directory_is_refused_even_when_no_result_records_a_file_in_it(self):
+        for name in ("build", "sbom"):
+            (self.r / f"{name}.json").unlink()
+        (self.r / "artifacts").rename(self.tmp / "artifacts-elsewhere")
+        (self.r / "artifacts").symlink_to(self.tmp / "artifacts-elsewhere")
+        self.assert_refused(*self.refused(), "artifacts/ is a symbolic link")
+
+
+class OnlyItsParts(Base):
+    """PR #83 gives the generator's container only checks/, evidence/ and README.md of the scenario folder, read-only
+    (evidence/README.md). A copy of the scenario with only those three gives the same page."""
+
+    def test_the_generator_runs_with_only_checks_evidence_and_the_scenario_page(self):
+        s = self.tmp / "scenario"
+        s.mkdir()
+        skip = shutil.ignore_patterns("__pycache__", "results", "work")
+        for part in ("checks", "evidence"):
+            shutil.copytree(SAMPLE / part, s / part, ignore=skip, symlinks=True)
+        shutil.copy(SAMPLE / "README.md", s / "README.md")
+        if (s / "checks" / "frozen.json").exists():
+            (s / "checks" / "frozen.json").unlink()  # as in Base: no freeze record of the checkout decides the page
+        self.assertEqual(sorted(p.name for p in s.iterdir()), ["README.md", "checks", "evidence"])
+        p = subprocess.run([str(s / "evidence" / "evidence-page.sh"), "--results", str(self.r)], capture_output=True,
+                           text=True, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        copy = (self.r / "evidence.md").read_text()
+        (self.r / "evidence.md").unlink()
+        _, page = self.run_page()
+        self.assertEqual(copy, page)
 
 
 if __name__ == "__main__":
