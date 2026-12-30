@@ -1,0 +1,44 @@
+{
+  "name": "rb1-team",
+  "version": "0.1.0",
+  "displayName": "AIDLC-Robot团队",
+  "description": "An AI-DLC agent team on Kiro Crew for the RB-1 balancing robot's firmware change REQ-RB1-007: a requirement review, the requirement freeze and the start gate approved on the board, tests first, the scenario's checks and the twin run by the app, each flash and test move approved at the operator console, an independent rerun and sign-off on a live team board.",
+  "author": "aws-samples",
+  "minKiroCrewVersion": "0.8.0",
+  "backend": {
+    "hooks": {
+      "routes": "backend.routes:register_routes",
+      "on_startup": "backend.hooks:on_startup",
+      "on_shutdown": "backend.hooks:on_shutdown"
+    }
+  },
+  "ui": {
+    "entry": "dist/index.mjs",
+    "pages": [
+      {
+        "route": "/apps/rb1-team",
+        "label": "AIDLC-Robot团队",
+        "icon": "Users"
+      }
+    ],
+    "sidebar": {
+      "section": "Apps"
+    }
+  },
+  "permissions": {
+    "api": [
+      "/api/apps/rb1-team",
+      "/api/chat",
+      "/api/agents",
+      "/api/knowledge"
+    ],
+    "storage": true,
+    "sessionApproval": true
+  },
+  "platform": {
+    "os": [
+      "macos",
+      "linux"
+    ]
+  }
+}

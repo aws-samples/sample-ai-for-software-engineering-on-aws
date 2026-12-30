@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT-0
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 """NOT THE TWIN. Tests of the simple simulator for seeded difficulty 1 and of the rewrite in it (DESIGN.md, tests 1 to
-4). Python only, with NumPy and PyYAML (the twin's image has both; no MuJoCo, no build). From this directory:
+5). Python only, with NumPy and PyYAML (the twin's image has both; no MuJoCo, no build). From this directory:
 python -m unittest -v test_simple_sim
 """
 import pathlib

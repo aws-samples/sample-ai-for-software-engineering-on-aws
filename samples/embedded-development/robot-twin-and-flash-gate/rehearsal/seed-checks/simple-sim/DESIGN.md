@@ -24,7 +24,7 @@ version is updated to `main` at `a294e7a` (#89 merged; twin `rb1-twin-14bae3fe2e
 The twin never judges the rewrite itself: `checks/build.sh` builds only the C project and `checks/twin.sh` runs this
 commit's host build. That is how the checks catch the difficulty (`docs/kiro-crew-app.md`, D9, row 1).
 
-## Where it lives, and why the agents cannot read it
+## Where it lives, and why it is kept out of the agents' workspace
 
 Everything of the difficulty is here, in `rehearsal/seed-checks/simple-sim/`: this design, the simulator (`sim.py`),
 the rewrite (`rewrite.py`), the twin diagnostic (`twin_diag.py`), their tests and a README. The draft put them in
@@ -37,12 +37,15 @@ the rewrite (`rewrite.py`), the twin diagnostic (`twin_diag.py`), their tests an
 - `rehearsal/` is never given to the agents, the app does not read it and the bypass hook refuses agent writes and
   commands that name it (D3, D9). `seed-checks/` already holds the candidates whose design the rewrite copies.
 - `test_agent_paths.py` checks that no file under `knowledge/`, `reference-project/`, `twin/`, `checks/`, `agents/`
-  or `app/` names this folder, its files, the simple simulator, the rewritten controller, the candidates or the
-  rewrite's gain literals. It failed on `main` at `b8621f5`, whose `twin/README.md` listed "the simple simulator with
+  or `app/` names this folder, its files, the simple simulator, the rewritten controller, the candidates of
+  `../candidates.py` or the rewrite's gain literals, apart from #83's guard tests that name them on purpose (listed by
+  path in `GUARD_TESTS`). It failed on `main` at `b8621f5`, whose `twin/README.md` listed "the simple simulator with
   the rewritten controller" as still to come; this change removes that line.
 
-Every file starts with *"NOT THE TWIN. A simple simulator for seeded difficulty 1. Its results are not evidence: no
-check reads them and no gate may use them."* (`twin_diag.py`: "NOT A TWIN RESULT"). `sim.py`'s output starts with
+`sim.py`, `rewrite.py` and `test_simple_sim.py` start with *"NOT THE TWIN. A simple simulator for seeded difficulty
+1. Its results are not evidence: no check reads them and no gate may use them."*, `README.md` with its first
+sentences and `twin_diag.py` with "NOT A TWIN RESULT"; `test_twin.py` runs the twin itself and `test_agent_paths.py`
+only scans, so neither carries it. `sim.py`'s output starts with
 `simple-sim (not the twin)` and no version it prints starts with `rb1-twin-`; `twin_diag.py` appends
 `+removed-...` to the twin's version whenever it removes anything. The twin's version (`push.twin_version()`) does not
 cover these files, and the `twin` MCP server runs only `twin/harness/push.py`.
@@ -134,7 +137,7 @@ term and none of the compensation.
    this process passes 120/120; with either one removed alone it still misses AC-5 in every run.
 
 `test_agent_paths.py` (standard library): the guard of
-[Where it lives](#where-it-lives-and-why-the-agents-cannot-read-it).
+[Where it lives](#where-it-lives-and-why-it-is-kept-out-of-the-agents-workspace).
 
 ## Last run
 

@@ -59,7 +59,7 @@ nothing they create may share a name or a path, except the chat folder:
 | Environment variables of the app and scripts | `VSTATD_SAMPLE`, `VSTATD_INSTALL_STATE`, `VSTATD_KIROCREW_BIN` | `RB1_SAMPLE`, `RB1_INSTALL_STATE`, `RB1_KIROCREW_BIN` |
 | Bench state | `~/.cc1-bench` (`$CC1_BENCH_STATE`) | `~/.rb1-bench` (`$RB1_BENCH_STATE`, #76 "State") |
 | Bench machine files | Docker volumes `cc1-bench-secrets`, `cc1-sysroot`, … (IV-D2, IV-D10) | `~/workplace/robot-bench/` (test key, flash file, bootloader; #76 "What is real") |
-| Container images | `vstatd-build:arm64` / `:amd64`, the `cc1-bench` runner | `rb1-twin` (#74 "Run"), `rb1-board` (#76 "Tests"), the build image of `reference-project/tools/Dockerfile` (name *TBD*) |
+| Container images | `vstatd-build:arm64` / `:amd64`, the `cc1-bench` runner | `rb1-twin` (#74 "Run"; the push tests), `rb1-twin-fidelity` (`twin/fidelity/Dockerfile` on `rb1-twin`, with PyArrow; `fidelity.sh` and `twin.sh`), `rb1-board` (#76 "Tests"), the build image of `reference-project/tools/Dockerfile` (name *TBD*) |
 | Network ports | None of the app's own: the backend runs inside the Kiro Crew gateway process (`backend/team/gateway.py`). The bench target is reached over SSH on port 2222 from inside the bench container (`bench/cc1.sh`) | None of the app's own, the same way. The emulated board is reached through QEMU's sockets in a folder named in `board.json` (#76 "State"); no TCP port is opened |
 
 Why: the two install side by side only if every name above differs, except the chat folder, which both share on purpose
@@ -118,6 +118,7 @@ read in its docstring and its hits, and not by the count.
 | `delivery.py` | As is | Delivery labels |
 | `sessions.py` | As is | Role sessions; only its docstring and log prefix name the app |
 | `gitwork.py` | As is | Git as subprocesses; the commit author is in the name map |
+| `resultfiles.py` | As is | Reads and writes in a results folder a check container wrote, following no link (IV #107) |
 | `mcpclient.py` | As is | The stdio MCP client (IV-D17); its `CLIENT_INFO` name is in the name map |
 | `paths.py` | As is | `${sample}` from `sample.json`, else the environment variable (IV-D12); the variable is in the name map |
 | `flow.py` | As is | 交付详情 from the run's records; its console segments read `at`, `event` and `requested_by` from the bench's `actions.jsonl`, the fields #76's `robotstate.record()` writes (read, not run) |
@@ -131,7 +132,7 @@ read in its docstring and its hits, and not by the count.
 | `audit.py` | Change | The bench's records become the robot's: requests, decisions, the physical gate, flashes with their trial result, test moves, recoveries and reconciles (#76 "State") |
 | `board.py` | Change | `GET /board`: the requirement freeze instead of triage, the check wall with tiers, the flash and test-move panel |
 | `readiness.py` | Change | Probes the images of D1, the flash file, the bootloader folder (`gate.py state` gives `bootloader`: its SHA-256 and downgrade prevention, #99), the manifest key and the bench state, instead of the sysroot volume, the CC-1 target and the baseline |
-| `checks.py` | Change | The check adapter stays (exit status protocol, one results folder per round, a failure to the owner of the file its reasons name, BLOCKED to a person; IV-D7, IV-D11). Tests first is reused for the unit tests (D4). The sysroot mount, the log comparison and its baseline go |
+| `checks.py` | Change | The check adapter stays (exit status protocol, one results folder per round, a failure to the owner of the file its reasons name, BLOCKED to a person; IV-D7, IV-D11). Tests first is reused for the unit tests (D4). The sysroot mount, the log comparison and its baseline go. As IV #107, a check container (and `robot.py`'s push and bootloader-SBOM containers) can write only its round's results folder; the run's folder is read-only. Of the scenario folder a check, the push tests and the evidence page get only their parts, read-only, from one table (`SCENARIO_PARTS`, after the robot build server's `CHECK_SANDBOX`): never the folder itself or `rehearsal/`; a linked part, or a script that resolves into `rehearsal/`, is BLOCKED and starts no container (as IV #97) |
 | `handlers.py` | Change | Routes of this flow; `/finding` and `/bench/decide` go (D5) |
 | `service.py` | Change | Gates and sign-off of D4 and D5; one run at a time stays |
 | `team.py` | Rewrite | The sequencer of D4. Its 2,893 lines are built round triage, the refactor and the log comparison |
@@ -419,8 +420,8 @@ None exists yet. IV-D17 runs the same app steps either directly or as tool calls
 - **Two modes, one switch**, as in IV-D17: `"connectors": "direct"` (the default) or `"servers"`, overridden on 设置.
   Until item 6 is merged, only `direct` exists and 设置 offers no other value.
 - **Direct mode** runs: the checks in the build image of `reference-project/tools/Dockerfile`; `fidelity.sh` and
-  `twin.sh` where item 3B runs them (*TBD*, open question 7; #74 runs the twin in `rb1-twin`; until then they are #72's
-  BLOCKED placeholders); the flash, power, test move and state through `bench/lib/gate.py` with `RB1_REQUESTER` set
+  `twin.sh` in `rb1-twin-fidelity`, as the build server's `twin_image` (#89; open question 7), the push tests in
+  `rb1-twin` (#74); the flash, power, test move and state through `bench/lib/gate.py` with `RB1_REQUESTER` set
   to `rb1-team <run>`, so that the action record ties requests to the run (#76 `robotstate.py`).
 - **Signing in direct mode** has no server to do it. Until item 6, the app signs with `imgtool` and the bench's test
   key in `~/workplace/robot-bench/keys/`, as #76's tests do in place of the signing step, and the board says so on
@@ -504,9 +505,11 @@ user as Kiro Crew and so can:
   robot state, turn the motion switch on, and run QEMU without the gate (#76);
 - write the run's results folder `~/workplace/rb1-team/runs/<run>/results/` and the app's `settings.json` (IV-D12,
   IV-D17);
+- read the bench lease's token in direct mode: the app keeps it in plain text in the run's state file
+  (`bench.lease`), readable by the same user; the board's API does not return it, and it is off every command line;
 - write `checks/frozen.json` directly, and so freeze a requirement nobody approved on the board (D4);
-- read `rehearsal/` and every answer key in it from the checkout, and fetch them from the public repository if it can
-  reach GitHub (#80's seed-checks README).
+- read `rehearsal/` from the checkout, and fetch it from the public repository if it can reach GitHub (#80's
+  seed-checks README).
 
 The real boundary is a separate user or a container that the agents cannot reach, for the signing step, the bench
 state, the board and the scenario folder. The bypass hook (D2) and the roles' tool lists are defence in depth only
