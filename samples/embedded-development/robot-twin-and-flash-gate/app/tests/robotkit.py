@@ -67,6 +67,37 @@ def set_open_values(sample: Path, value: float = 0.45) -> list[str]:
     return done
 
 
+# What main's fact files said before #113 froze REQ-RB1-007 (RB1-NOTES rev 1.2): (file, text once set, text while open).
+OPEN_BEFORE_THE_FREEZE = [
+    ("parameters.yaml",
+     "  statement: The rated push impulse RB-1 withstands without falling.\n"
+     "  values: {n_s: 0.45, range_n_s: [0.35, 0.60]}\n",
+     "  statement: The rated push impulse RB-1 withstands without falling. To be set after the twin's sweep.\n"
+     "  values: {n_s: null, range_n_s: [0.35, 0.60]}\n"),
+    ("rules.yaml",
+     "  statement: The largest travel from the start of a push to the end of the observation stays within the limit.\n"
+     "  values: {m: 0.15}\n",
+     "  statement: The largest travel from the start of a push to the end of the observation stays within the limit."
+     " To be\n    confirmed after the twin's sweep.\n  values: {m: 0.15}\n"),
+    ("rules.yaml",
+     "    observation stays within the limit.\n  values: {m: 0.70}\n",
+     "    observation stays within the limit. To be confirmed with the twin's measured error.\n  values: {m: 0.70}\n"),
+]
+
+
+def open_values(sample: Path) -> Path:
+    """The copy's facts as main had them before the freeze, whichever the checkout has: PUSH-RATED's n_s null and
+    TRAVEL-LIMIT's ("To be / confirmed" over two lines) and STOP-TRAVEL's statements to be confirmed, for a test of
+    what is open (#113 sets them in knowledge/). → *sample*"""
+    for name, set_, open_ in OPEN_BEFORE_THE_FREEZE:
+        path = sample / "knowledge" / "facts" / name
+        text = path.read_text(encoding="utf-8")
+        if open_ not in text:
+            assert set_ in text, f"{name} has neither the open nor the set text: {set_!r}"
+            path.write_text(text.replace(set_, open_, 1), encoding="utf-8")
+    return sample
+
+
 def team(sample: Path, bench: Path | None = None) -> dict[str, Any]:
     """team-rb1.json with ${sample} filled in, and the bench's files under *bench* (a folder of the test's)."""
     t = paths.expand(json.loads(TEAM_FILE.read_text(encoding="utf-8")), sample)

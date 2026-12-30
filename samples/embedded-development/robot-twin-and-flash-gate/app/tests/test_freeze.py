@@ -3,8 +3,9 @@ checks/frozen.json in #72's format; an agent can neither approve it nor write th
 afterwards is a FAIL, whoever changed it (HL-8); a change of the requirement ends the run.
 
 Every verdict here is main's own checks/lib/check_trace.py, copied with the scenario's knowledge (robotkit.scenario):
-no stand-in decides what is open or whether the record holds. On main's knowledge PUSH-RATED is null and
-TRAVEL-LIMIT's statement wraps "To be / confirmed" over two lines: both are open."""
+no stand-in decides what is open or whether the record holds. A test of what is open makes its copy's facts open as
+main had them before #113 froze them (robotkit.open_values): PUSH-RATED null and TRAVEL-LIMIT's statement wrapping
+"To be / confirmed" over two lines."""
 
 import asyncio
 import json
@@ -17,7 +18,7 @@ from types import SimpleNamespace
 import pytest
 
 from http_fakes import AppRoute, FakeWeb, call, owner_check
-from robotkit import FROZEN_FILES, Checks, make_run, scenario, set_open_values, team
+from robotkit import FROZEN_FILES, Checks, make_run, open_values, scenario, set_open_values, team
 from teamkit import FakeManager, act, finish, mod
 
 freeze, handlers, service = mod("freeze"), mod("handlers"), mod("service")
@@ -61,9 +62,9 @@ FREEZE_WORDS = ("frozen", "to be set", "to be confirmed", "frozen.json")
 def test_a_wrapped_to_be_confirmed_and_a_null_value_are_both_open(tmp_path):
     """S1: the gate's rule is trace.sh's: TRAVEL-LIMIT's "To be / confirmed" over two lines and PUSH-RATED's null are
     open, each on its own, and the gate offers no approval while either is."""
-    sample = scenario(tmp_path)
+    sample = open_values(scenario(tmp_path))
     rules = sample / "knowledge" / "facts" / "rules.yaml"
-    assert "To be\n    confirmed" in rules.read_text(encoding="utf-8")  # main's wording, wrapped
+    assert "To be\n    confirmed" in rules.read_text(encoding="utf-8")  # main's wording before the freeze, wrapped
     prop = freeze.proposal(*paths(sample))
     assert not prop["approvable"]
     assert "fact TRAVEL-LIMIT is still to be set or to be confirmed" in prop["to_be_set"]
@@ -90,7 +91,7 @@ def test_a_wrapped_to_be_confirmed_and_a_null_value_are_both_open(tmp_path):
 
 
 def test_with_a_value_open_no_approval_and_nothing_written(tmp_path):
-    sample = scenario(tmp_path)
+    sample = open_values(scenario(tmp_path))
     knowledge, record, limits = paths(sample)
     before = tree(sample)
     with pytest.raises(freeze.FreezeError, match="待定"):
@@ -249,7 +250,7 @@ def test_an_agent_has_no_way_to_approve_the_freeze_or_write_the_record(tmp_path)
 
 
 def test_the_board_offers_no_approval_while_a_value_is_open_and_does_once_it_is_set(tmp_path):
-    run, mgr, sample = analyst_at_gate(tmp_path, settle=False)
+    run, mgr, sample = analyst_at_gate(tmp_path, settle=False, sample=open_values(scenario(tmp_path)))
     record = sample / "checks" / "frozen.json"
     v = view(run)
     assert v["approvable"] is False and "fact PUSH-RATED is still to be set or to be confirmed" in v["to_be_set"]
@@ -391,6 +392,8 @@ def test_a_record_that_holds_is_kept_and_the_board_names_its_own_approver(tmp_pa
     assert v["existing_holds"] and v["existing"]["approved"]["by"] == "bob"
     assert asyncio.run(run.gate("analyst", "approve", by="alice", files=shown(sample)))
     assert record.read_bytes() == before
+    codes = [e.get("code") for e in run.events]
+    assert "plan.freeze_kept" in codes and "plan.frozen" not in codes  # a record that holds, as #113's: kept
     v = view(run)
     assert v["kept"] and v["approved"]["by"] == "alice" and v["record_approved"]["by"] == "bob"
     assert not (tmp_path / "data" / freeze.ORIGINAL).exists()  # nothing replaced, nothing to put back

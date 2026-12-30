@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from http_fakes import AppRoute, FakeWeb, call
-from robotkit import SCENARIO, Checks, fake_docker, make_run, scenario, set_open_values, team
+from robotkit import SCENARIO, Checks, fake_docker, make_run, open_values, scenario, set_open_values, team
 from teamkit import FakeManager, act, finish, mod
 from test_freeze import routes_for
 
@@ -655,9 +655,9 @@ def test_twin_waits_for_fidelity_and_fidelity_has_no_owner_so_it_holds_for_a_per
 def test_the_rated_impulse_is_the_facts_and_provisional_while_push_rated_is_null(tmp_path):
     """S5: not the team file's 0.45 shown as the rated impulse: PUSH-RATED's value once it is set; until then the
     team file's, said to be provisional."""
-    sample = scenario(tmp_path)
+    sample = open_values(scenario(tmp_path))
     t = team(sample)
-    assert robot.rated_impulse(t) == (0.45, True)  # main's facts: PUSH-RATED n_s is null
+    assert robot.rated_impulse(t) == (0.45, True)  # main's facts before the freeze: PUSH-RATED n_s is null
     set_open_values(sample, value=0.5)
     assert robot.rated_impulse(t) == (0.5, False)
     said = mod("messages").render("tests.push", {"verdict": "PASS", "passed": 6, "total": 6, "rated": 0.45,
