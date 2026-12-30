@@ -76,13 +76,17 @@ describes.
   into a `kiro/` folder). Up to 2.11.3, `kiro` meant Kiro CLI V2.
 - The team's MCP servers (build, simulator or twin, bench or flash, modelling tool) configured for the agents. On
   Kiro CLI V2 (`kiro-v2`), the agent files in `.kiro/agents/` set `includeMcpJson`, which starts the servers in the
-  project's `.kiro/settings/mcp.json`, but each persona's `tools` list decides what it may call. In 2.12.0 the 14
-  `aidlc-*-agent.json` personas list only `@context7`, `@aws-mcp`, `@aws-pricing`, `@aws-iac` and `@aws-serverless`,
-  and `aidlc.json` lists none. Add `@<server>` to `tools` in each persona file whose stages use the server (the
-  personas the plugin uses are named above), and add it again after each AI-DLC upgrade, which rewrites those files.
-  In Kiro CLI 3.14.0 (`kiro-cli chat --v2`), a project server with one tool showed as running in `/mcp`, but its tool
-  was missing from the developer persona's `/tools` until `@<server>` was added. The `kiro` harness needs no such
-  change.
+  project's `.kiro/settings/mcp.json`, but the `tools` list of the agent file a session runs from decides what it may
+  call. In 2.12.0 `aidlc.json` lists no MCP server, and the 14 `aidlc-*-agent.json` personas list only `@context7`,
+  `@aws-mcp`, `@aws-pricing`, `@aws-iac` and `@aws-serverless`. The four hardware stages are `mode: inline`, and so
+  are `requirements-analysis`, `nfr-requirements`, `nfr-design` and `build-and-test`, which the plugin adds steps to:
+  they run in the `/aidlc` session, which runs from `.kiro/agents/aidlc.json`, and only adopt the persona's voice. Of
+  the stages the plugin touches, only `code-generation` (`mode: subagent`) runs from a persona file. So add
+  `@<server>` to `tools` in `.kiro/agents/aidlc.json`, for the hardware stages and the other inline stages, and in the
+  persona file of each delegated stage that needs the server (`aidlc-developer-agent.json` for `code-generation`).
+  Do both again after each AI-DLC upgrade, which rewrites those files. In Kiro CLI 3.14.0 (`kiro-cli chat --v2`), a
+  project server with one tool showed as running in `/mcp`, but its tool was missing from `/tools` until `@<server>`
+  was added to the agent file of that session. The `kiro` harness needs no such change.
 - To run `tests/verify.sh`: a packaged harness of that version, either `runtime/<harness>` from the release's
   `aidlc-copy-runtime-<version>.tar.gz` or a checkout of [aidlc-workflows](https://github.com/awslabs/aidlc-workflows)
   packaged with `bun scripts/package.ts`, and Python 3 (PSF-2.0).
@@ -103,12 +107,12 @@ AIDLC_PLUGIN_ROOT=<project>/.kiro/aidlc-plugins/hw AIDLC_PROJECT_DIR=<project> A
 The `kiro` projection also registers a session-start hook, `.kiro/hooks/aidlc-hw-compose.json`, that composes the
 plugin again at the start of each session: it runs `aidlc engine plugin sync` and, where `aidlc` is not on the PATH
 or that sync fails, the plugin's own Bun launcher. Keep an `aidlc` on the PATH at the project's release. With the
-native 2.11.0 first on the PATH and a 2.12.0 install (macOS, 2026-12-29), its `engine plugin sync` exited 1; the
-launcher then ran the same `aidlc`, which refused the plugin ("owned plugin name must start with "aidlc-""), and fell
-back to the plugin's `compose.ts`, which composed it: the hook command exited 0 and `tests/check_compose.py` passed.
-A reviewer saw the same on Linux x64. The `kiro-v2` projection has no hook, so run the compose command after every
-AI-DLC upgrade. Kiro has no trust prompt for a plugin dropped into the project folder, and the hook composes the
-plugin each session: review the plugin before you install it.
+native 2.11.0 first on the PATH and a 2.12.0 install (macOS, 2026-12-29, and on Linux x64), its `engine plugin sync`
+exited 1; the launcher then ran the same `aidlc`, which refused the plugin ("owned plugin name must start with
+"aidlc-""), and fell back to the plugin's `compose.ts`, which composed it: the hook command exited 0 and
+`tests/check_compose.py` passed. The `kiro-v2` projection has no hook, so run the compose command after every AI-DLC
+upgrade. Kiro has no trust prompt for a plugin dropped into the project folder, and the hook composes the plugin each
+session: review the plugin before you install it.
 
 ## Cost
 
